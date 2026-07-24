@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Noven - Kanban Board</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&amp;family=JetBrains+Mono:wght@400&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    "colors": {
+                        "surface-variant": "#353438",
+                        "on-primary-fixed-variant": "#2f2ebe",
+                        "surface-tint": "#c0c1ff",
+                        "tertiary-fixed-dim": "#ffb783",
+                        "on-secondary": "#2f2f3d",
+                        "surface-container-highest": "#353438",
+                        "surface-container-high": "#2a2a2d",
+                        "inverse-primary": "#494bd6",
+                        "outline-variant": "#464554",
+                        "secondary-container": "#464554",
+                        "on-secondary-fixed-variant": "#464554",
+                        "error-container": "#93000a",
+                        "secondary-fixed": "#e3e0f2",
+                        "on-tertiary-fixed": "#301400",
+                        "on-tertiary-container": "#452000",
+                        "tertiary-container": "#d97721",
+                        "on-primary-container": "#0d0096",
+                        "on-secondary-container": "#b5b3c4",
+                        "tertiary": "#ffb783",
+                        "surface-container-lowest": "#0e0e11",
+                        "inverse-on-surface": "#303033",
+                        "surface-container": "#1f1f22",
+                        "on-error": "#690005",
+                        "surface-bright": "#39393c",
+                        "tertiary-fixed": "#ffdcc5",
+                        "on-surface": "#e4e1e6",
+                        "outline": "#908fa0",
+                        "on-background": "#e4e1e6",
+                        "error": "#ffb4ab",
+                        "primary-fixed-dim": "#c0c1ff",
+                        "secondary-fixed-dim": "#c7c5d6",
+                        "primary-container": "#8083ff",
+                        "inverse-surface": "#e4e1e6",
+                        "on-tertiary-fixed-variant": "#703700",
+                        "secondary": "#c7c5d6",
+                        "on-error-container": "#ffdad6",
+                        "primary-fixed": "#e1e0ff",
+                        "on-secondary-fixed": "#1a1a27",
+                        "on-tertiary": "#4f2500",
+                        "background": "#131316",
+                        "surface": "#131316",
+                        "on-surface-variant": "#c7c4d7",
+                        "primary": "#c0c1ff",
+                        "on-primary-fixed": "#07006c",
+                        "surface-container-low": "#1b1b1e",
+                        "on-primary": "#1000a9",
+                        "surface-dim": "#131316"
+                    },
+                    "borderRadius": {
+                        "DEFAULT": "0.125rem",
+                        "lg": "0.25rem",
+                        "xl": "0.5rem",
+                        "full": "0.75rem"
+                    },
+                    "spacing": {
+                        "topbar-height": "48px",
+                        "panel-padding": "12px",
+                        "sidebar-width": "64px",
+                        "statusbar-height": "28px",
+                        "gutter": "16px"
+                    },
+                    "fontFamily": {
+                        "body-sm": ["Inter"],
+                        "code-md": ["JetBrains Mono"],
+                        "headline-lg": ["Inter"],
+                        "headline-md": ["Inter"],
+                        "label-caps": ["Inter"],
+                        "code-sm": ["JetBrains Mono"],
+                        "body-md": ["Inter"]
+                    },
+                    "fontSize": {
+                        "body-sm": ["13px", {"lineHeight": "18px", "fontWeight": "400"}],
+                        "code-md": ["13px", {"lineHeight": "20px", "fontWeight": "400"}],
+                        "headline-lg": ["24px", {"lineHeight": "32px", "letterSpacing": "-0.02em", "fontWeight": "600"}],
+                        "headline-md": ["18px", {"lineHeight": "24px", "letterSpacing": "-0.01em", "fontWeight": "600"}],
+                        "label-caps": ["11px", {"lineHeight": "16px", "letterSpacing": "0.05em", "fontWeight": "700"}],
+                        "code-sm": ["12px", {"lineHeight": "18px", "fontWeight": "400"}],
+                        "body-md": ["14px", {"lineHeight": "20px", "fontWeight": "400"}]
+                    }
+                }
+            }
+        }
+    </script>
+<style>
+        body {
+            background-color: #131316;
+            color: #e4e1e6;
+        }
+        /* Custom scrollbar for Kanban board */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #131316; 
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #464554; 
+            border-radius: 3px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #908fa0; 
+        }
+    </style>
+</head>
+<body class="flex flex-col h-screen overflow-hidden font-body-sm text-body-sm">
+<!-- SideNavBar -->
+<nav class="fixed left-0 top-0 h-screen w-sidebar-width bg-background dark:bg-background text-primary dark:text-primary font-body-sm text-body-sm border-r border-outline-variant dark:border-outline-variant flex flex-col items-center py-4 space-y-4 z-50">
+<div class="mb-4">
+<span class="font-headline-md text-headline-md font-bold text-primary dark:text-primary">Nv</span>
+</div>
+<div class="flex flex-col space-y-6 w-full">
+<!-- Project Alpha - Active -->
+<button class="relative flex items-center justify-center text-primary before:absolute before:left-0 before:w-1 before:h-6 before:bg-primary before:rounded-r-full hover:bg-surface-container dark:hover:bg-surface-container transition-colors w-full py-2 group" title="Project Alpha">
+<span class="material-symbols-outlined transition-transform group-active:scale-95 duration-100">deployed_code</span>
+</button>
+<!-- Beta Engine -->
+<button class="flex items-center justify-center text-on-surface-variant hover:bg-surface-container dark:hover:bg-surface-container transition-colors w-full py-2 group" title="Beta Engine">
+<span class="material-symbols-outlined transition-transform group-active:scale-95 duration-100">terminal</span>
+</button>
+<!-- Infrastructure -->
+<button class="flex items-center justify-center text-on-surface-variant hover:bg-surface-container dark:hover:bg-surface-container transition-colors w-full py-2 group" title="Infrastructure">
+<span class="material-symbols-outlined transition-transform group-active:scale-95 duration-100">database</span>
+</button>
+<!-- Analytics -->
+<button class="flex items-center justify-center text-on-surface-variant hover:bg-surface-container dark:hover:bg-surface-container transition-colors w-full py-2 group" title="Analytics">
+<span class="material-symbols-outlined transition-transform group-active:scale-95 duration-100">query_stats</span>
+</button>
+</div>
+<div class="flex-grow"></div>
+<div class="flex flex-col space-y-6 w-full pb-4 border-t border-outline-variant pt-4">
+<!-- Add CTA -->
+<button class="flex items-center justify-center text-on-surface hover:text-primary transition-colors w-full py-2 group" title="Add">
+<span class="material-symbols-outlined transition-transform group-active:scale-95 duration-100 bg-surface-container p-1 rounded-full">add</span>
+</button>
+<!-- Settings -->
+<button class="flex items-center justify-center text-on-surface-variant hover:bg-surface-container dark:hover:bg-surface-container transition-colors w-full py-2 group" title="Settings">
+<span class="material-symbols-outlined transition-transform group-active:scale-95 duration-100">settings</span>
+</button>
+<!-- Support -->
+<button class="flex items-center justify-center text-on-surface-variant hover:bg-surface-container dark:hover:bg-surface-container transition-colors w-full py-2 group" title="Support">
+<span class="material-symbols-outlined transition-transform group-active:scale-95 duration-100">help_outline</span>
+</button>
+</div>
+</nav>
+<!-- Main Content Area -->
+<div class="flex-1 ml-sidebar-width flex flex-col relative h-full">
+<!-- TopNavBar -->
+<header class="fixed top-0 right-0 left-sidebar-width h-topbar-height bg-surface dark:bg-surface text-primary dark:text-primary font-label-caps text-label-caps border-b border-outline-variant dark:border-outline-variant flex items-center justify-between px-gutter z-40 transition-all duration-200">
+<div class="flex items-center space-x-6 h-full">
+<span class="font-headline-md text-headline-md font-black text-on-surface mr-4 hidden md:block">Noven</span>
+<!-- Kanban - Active -->
+<button class="text-primary border-b-2 border-primary h-full flex items-center px-4 hover:text-on-surface dark:hover:text-on-surface transition-colors">
+                    Kanban
+                </button>
+<!-- Notes -->
+<button class="text-on-surface-variant h-full flex items-center px-4 hover:text-on-surface dark:hover:text-on-surface transition-colors">
+                    Notes
+                </button>
+<!-- Charts -->
+<button class="text-on-surface-variant h-full flex items-center px-4 hover:text-on-surface dark:hover:text-on-surface transition-colors">
+                    Charts
+                </button>
+<!-- Graph -->
+<button class="text-on-surface-variant h-full flex items-center px-4 hover:text-on-surface dark:hover:text-on-surface transition-colors">
+                    Graph
+                </button>
+<!-- Sprint -->
+<button class="text-on-surface-variant h-full flex items-center px-4 hover:text-on-surface dark:hover:text-on-surface transition-colors">
+                    Sprint
+                </button>
+</div>
+<div class="flex items-center space-x-4">
+<button class="text-on-surface-variant hover:text-primary transition-colors flex items-center justify-center">
+<span class="material-symbols-outlined">search</span>
+</button>
+<button class="text-on-surface-variant hover:text-primary transition-colors flex items-center justify-center relative">
+<span class="material-symbols-outlined">notifications</span>
+<span class="absolute top-0 right-0 w-2 h-2 bg-primary rounded-full"></span>
+</button>
+<div class="w-6 h-6 rounded-full bg-surface-container border border-outline-variant overflow-hidden">
+<img class="w-full h-full object-cover" data-alt="A small, stylized avatar profile picture of a software engineer, rendered in a modern, minimalist digital art style. The avatar features a sleek, tech-wear inspired outfit with subtle glowing accents. The lighting is low-key with a soft, cool blue neon rim light, creating a moody, professional developer aesthetic suitable for a dark mode interface." src="https://lh3.googleusercontent.com/aida-public/AB6AXuA4aSyNL6NKlZ5k0hzVG7GaxWZBGvY4cb_WhCQ_kdGhuMAYDRF8ir0NiP3mqmRDbrfZQrz4vU_ogK_a5HLHO0851qumyTpEk0BF8EtoB4w4EG80SFSXT1HkzONmx4iZXDWc4u92u868m9yy6QatSuYWEOPlCviVb3D7f84iVHbZGmEvanchUUpdiNN3Mtkg9ySNAwjp9GecO7PU-opYp5U-4ykzAQXDVsszIXOjb4nNm9thLhPdLyYFfe7piFU3m5vwkrDn5D_M9zxe"/>
+</div>
+</div>
+</header>
+<!-- Kanban Workspace -->
+<main class="flex-1 overflow-x-auto overflow-y-hidden pt-topbar-height pb-statusbar-height p-gutter flex space-x-gutter bg-surface-dim">
+<!-- Column: Backlog -->
+<div class="w-[300px] flex-shrink-0 flex flex-col max-h-full">
+<div class="flex items-center justify-between mb-4 px-2">
+<div class="flex items-center space-x-2">
+<h2 class="font-headline-md text-headline-md text-on-surface">Backlog</h2>
+<span class="bg-surface-container text-on-surface-variant px-2 py-0.5 rounded text-[10px] font-code-md">12</span>
+</div>
+<button class="text-on-surface-variant hover:text-primary transition-colors">
+<span class="material-symbols-outlined text-sm">add</span>
+</button>
+</div>
+<div class="flex-1 overflow-y-auto space-y-3 pr-1 pb-4">
+<!-- Card 1 -->
+<div class="bg-[#252532] border border-[#2a2a3a] rounded p-panel-padding hover:border-outline-variant transition-colors group cursor-pointer relative overflow-hidden">
+<div class="absolute left-0 top-0 bottom-0 w-1 bg-surface-variant group-hover:bg-primary transition-colors"></div>
+<div class="flex justify-between items-start mb-2 pl-2">
+<span class="text-xs font-code-sm text-on-surface-variant">NV-1042</span>
+<div class="flex items-center space-x-1">
+<span class="material-symbols-outlined text-[14px] text-tertiary">keyboard_double_arrow_up</span>
+</div>
+</div>
+<h3 class="font-body-md text-body-md text-on-surface mb-3 pl-2 leading-tight">Design System Token Migration</h3>
+<div class="flex items-center justify-between pl-2 mt-auto">
+<div class="flex space-x-1">
+<span class="bg-surface text-on-surface-variant border border-outline-variant text-[10px] px-1.5 py-0.5 rounded">Design</span>
+</div>
+<div class="w-5 h-5 rounded-full bg-surface-container border border-outline-variant overflow-hidden">
+<img class="w-full h-full object-cover" data-alt="A minimalist, geometric avatar representing a user profile, styled in a monochromatic dark mode palette. The image consists of sharp, intersecting lines and flat, muted gray shapes forming an abstract portrait. The lighting is completely flat, emphasizing the 2D architectural quality of the design, perfectly suited for a high-density, technical UI layout." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB-3C2uIO61fmUYtcUMkvkt_vMxLuZA8ZG0_0RjohOSJDgUQKJY6IfbFjcjagCNbLWZa5-eP7AwDumIa6ADc-_UYjpkPgnW5Vde-rZ02GMkTDSjylkAb030t17H_0exC-_aVdkMcOU3PB4d-t6ON0rB4O9qtqQKD7V36-_wuRvPvZhDhy3FmTcN_sTCIvscKhvDqS-1aZORw8wOZlVOqEuhaRYwRzoibMU7PtGFtV7nVjhaBshHdyE4v3T8S5XZdt2WT6eXKh8NiWdn"/>
+</div>
+</div>
+</div>
+<!-- Card 2 -->
+<div class="bg-[#252532] border border-[#2a2a3a] rounded p-panel-padding hover:border-outline-variant transition-colors group cursor-pointer relative overflow-hidden">
+<div class="absolute left-0 top-0 bottom-0 w-1 bg-surface-variant group-hover:bg-primary transition-colors"></div>
+<div class="flex justify-between items-start mb-2 pl-2">
+<span class="text-xs font-code-sm text-on-surface-variant">NV-1048</span>
+<div class="flex items-center space-x-1">
+<span class="material-symbols-outlined text-[14px] text-on-surface-variant">drag_handle</span>
+</div>
+</div>
+<h3 class="font-body-md text-body-md text-on-surface mb-3 pl-2 leading-tight">Implement WebSocket Retry Logic</h3>
+<div class="flex items-center justify-between pl-2 mt-auto">
+<div class="flex space-x-1">
+<span class="bg-surface text-on-surface-variant border border-outline-variant text-[10px] px-1.5 py-0.5 rounded">Backend</span>
+<span class="bg-surface text-on-surface-variant border border-outline-variant text-[10px] px-1.5 py-0.5 rounded">Bug</span>
+</div>
+<div class="w-5 h-5 rounded-full bg-surface-container border border-outline-variant overflow-hidden border-dashed flex items-center justify-center">
+<span class="material-symbols-outlined text-[12px] text-on-surface-variant">person_off</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Column: In Progress -->
+<div class="w-[300px] flex-shrink-0 flex flex-col max-h-full">
+<div class="flex items-center justify-between mb-4 px-2">
+<div class="flex items-center space-x-2">
+<h2 class="font-headline-md text-headline-md text-on-surface">In Progress</h2>
+<span class="bg-primary/20 text-primary border border-primary/30 px-2 py-0.5 rounded text-[10px] font-code-md">3</span>
+</div>
+<button class="text-on-surface-variant hover:text-primary transition-colors">
+<span class="material-symbols-outlined text-sm">more_horiz</span>
+</button>
+</div>
+<div class="flex-1 overflow-y-auto space-y-3 pr-1 pb-4">
+<!-- Card 3 (Active focus state example) -->
+<div class="bg-[#252532] border border-primary rounded p-panel-padding shadow-[0_0_0_1px_rgba(192,193,255,0.5)] cursor-pointer relative overflow-hidden">
+<div class="absolute left-0 top-0 bottom-0 w-1 bg-primary"></div>
+<div class="flex justify-between items-start mb-2 pl-2">
+<span class="text-xs font-code-sm text-primary">NV-1039</span>
+<div class="flex items-center space-x-1">
+<span class="material-symbols-outlined text-[14px] text-error">keyboard_double_arrow_up</span>
+</div>
+</div>
+<h3 class="font-body-md text-body-md text-on-surface mb-3 pl-2 leading-tight">API Auth Middleware Migration</h3>
+<div class="flex items-center justify-between pl-2 mt-auto">
+<div class="flex space-x-1">
+<span class="bg-surface text-on-surface-variant border border-outline-variant text-[10px] px-1.5 py-0.5 rounded">Security</span>
+</div>
+<div class="flex -space-x-2">
+<div class="w-5 h-5 rounded-full bg-surface-container border border-surface overflow-hidden relative z-10">
+<img class="w-full h-full object-cover" data-alt="A stylized, low-poly 3D avatar of a cybersecurity expert. The design uses sharp, angular polygons in shades of dark charcoal and deep navy blue. A vibrant, electric purple neon strip runs across the visor. The background is pitch black, emphasizing the cool, technical, and stealthy mood of the character, suitable for a dark mode engineering interface." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBqmr2QjuxK8wm5QoI8AHrRDNwVW1YsgwL9x8J3IakOeJFd4JDPFtdzV3Tnkx_QBqtdmPbedPzvi0u9eVlC3qPkV8LBayzGlcKa5BCddxUvaRG9Rj3SMj7KhGONwm2Gi2905I8wcEflj9yluTrWG39VFKdMBsDNNaxm7z3Ldx_YYvWpf_pbSTUUL3QHPLQRGRmPrGRFJpo6z_szOZFbcrpt2CWrp8QyYSsgiFYkc_yLOyQLPa6JKOWs7bUooCqSGkHlluOerNL2aBSI"/>
+</div>
+</div>
+</div>
+</div>
+<!-- Card 4 -->
+<div class="bg-[#252532] border border-[#2a2a3a] rounded p-panel-padding hover:border-outline-variant transition-colors group cursor-pointer relative overflow-hidden">
+<div class="absolute left-0 top-0 bottom-0 w-1 bg-tertiary-container group-hover:bg-tertiary transition-colors"></div>
+<div class="flex justify-between items-start mb-2 pl-2">
+<span class="text-xs font-code-sm text-on-surface-variant">NV-1045</span>
+<div class="flex items-center space-x-1">
+<span class="material-symbols-outlined text-[14px] text-tertiary">keyboard_arrow_up</span>
+</div>
+</div>
+<h3 class="font-body-md text-body-md text-on-surface mb-3 pl-2 leading-tight">Refactor GL Renderer Pipeline</h3>
+<div class="flex items-center justify-between pl-2 mt-auto">
+<div class="flex space-x-1">
+<span class="bg-surface text-on-surface-variant border border-outline-variant text-[10px] px-1.5 py-0.5 rounded">Graphics</span>
+<span class="bg-surface text-on-surface-variant border border-outline-variant text-[10px] px-1.5 py-0.5 rounded">Perf</span>
+</div>
+<div class="w-5 h-5 rounded-full bg-surface-container border border-outline-variant overflow-hidden">
+<img class="w-full h-full object-cover" data-alt="An abstract, vector-style avatar graphic featuring a wireframe sphere over a dark grid background. The sphere is composed of crisp, thin lines in a muted cyan and gray color scheme. The lighting is uniform and artificial, evoking a sense of precise mathematical calculation and computer graphics engineering. The overall aesthetic is clean, technical, and entirely digital." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB9kep7Fs2v5A7FvJKnoqeD_w4HGi-wjNPJzQTfhttU0RIM4wvTu0c00V9Jp0HjSFaG5UhPUSW7Rv5SpN4550Zj6ZvaZ7v5ksu5VBuSz2W9ArI1himMa0SYewUiLqY1H7RJbeMl-5qTHtN0OYRClX_XAYsst8bIsHPP6WWAgIiUcTkNnRIHmY_bDoChIinC2RS0DUOn7QrOL9LNFaykpUVBFu9GiMe0U0YkHA8TekgjIO4domxStfics1ndmNdmHTWpiR0WsnQdFX1C"/>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Column: Code Review -->
+<div class="w-[300px] flex-shrink-0 flex flex-col max-h-full">
+<div class="flex items-center justify-between mb-4 px-2">
+<div class="flex items-center space-x-2">
+<h2 class="font-headline-md text-headline-md text-on-surface">Code Review</h2>
+<span class="bg-surface-container text-on-surface-variant px-2 py-0.5 rounded text-[10px] font-code-md">2</span>
+</div>
+<button class="text-on-surface-variant hover:text-primary transition-colors">
+<span class="material-symbols-outlined text-sm">more_horiz</span>
+</button>
+</div>
+<div class="flex-1 overflow-y-auto space-y-3 pr-1 pb-4">
+<!-- Card 5 -->
+<div class="bg-[#252532] border border-[#2a2a3a] rounded p-panel-padding hover:border-outline-variant transition-colors group cursor-pointer relative overflow-hidden">
+<div class="absolute left-0 top-0 bottom-0 w-1 bg-secondary-fixed-dim group-hover:bg-secondary-fixed transition-colors"></div>
+<div class="flex justify-between items-start mb-2 pl-2">
+<span class="text-xs font-code-sm text-on-surface-variant">NV-1022</span>
+<div class="flex items-center space-x-1">
+<span class="material-symbols-outlined text-[14px] text-on-surface-variant">drag_handle</span>
+</div>
+</div>
+<h3 class="font-body-md text-body-md text-on-surface mb-3 pl-2 leading-tight">Update gRPC Protobuf Definitions</h3>
+<div class="flex items-center justify-between pl-2 mt-auto">
+<div class="flex space-x-1">
+<span class="bg-surface text-on-surface-variant border border-outline-variant text-[10px] px-1.5 py-0.5 rounded">Core</span>
+</div>
+<div class="flex -space-x-1.5">
+<div class="w-5 h-5 rounded-full bg-surface-container border border-surface overflow-hidden relative z-20">
+<img class="w-full h-full object-cover" data-alt="A stylized portrait avatar of an AI researcher. The image uses a flat, brutalist design approach with minimal shading. The color palette is restricted to dark grays, stark white, and a single accent of neon orange. The character wears thick-rimmed geometric glasses. The lighting is harsh and directional, creating high contrast suitable for a modern, dark-themed technical dashboard." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB-UJSyYVBjp6E8wErwfZiGpykMcJbUvIoct7lFxOKmuf_94s6rJz0xV3Es6v5PqcuqW7glshjZzNpZvp96dxV2m-ZEEe7Gmh-yvZA-ZDzzrgAzGFcnLVF5k-RnyiWteTYHMayrwCRfcKEMOChnrv-KD2cKpuTyaI1sScs4un01O0aUY4UJVXQ3eHtqLgyObU1fokfhVQjA40O9IJ0OxDe5EdTpcoGy6rFId468KLVfRKSakKzovPnPdR_3uvFBBMNWv0omjKEAkFK5"/>
+</div>
+<div class="w-5 h-5 rounded-full bg-surface-container border border-surface overflow-hidden relative z-10">
+<img class="w-full h-full object-cover" data-alt="A small, circular avatar image showing a macro shot of a sleek, dark metallic circuit board. The traces on the board faintly glow with an icy blue light. The focus is incredibly sharp on the central microchip, while the edges softly blur into darkness. The mood is highly technical, precise, and aligns perfectly with a dark mode software engineering interface." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB2Tbe8GvtJ8b232EdhQ-Olx8xFnjUelVu-N40dA1gnEXGZo3dn4-0jc3Zm2aAMXq00rrw_JuxWlZY0VvxlVZJhyg_7unAhquDAkJH9VfrRSj6XVoSCMa3zYaKO7TUjFeMmiPGLBWnO88OhHunKEwIH-hMOJw4Sf9H2Pts8L-yIjiD88XKbpl1ZFDrYBWp3PCApJYehtdSIzPoPZTXwUQ2PJ4jBLHriFsq-aHnveiARc0qC9UBCZWMa4GWZV7fN1xJfVPkSmJBpMr5u"/>
+</div>
+</div>
+</div>
+<div class="mt-2 pl-2 pt-2 border-t border-[#2a2a3a] flex items-center justify-between">
+<div class="flex items-center text-on-surface-variant space-x-1">
+<span class="material-symbols-outlined text-[12px]">chat_bubble_outline</span>
+<span class="text-[10px]">3</span>
+</div>
+<span class="text-[10px] text-tertiary flex items-center"><span class="material-symbols-outlined text-[12px] mr-0.5">warning</span> Needs Changes</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Column: Done -->
+<div class="w-[300px] flex-shrink-0 flex flex-col max-h-full opacity-70">
+<div class="flex items-center justify-between mb-4 px-2">
+<div class="flex items-center space-x-2">
+<h2 class="font-headline-md text-headline-md text-on-surface">Done</h2>
+<span class="bg-surface-container text-on-surface-variant px-2 py-0.5 rounded text-[10px] font-code-md">8</span>
+</div>
+<button class="text-on-surface-variant hover:text-primary transition-colors">
+<span class="material-symbols-outlined text-sm">more_horiz</span>
+</button>
+</div>
+<div class="flex-1 overflow-y-auto space-y-3 pr-1 pb-4">
+<!-- Card 6 -->
+<div class="bg-surface-container-low border border-[#2a2a3a] rounded p-panel-padding group cursor-default relative overflow-hidden">
+<div class="flex justify-between items-start mb-2">
+<span class="text-xs font-code-sm text-on-surface-variant line-through">NV-1018</span>
+<span class="material-symbols-outlined text-[14px] text-on-surface-variant">check_circle</span>
+</div>
+<h3 class="font-body-md text-body-md text-on-surface-variant mb-3 leading-tight line-through">Implement Dark Mode Toggle</h3>
+<div class="flex items-center justify-between mt-auto">
+<div class="flex space-x-1 opacity-50">
+<span class="bg-surface text-on-surface-variant border border-outline-variant text-[10px] px-1.5 py-0.5 rounded">UI/UX</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Empty Column Space for scrolling -->
+<div class="w-8 flex-shrink-0"></div>
+</main>
+<!-- Footer -->
+<footer class="fixed bottom-0 right-0 left-sidebar-width h-statusbar-height bg-surface-container-lowest dark:bg-surface-container-lowest text-primary dark:text-primary font-code-sm text-code-sm border-t border-outline-variant dark:border-outline-variant flex items-center justify-between px-gutter z-40 cursor-default">
+<div class="flex items-center space-x-4">
+<span class="text-on-surface-variant">Sprint 12: 84% Complete</span>
+<!-- Progress Bar in Status Bar -->
+<div class="w-32 h-1.5 bg-[#2a2a3a] rounded-full overflow-hidden">
+<div class="h-full bg-primary" style="width: 84%;"></div>
+</div>
+<span class="text-on-surface-variant border-l border-outline-variant pl-4">Timer: 02:45:12</span>
+</div>
+<div class="flex items-center space-x-4">
+<span class="text-on-surface-variant hover:text-primary transition-colors cursor-pointer">System Health</span>
+<span class="text-on-surface-variant border-l border-outline-variant pl-4 hover:text-primary transition-colors cursor-pointer flex items-center">
+<span class="material-symbols-outlined text-[14px] mr-1">call_split</span>
+                    Branch: main
+                </span>
+<span class="text-on-surface-variant border-l border-outline-variant pl-4 flex items-center">
+<span class="material-symbols-outlined text-[14px] mr-1 text-primary">sync</span>
+                    Synced
+                </span>
+</div>
+</footer>
+</div>
+</body></html>

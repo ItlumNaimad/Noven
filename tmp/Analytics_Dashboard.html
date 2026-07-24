@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Noven Analytics Dashboard</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&amp;family=JetBrains+Mono:wght@400&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    "colors": {
+                        "surface-variant": "#353438",
+                        "on-primary-fixed-variant": "#2f2ebe",
+                        "surface-tint": "#c0c1ff",
+                        "tertiary-fixed-dim": "#ffb783",
+                        "on-secondary": "#2f2f3d",
+                        "surface-container-highest": "#353438",
+                        "surface-container-high": "#2a2a2d",
+                        "inverse-primary": "#494bd6",
+                        "outline-variant": "#464554",
+                        "secondary-container": "#464554",
+                        "on-secondary-fixed-variant": "#464554",
+                        "error-container": "#93000a",
+                        "secondary-fixed": "#e3e0f2",
+                        "on-tertiary-fixed": "#301400",
+                        "on-tertiary-container": "#452000",
+                        "tertiary-container": "#d97721",
+                        "on-primary-container": "#0d0096",
+                        "on-secondary-container": "#b5b3c4",
+                        "tertiary": "#ffb783",
+                        "surface-container-lowest": "#0e0e11",
+                        "inverse-on-surface": "#303033",
+                        "surface-container": "#1f1f22",
+                        "on-error": "#690005",
+                        "surface-bright": "#39393c",
+                        "tertiary-fixed": "#ffdcc5",
+                        "on-surface": "#e4e1e6",
+                        "outline": "#908fa0",
+                        "on-background": "#e4e1e6",
+                        "error": "#ffb4ab",
+                        "primary-fixed-dim": "#c0c1ff",
+                        "secondary-fixed-dim": "#c7c5d6",
+                        "primary-container": "#8083ff",
+                        "inverse-surface": "#e4e1e6",
+                        "on-tertiary-fixed-variant": "#703700",
+                        "secondary": "#c7c5d6",
+                        "on-error-container": "#ffdad6",
+                        "primary-fixed": "#e1e0ff",
+                        "on-secondary-fixed": "#1a1a27",
+                        "on-tertiary": "#4f2500",
+                        "background": "#131316",
+                        "surface": "#131316",
+                        "on-surface-variant": "#c7c4d7",
+                        "primary": "#c0c1ff",
+                        "on-primary-fixed": "#07006c",
+                        "surface-container-low": "#1b1b1e",
+                        "on-primary": "#1000a9",
+                        "surface-dim": "#131316"
+                    },
+                    "borderRadius": {
+                        "DEFAULT": "0.125rem",
+                        "lg": "0.25rem",
+                        "xl": "0.5rem",
+                        "full": "0.75rem"
+                    },
+                    "spacing": {
+                        "topbar-height": "48px",
+                        "panel-padding": "12px",
+                        "sidebar-width": "64px",
+                        "statusbar-height": "28px",
+                        "gutter": "16px"
+                    },
+                    "fontFamily": {
+                        "body-sm": ["Inter"],
+                        "code-md": ["JetBrains Mono"],
+                        "headline-lg": ["Inter"],
+                        "headline-md": ["Inter"],
+                        "label-caps": ["Inter"],
+                        "code-sm": ["JetBrains Mono"],
+                        "body-md": ["Inter"]
+                    },
+                    "fontSize": {
+                        "body-sm": ["13px", {"lineHeight": "18px", "fontWeight": "400"}],
+                        "code-md": ["13px", {"lineHeight": "20px", "fontWeight": "400"}],
+                        "headline-lg": ["24px", {"lineHeight": "32px", "letterSpacing": "-0.02em", "fontWeight": "600"}],
+                        "headline-md": ["18px", {"lineHeight": "24px", "letterSpacing": "-0.01em", "fontWeight": "600"}],
+                        "label-caps": ["11px", {"lineHeight": "16px", "letterSpacing": "0.05em", "fontWeight": "700"}],
+                        "code-sm": ["12px", {"lineHeight": "18px", "fontWeight": "400"}],
+                        "body-md": ["14px", {"lineHeight": "20px", "fontWeight": "400"}]
+                    }
+                }
+            }
+        }
+    </script>
+<style>
+        /* Custom scrollbar for deep-focus technical UI */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #131316;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #353438;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #464554;
+        }
+        .chart-grid {
+            background-size: 24px 24px;
+            background-image: linear-gradient(to right, rgba(70, 69, 84, 0.1) 1px, transparent 1px),
+                              linear-gradient(to bottom, rgba(70, 69, 84, 0.1) 1px, transparent 1px);
+        }
+    </style>
+</head>
+<body class="bg-background text-on-background font-body-sm antialiased overflow-hidden selection:bg-primary-container selection:text-on-primary-container">
+<!-- SideNavBar -->
+<nav class="fixed left-0 top-0 h-screen w-sidebar-width bg-background border-r border-outline-variant flex flex-col items-center py-4 space-y-4 z-50">
+<!-- Brand Logo -->
+<div class="mb-4 flex flex-col items-center cursor-pointer group">
+<div class="w-8 h-8 bg-primary rounded flex items-center justify-center font-headline-md text-headline-md font-bold text-on-primary group-hover:bg-primary-fixed transition-colors">Nv</div>
+<span class="font-code-sm text-code-sm text-on-surface-variant mt-1">V1.0</span>
+</div>
+<!-- CTA -->
+<button class="w-10 h-10 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center hover:bg-primary hover:text-on-primary transition-colors shadow-none mb-4">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">add</span>
+</button>
+<!-- Tabs -->
+<div class="flex-1 flex flex-col w-full space-y-2">
+<a class="w-full h-12 flex items-center justify-center text-on-surface-variant hover:bg-surface-container transition-colors group relative" href="#" title="Project Alpha">
+<span class="material-symbols-outlined group-hover:text-primary transition-colors">deployed_code</span>
+</a>
+<a class="w-full h-12 flex items-center justify-center text-on-surface-variant hover:bg-surface-container transition-colors group relative" href="#" title="Beta Engine">
+<span class="material-symbols-outlined group-hover:text-primary transition-colors">terminal</span>
+</a>
+<a class="w-full h-12 flex items-center justify-center text-on-surface-variant hover:bg-surface-container transition-colors group relative" href="#" title="Infrastructure">
+<span class="material-symbols-outlined group-hover:text-primary transition-colors">database</span>
+</a>
+<a class="w-full h-12 relative flex items-center justify-center text-primary before:absolute before:left-0 before:w-1 before:h-6 before:bg-primary before:rounded-r-full active:scale-95 duration-100 bg-surface-container" href="#" title="Analytics">
+<span class="material-symbols-outlined">query_stats</span>
+</a>
+</div>
+<!-- Footer Tabs -->
+<div class="mt-auto flex flex-col w-full space-y-2">
+<a class="w-full h-12 flex items-center justify-center text-on-surface-variant hover:bg-surface-container transition-colors group" href="#" title="Settings">
+<span class="material-symbols-outlined group-hover:text-primary transition-colors">settings</span>
+</a>
+<a class="w-full h-12 flex items-center justify-center text-on-surface-variant hover:bg-surface-container transition-colors group" href="#" title="Support">
+<span class="material-symbols-outlined group-hover:text-primary transition-colors">help_outline</span>
+</a>
+</div>
+</nav>
+<!-- TopNavBar -->
+<header class="fixed top-0 right-0 left-sidebar-width h-topbar-height bg-surface border-b border-outline-variant flex items-center justify-between px-gutter z-40">
+<div class="flex items-center h-full space-x-6">
+<span class="font-headline-md text-headline-md font-black text-on-surface mr-4 tracking-tight">Noven</span>
+<nav class="flex h-full space-x-1 font-label-caps text-label-caps">
+<a class="text-on-surface-variant h-full flex items-center px-4 hover:text-on-surface transition-all duration-200" href="#">Kanban</a>
+<a class="text-on-surface-variant h-full flex items-center px-4 hover:text-on-surface transition-all duration-200" href="#">Notes</a>
+<a class="text-primary border-b-2 border-primary h-full flex items-center px-4 transition-all duration-200 bg-surface-container-low" href="#">Charts</a>
+<a class="text-on-surface-variant h-full flex items-center px-4 hover:text-on-surface transition-all duration-200" href="#">Graph</a>
+<a class="text-on-surface-variant h-full flex items-center px-4 hover:text-on-surface transition-all duration-200" href="#">Sprint</a>
+</nav>
+</div>
+<div class="flex items-center space-x-4">
+<div class="relative group">
+<div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+<span class="material-symbols-outlined text-outline text-[18px]">search</span>
+</div>
+<input class="bg-surface-container-low border border-outline-variant text-on-surface text-sm rounded focus:ring-1 focus:ring-primary focus:border-primary block w-64 pl-10 p-1.5 transition-colors font-body-sm placeholder-outline" placeholder="Search Analytics..." type="text"/>
+<div class="absolute inset-y-0 right-0 pr-2 flex items-center pointer-events-none">
+<span class="font-code-sm text-outline border border-outline-variant rounded px-1 text-[10px]">⌘K</span>
+</div>
+</div>
+<button class="text-on-surface-variant hover:text-on-surface transition-colors p-1 relative">
+<span class="material-symbols-outlined">notifications</span>
+<span class="absolute top-1 right-1 w-2 h-2 bg-error rounded-full"></span>
+</button>
+</div>
+</header>
+<!-- Main Content Workspace -->
+<main class="fixed top-topbar-height right-0 left-sidebar-width bottom-statusbar-height bg-surface-container-lowest overflow-y-auto p-gutter chart-grid">
+<!-- Header Controls -->
+<div class="flex justify-between items-center mb-6">
+<div>
+<h1 class="font-headline-lg text-headline-lg text-on-surface mb-1">Sprint Analytics</h1>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Real-time performance metrics for Engine V1.0</p>
+</div>
+<div class="flex space-x-3">
+<button class="bg-surface-container-low border border-outline-variant text-on-surface px-3 py-1.5 rounded flex items-center space-x-2 hover:border-primary transition-colors font-body-sm text-body-sm">
+<span class="material-symbols-outlined text-[16px]">calendar_today</span>
+<span>Last 14 Days</span>
+<span class="material-symbols-outlined text-[16px]">arrow_drop_down</span>
+</button>
+<button class="bg-surface-container-low border border-outline-variant text-on-surface px-3 py-1.5 rounded flex items-center space-x-2 hover:border-primary transition-colors font-body-sm text-body-sm">
+<span class="material-symbols-outlined text-[16px]">filter_list</span>
+<span>Filter</span>
+</button>
+<button class="bg-primary text-on-primary px-4 py-1.5 rounded font-body-sm text-body-sm font-semibold hover:bg-primary-fixed transition-colors flex items-center space-x-2 shadow-sm">
+<span class="material-symbols-outlined text-[16px]">download</span>
+<span>Export CSV</span>
+</button>
+</div>
+</div>
+<!-- 2x2 Grid -->
+<div class="grid grid-cols-1 xl:grid-cols-2 gap-gutter">
+<!-- Chart 1: Velocity Chart (Bar) -->
+<div class="bg-surface border border-outline-variant rounded p-panel-padding flex flex-col h-[340px]">
+<div class="flex justify-between items-start mb-4">
+<div>
+<h2 class="font-headline-md text-headline-md text-on-surface">Sprint Velocity</h2>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-0.5">Story points completed vs. planned</p>
+</div>
+<button class="text-outline hover:text-on-surface"><span class="material-symbols-outlined text-[20px]">more_vert</span></button>
+</div>
+<div class="flex-1 relative flex items-end justify-between px-4 pb-6 mt-4">
+<!-- Y-Axis -->
+<div class="absolute left-0 top-0 bottom-6 w-8 flex flex-col justify-between font-code-sm text-code-sm text-outline border-r border-outline-variant pr-2 text-right">
+<span>60</span><span>45</span><span>30</span><span>15</span><span>0</span>
+</div>
+<!-- Grid Lines -->
+<div class="absolute left-8 right-4 top-2 bottom-6 flex flex-col justify-between pointer-events-none">
+<div class="w-full h-px bg-surface-variant"></div>
+<div class="w-full h-px bg-surface-variant"></div>
+<div class="w-full h-px bg-surface-variant"></div>
+<div class="w-full h-px bg-surface-variant"></div>
+<div class="w-full h-px border-b border-outline-variant"></div>
+</div>
+<!-- Bars -->
+<div class="ml-10 w-full flex justify-around items-end h-full relative z-10">
+<!-- Sprint 1 -->
+<div class="flex flex-col items-center group">
+<div class="flex space-x-1 items-end h-48 w-12">
+<div class="w-5 bg-surface-variant rounded-t" style="height: 65%;"></div>
+<div class="w-5 bg-primary rounded-t" style="height: 60%;"></div>
+</div>
+<span class="font-code-sm text-code-sm text-outline mt-2 absolute -bottom-6">S1</span>
+<!-- Tooltip -->
+<div class="absolute -top-10 opacity-0 group-hover:opacity-100 transition-opacity bg-inverse-surface text-inverse-on-surface px-2 py-1 rounded font-code-sm text-code-sm whitespace-nowrap pointer-events-none z-20">
+                                S1: 39 / 42 pts
+                            </div>
+</div>
+<!-- Sprint 2 -->
+<div class="flex flex-col items-center group">
+<div class="flex space-x-1 items-end h-48 w-12">
+<div class="w-5 bg-surface-variant rounded-t" style="height: 70%;"></div>
+<div class="w-5 bg-primary rounded-t" style="height: 75%;"></div>
+</div>
+<span class="font-code-sm text-code-sm text-outline mt-2 absolute -bottom-6">S2</span>
+<div class="absolute -top-10 opacity-0 group-hover:opacity-100 transition-opacity bg-inverse-surface text-inverse-on-surface px-2 py-1 rounded font-code-sm text-code-sm whitespace-nowrap pointer-events-none z-20">
+                                S2: 45 / 42 pts
+                            </div>
+</div>
+<!-- Sprint 3 -->
+<div class="flex flex-col items-center group">
+<div class="flex space-x-1 items-end h-48 w-12">
+<div class="w-5 bg-surface-variant rounded-t" style="height: 75%;"></div>
+<div class="w-5 bg-primary rounded-t" style="height: 68%;"></div>
+</div>
+<span class="font-code-sm text-code-sm text-outline mt-2 absolute -bottom-6">S3</span>
+<div class="absolute -top-10 opacity-0 group-hover:opacity-100 transition-opacity bg-inverse-surface text-inverse-on-surface px-2 py-1 rounded font-code-sm text-code-sm whitespace-nowrap pointer-events-none z-20">
+                                S3: 41 / 45 pts
+                            </div>
+</div>
+<!-- Sprint 4 -->
+<div class="flex flex-col items-center group">
+<div class="flex space-x-1 items-end h-48 w-12 relative">
+<div class="w-5 bg-surface-variant rounded-t" style="height: 80%;"></div>
+<div class="w-5 bg-primary rounded-t border border-primary-fixed shadow-[0_0_8px_rgba(192,193,255,0.4)]" style="height: 85%;"></div>
+</div>
+<span class="font-code-sm text-code-sm text-primary font-bold mt-2 absolute -bottom-6">S4</span>
+<div class="absolute -top-10 opacity-0 group-hover:opacity-100 transition-opacity bg-inverse-surface text-inverse-on-surface px-2 py-1 rounded font-code-sm text-code-sm whitespace-nowrap pointer-events-none z-20">
+                                S4: 51 / 48 pts
+                            </div>
+</div>
+</div>
+</div>
+<div class="mt-4 flex items-center justify-center space-x-6">
+<div class="flex items-center space-x-2">
+<div class="w-3 h-3 bg-surface-variant rounded-sm border border-outline-variant"></div>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Planned</span>
+</div>
+<div class="flex items-center space-x-2">
+<div class="w-3 h-3 bg-primary rounded-sm"></div>
+<span class="font-body-sm text-body-sm text-on-surface">Completed</span>
+</div>
+</div>
+</div>
+<!-- Chart 2: Burndown Chart (Line) -->
+<div class="bg-surface border border-outline-variant rounded p-panel-padding flex flex-col h-[340px]">
+<div class="flex justify-between items-start mb-4">
+<div>
+<h2 class="font-headline-md text-headline-md text-on-surface">Sprint Burndown</h2>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-0.5">Remaining effort over time (Sprint 12)</p>
+</div>
+<div class="flex items-center space-x-2">
+<span class="px-2 py-0.5 bg-surface-variant text-on-surface rounded font-code-sm text-[10px] border border-outline-variant">Active</span>
+<button class="text-outline hover:text-on-surface"><span class="material-symbols-outlined text-[20px]">more_vert</span></button>
+</div>
+</div>
+<div class="flex-1 relative flex items-end justify-between px-4 pb-6 mt-4 overflow-hidden">
+<!-- SVG Line Chart Mockup -->
+<svg class="absolute inset-0 w-full h-full pl-8 pb-6 pr-4 pt-2 overflow-visible" preserveaspectratio="none">
+<!-- Ideal Line -->
+<line stroke="#464554" stroke-dasharray="4 4" stroke-width="1.5" x1="32" x2="100%" y1="8" y2="calc(100% - 24px)"></line>
+<!-- Actual Line -->
+<polyline fill="none" points="32,8 20%,30% 40%,25% 60%,50% 80%,80% 85%,90%" stroke="#c0c1ff" stroke-width="2.5"></polyline>
+<!-- Area Fill -->
+<polygon fill="url(#burndown-gradient)" opacity="0.15" points="32,8 20%,30% 40%,25% 60%,50% 80%,80% 85%,90% 85%,calc(100% - 24px) 32,calc(100% - 24px)"></polygon>
+<!-- Data Points -->
+<circle class="hover:r-6 transition-all cursor-pointer" cx="20%" cy="30%" fill="#131316" r="4" stroke="#c0c1ff" stroke-width="2"></circle>
+<circle class="hover:r-6 transition-all cursor-pointer" cx="40%" cy="25%" fill="#131316" r="4" stroke="#c0c1ff" stroke-width="2"></circle>
+<circle class="hover:r-6 transition-all cursor-pointer" cx="60%" cy="50%" fill="#131316" r="4" stroke="#c0c1ff" stroke-width="2"></circle>
+<circle class="hover:r-6 transition-all cursor-pointer" cx="80%" cy="80%" fill="#131316" r="4" stroke="#c0c1ff" stroke-width="2"></circle>
+<!-- Current Point / Pulse -->
+<circle cx="85%" cy="90%" fill="#c0c1ff" r="4"></circle>
+<circle class="animate-ping opacity-50" cx="85%" cy="90%" fill="none" r="10" stroke="#c0c1ff" stroke-width="1"></circle>
+<defs>
+<lineargradient id="burndown-gradient" x1="0" x2="0" y1="0" y2="1">
+<stop offset="0%" stop-color="#c0c1ff"></stop>
+<stop offset="100%" stop-color="#131316" stop-opacity="0"></stop>
+</lineargradient>
+</defs>
+</svg>
+<!-- Y-Axis -->
+<div class="absolute left-0 top-0 bottom-6 w-8 flex flex-col justify-between font-code-sm text-code-sm text-outline border-r border-outline-variant pr-2 text-right bg-surface z-10 py-2">
+<span>84</span><span>63</span><span>42</span><span>21</span><span>0</span>
+</div>
+<!-- X-Axis -->
+<div class="absolute left-8 right-4 bottom-0 h-6 flex justify-between font-code-sm text-code-sm text-outline border-t border-outline-variant pt-1">
+<span>Mon</span><span>Wed</span><span>Fri</span><span>Mon</span><span>Wed</span><span>Fri</span>
+</div>
+</div>
+</div>
+<!-- Chart 3: Cycle Time Distribution (Scatter) -->
+<div class="bg-surface border border-outline-variant rounded p-panel-padding flex flex-col h-[340px]">
+<div class="flex justify-between items-start mb-4">
+<div>
+<h2 class="font-headline-md text-headline-md text-on-surface">Cycle Time Distribution</h2>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-0.5">Days to completion by issue size</p>
+</div>
+<span class="font-code-md text-primary bg-primary-container/10 px-2 py-1 rounded border border-primary/20">Avg: 3.2d</span>
+</div>
+<div class="flex-1 relative bg-surface-container-low/50 border border-outline-variant rounded mt-2 overflow-hidden group">
+<!-- Scatter Plot Mockup via CSS grid/absolute positioning -->
+<!-- Y Axis Label -->
+<div class="absolute left-2 top-1/2 -translate-y-1/2 -rotate-90 origin-center font-label-caps text-outline text-[10px] tracking-widest whitespace-nowrap">
+                        DAYS TO CLOSE
+                    </div>
+<!-- X Axis Label -->
+<div class="absolute bottom-2 left-1/2 -translate-x-1/2 font-label-caps text-outline text-[10px] tracking-widest">
+                        ISSUE COMPLEXITY (STORY POINTS)
+                    </div>
+<!-- Target SLA Line -->
+<div class="absolute left-8 right-0 top-[40%] h-px bg-error-container border-t border-dashed border-error opacity-50 z-0 pointer-events-none"></div>
+<div class="absolute right-2 top-[calc(40%-16px)] font-code-sm text-error text-[10px]">SLA (5d)</div>
+<!-- Scatter Points -->
+<div class="absolute inset-8 z-10">
+<!-- Small / Fast -->
+<div class="absolute left-[10%] top-[80%] w-3 h-3 rounded-full bg-secondary opacity-70 hover:opacity-100 hover:scale-150 transition-all border border-background cursor-crosshair"></div>
+<div class="absolute left-[15%] top-[75%] w-3 h-3 rounded-full bg-primary opacity-70 hover:opacity-100 hover:scale-150 transition-all border border-background cursor-crosshair"></div>
+<div class="absolute left-[12%] top-[85%] w-3 h-3 rounded-full bg-secondary opacity-70 hover:opacity-100 hover:scale-150 transition-all border border-background cursor-crosshair"></div>
+<!-- Medium -->
+<div class="absolute left-[40%] top-[60%] w-4 h-4 rounded-full bg-primary opacity-80 hover:opacity-100 hover:scale-125 transition-all border border-background cursor-crosshair shadow-[0_0_8px_rgba(192,193,255,0.3)]"></div>
+<div class="absolute left-[45%] top-[50%] w-4 h-4 rounded-full bg-secondary opacity-70 hover:opacity-100 hover:scale-125 transition-all border border-background cursor-crosshair"></div>
+<div class="absolute left-[35%] top-[65%] w-4 h-4 rounded-full bg-primary opacity-70 hover:opacity-100 hover:scale-125 transition-all border border-background cursor-crosshair"></div>
+<div class="absolute left-[50%] top-[30%] w-4 h-4 rounded-full bg-error opacity-80 hover:opacity-100 hover:scale-125 transition-all border border-background cursor-crosshair"></div> <!-- Outlier -->
+<!-- Large -->
+<div class="absolute left-[80%] top-[35%] w-5 h-5 rounded-full bg-primary opacity-90 hover:opacity-100 hover:scale-110 transition-all border border-background cursor-crosshair shadow-[0_0_12px_rgba(192,193,255,0.4)]"></div>
+<div class="absolute left-[75%] top-[45%] w-5 h-5 rounded-full bg-secondary opacity-70 hover:opacity-100 hover:scale-110 transition-all border border-background cursor-crosshair"></div>
+<div class="absolute left-[85%] top-[20%] w-5 h-5 rounded-full bg-error opacity-90 hover:opacity-100 hover:scale-110 transition-all border border-background cursor-crosshair"></div> <!-- Major Outlier -->
+</div>
+</div>
+</div>
+<!-- Chart 4: Task Type Breakdown (Donut) -->
+<div class="bg-surface border border-outline-variant rounded p-panel-padding flex flex-col h-[340px]">
+<div class="flex justify-between items-start mb-4">
+<div>
+<h2 class="font-headline-md text-headline-md text-on-surface">Task Type Breakdown</h2>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-0.5">Work item distribution by category</p>
+</div>
+<button class="text-outline hover:text-on-surface"><span class="material-symbols-outlined text-[20px]">more_vert</span></button>
+</div>
+<div class="flex-1 flex items-center justify-between px-4">
+<!-- Donut Chart SVG -->
+<div class="relative w-48 h-48 flex-shrink-0">
+<svg class="w-full h-full transform -rotate-90" viewbox="0 0 100 100">
+<!-- Background ring -->
+<circle cx="50" cy="50" fill="transparent" r="40" stroke="#2a2a2d" stroke-width="12"></circle>
+<!-- Segments (stroke-dasharray = Circumference ~251) -->
+<!-- Feature (55%) -->
+<circle class="hover:stroke-w-14 transition-all cursor-pointer" cx="50" cy="50" fill="transparent" r="40" stroke="#c0c1ff" stroke-dasharray="138 251" stroke-dashoffset="0" stroke-width="12"></circle>
+<!-- Bug (25%) -->
+<circle class="hover:stroke-w-14 transition-all cursor-pointer" cx="50" cy="50" fill="transparent" r="40" stroke="#ffb4ab" stroke-dasharray="63 251" stroke-dashoffset="-138" stroke-width="12"></circle>
+<!-- Chore (15%) -->
+<circle class="hover:stroke-w-14 transition-all cursor-pointer" cx="50" cy="50" fill="transparent" r="40" stroke="#c7c5d6" stroke-dasharray="38 251" stroke-dashoffset="-201" stroke-width="12"></circle>
+<!-- Doc (5%) -->
+<circle class="hover:stroke-w-14 transition-all cursor-pointer" cx="50" cy="50" fill="transparent" r="40" stroke="#ffb783" stroke-dasharray="12 251" stroke-dashoffset="-239" stroke-width="12"></circle>
+</svg>
+<!-- Center Label -->
+<div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+<span class="font-headline-lg text-headline-lg font-bold text-on-surface">142</span>
+<span class="font-label-caps text-label-caps text-outline mt-1">TOTAL ISSUES</span>
+</div>
+</div>
+<!-- Legend -->
+<div class="flex flex-col space-y-4 ml-6 flex-1">
+<div class="flex items-center justify-between group cursor-pointer p-1 -mx-1 rounded hover:bg-surface-container transition-colors">
+<div class="flex items-center space-x-3">
+<div class="w-3 h-3 rounded-sm bg-primary"></div>
+<span class="font-body-md text-on-surface group-hover:text-primary transition-colors">Feature</span>
+</div>
+<div class="flex items-center space-x-4">
+<span class="font-code-md text-on-surface-variant">55%</span>
+<span class="font-code-md font-bold text-on-surface w-6 text-right">78</span>
+</div>
+</div>
+<div class="flex items-center justify-between group cursor-pointer p-1 -mx-1 rounded hover:bg-surface-container transition-colors">
+<div class="flex items-center space-x-3">
+<div class="w-3 h-3 rounded-sm bg-error"></div>
+<span class="font-body-md text-on-surface group-hover:text-error transition-colors">Bug Fix</span>
+</div>
+<div class="flex items-center space-x-4">
+<span class="font-code-md text-on-surface-variant">25%</span>
+<span class="font-code-md font-bold text-on-surface w-6 text-right">35</span>
+</div>
+</div>
+<div class="flex items-center justify-between group cursor-pointer p-1 -mx-1 rounded hover:bg-surface-container transition-colors">
+<div class="flex items-center space-x-3">
+<div class="w-3 h-3 rounded-sm bg-secondary"></div>
+<span class="font-body-md text-on-surface group-hover:text-secondary transition-colors">Chore</span>
+</div>
+<div class="flex items-center space-x-4">
+<span class="font-code-md text-on-surface-variant">15%</span>
+<span class="font-code-md font-bold text-on-surface w-6 text-right">21</span>
+</div>
+</div>
+<div class="flex items-center justify-between group cursor-pointer p-1 -mx-1 rounded hover:bg-surface-container transition-colors">
+<div class="flex items-center space-x-3">
+<div class="w-3 h-3 rounded-sm bg-tertiary"></div>
+<span class="font-body-md text-on-surface group-hover:text-tertiary transition-colors">Docs</span>
+</div>
+<div class="flex items-center space-x-4">
+<span class="font-code-md text-on-surface-variant">5%</span>
+<span class="font-code-md font-bold text-on-surface w-6 text-right">8</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Bottom padding for scroll -->
+<div class="h-8"></div>
+</main>
+<!-- Footer -->
+<footer class="fixed bottom-0 right-0 left-sidebar-width h-statusbar-height bg-surface-container-lowest border-t border-outline-variant flex items-center justify-between px-gutter z-50 font-code-sm text-code-sm cursor-default">
+<div class="flex items-center space-x-4 text-on-surface-variant">
+<span class="flex items-center space-x-2">
+<span class="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
+<span>Sprint 12: 84% Complete</span>
+</span>
+<span class="text-outline border-l border-outline-variant pl-4 py-0.5">Timer: 02:45:12</span>
+<span class="text-outline border-l border-outline-variant pl-4 py-0.5 flex items-center space-x-1">
+<span class="material-symbols-outlined text-[14px]">sync</span>
+<span>Synced</span>
+</span>
+</div>
+<div class="flex items-center space-x-4">
+<a class="text-on-surface-variant hover:text-primary transition-colors" href="#">System Health</a>
+<a class="text-on-surface-variant hover:text-primary transition-colors flex items-center space-x-1 bg-surface-container px-2 py-0.5 rounded border border-outline-variant" href="#">
+<span class="material-symbols-outlined text-[14px]">call_split</span>
+<span>Branch: main</span>
+</a>
+</div>
+</footer>
+</body></html>

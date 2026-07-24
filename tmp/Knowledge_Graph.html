@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Noven - Knowledge Graph</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&amp;family=JetBrains+Mono:wght@400&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+          darkMode: "class",
+          theme: {
+            extend: {
+              "colors": {
+                      "surface-variant": "#353438",
+                      "on-primary-fixed-variant": "#2f2ebe",
+                      "surface-tint": "#c0c1ff",
+                      "tertiary-fixed-dim": "#ffb783",
+                      "on-secondary": "#2f2f3d",
+                      "surface-container-highest": "#353438",
+                      "surface-container-high": "#2a2a2d",
+                      "inverse-primary": "#494bd6",
+                      "outline-variant": "#464554",
+                      "secondary-container": "#464554",
+                      "on-secondary-fixed-variant": "#464554",
+                      "error-container": "#93000a",
+                      "secondary-fixed": "#e3e0f2",
+                      "on-tertiary-fixed": "#301400",
+                      "on-tertiary-container": "#452000",
+                      "tertiary-container": "#d97721",
+                      "on-primary-container": "#0d0096",
+                      "on-secondary-container": "#b5b3c4",
+                      "tertiary": "#ffb783",
+                      "surface-container-lowest": "#0e0e11",
+                      "inverse-on-surface": "#303033",
+                      "surface-container": "#1f1f22",
+                      "on-error": "#690005",
+                      "surface-bright": "#39393c",
+                      "tertiary-fixed": "#ffdcc5",
+                      "on-surface": "#e4e1e6",
+                      "outline": "#908fa0",
+                      "on-background": "#e4e1e6",
+                      "error": "#ffb4ab",
+                      "primary-fixed-dim": "#c0c1ff",
+                      "secondary-fixed-dim": "#c7c5d6",
+                      "primary-container": "#8083ff",
+                      "inverse-surface": "#e4e1e6",
+                      "on-tertiary-fixed-variant": "#703700",
+                      "secondary": "#c7c5d6",
+                      "on-error-container": "#ffdad6",
+                      "primary-fixed": "#e1e0ff",
+                      "on-secondary-fixed": "#1a1a27",
+                      "on-tertiary": "#4f2500",
+                      "background": "#131316",
+                      "surface": "#131316",
+                      "on-surface-variant": "#c7c4d7",
+                      "primary": "#c0c1ff",
+                      "on-primary-fixed": "#07006c",
+                      "surface-container-low": "#1b1b1e",
+                      "on-primary": "#1000a9",
+                      "surface-dim": "#131316"
+              },
+              "borderRadius": {
+                      "DEFAULT": "0.125rem",
+                      "lg": "0.25rem",
+                      "xl": "0.5rem",
+                      "full": "0.75rem"
+              },
+              "spacing": {
+                      "topbar-height": "48px",
+                      "panel-padding": "12px",
+                      "sidebar-width": "64px",
+                      "statusbar-height": "28px",
+                      "gutter": "16px"
+              },
+              "fontFamily": {
+                      "body-sm": ["Inter"],
+                      "code-md": ["JetBrains Mono"],
+                      "headline-lg": ["Inter"],
+                      "headline-md": ["Inter"],
+                      "label-caps": ["Inter"],
+                      "code-sm": ["JetBrains Mono"],
+                      "body-md": ["Inter"]
+              },
+              "fontSize": {
+                      "body-sm": ["13px", {"lineHeight": "18px", "fontWeight": "400"}],
+                      "code-md": ["13px", {"lineHeight": "20px", "fontWeight": "400"}],
+                      "headline-lg": ["24px", {"lineHeight": "32px", "letterSpacing": "-0.02em", "fontWeight": "600"}],
+                      "headline-md": ["18px", {"lineHeight": "24px", "letterSpacing": "-0.01em", "fontWeight": "600"}],
+                      "label-caps": ["11px", {"lineHeight": "16px", "letterSpacing": "0.05em", "fontWeight": "700"}],
+                      "code-sm": ["12px", {"lineHeight": "18px", "fontWeight": "400"}],
+                      "body-md": ["14px", {"lineHeight": "20px", "fontWeight": "400"}]
+              }
+            }
+          }
+        }
+    </script>
+<style>
+        body { margin: 0; overflow: hidden; background-color: #131316; }
+        
+        /* Custom styles for the graph visualization */
+        .node {
+            position: absolute;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+            border: 1px solid #464554;
+        }
+        
+        .node:hover {
+            transform: scale(1.1);
+            z-index: 10;
+        }
+        
+        .node.active {
+            border: 2px solid #6366f1; /* Primary Indigo */
+            box-shadow: 0 0 12px rgba(99, 102, 241, 0.4);
+            z-index: 20;
+        }
+        
+        .node-type-task { background-color: #2a2a2d; }
+        .node-type-note { background-color: #353438; }
+        .node-type-code { background-color: #1b1b1e; border-color: #6366f1; }
+        
+        .edge {
+            position: absolute;
+            background-color: #464554; /* outline-variant */
+            height: 1px;
+            transform-origin: left center;
+            z-index: 1;
+            opacity: 0.4;
+        }
+        
+        .edge.active {
+            background-color: #6366f1;
+            opacity: 0.8;
+            height: 2px;
+            z-index: 5;
+        }
+        
+        /* Grid background for depth */
+        .graph-container {
+            background-image: 
+                linear-gradient(to right, rgba(70, 69, 84, 0.05) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(70, 69, 84, 0.05) 1px, transparent 1px);
+            background-size: 40px 40px;
+            background-position: center center;
+        }
+    </style>
+</head>
+<body class="bg-background text-on-surface font-body-sm antialiased h-screen w-screen overflow-hidden flex">
+<!-- SideNavBar -->
+<nav class="fixed left-0 top-0 h-screen w-sidebar-width bg-background dark:bg-background border-r border-outline-variant dark:border-outline-variant flex flex-col items-center py-4 space-y-4 z-50">
+<!-- Logo -->
+<div class="mb-6 flex flex-col items-center">
+<div class="w-8 h-8 bg-primary-container rounded flex items-center justify-center font-headline-md text-headline-md font-bold text-on-primary-container">
+                Nv
+            </div>
+</div>
+<!-- CTA -->
+<button class="w-10 h-10 rounded-full bg-surface-container flex items-center justify-center text-primary border border-outline-variant hover:bg-surface-variant transition-colors mb-4 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 0;">add</span>
+</button>
+<!-- Main Nav -->
+<div class="flex-1 w-full flex flex-col items-center space-y-2">
+<!-- Project Alpha - Active (implied by design context usually, but Graph is active in TopNav) -->
+<button class="w-10 h-10 relative flex items-center justify-center text-primary before:absolute before:left-0 before:w-1 before:h-6 before:bg-primary before:rounded-r-full hover:bg-surface-container dark:hover:bg-surface-container transition-colors group" title="Project Alpha">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">deployed_code</span>
+<div class="absolute left-full ml-2 px-2 py-1 bg-surface-container-high border border-outline-variant rounded text-on-surface text-label-caps font-label-caps opacity-0 group-hover:opacity-100 whitespace-nowrap pointer-events-none z-50">Project Alpha</div>
+</button>
+<button class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:bg-surface-container dark:hover:bg-surface-container transition-colors group" title="Beta Engine">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 0;">terminal</span>
+<div class="absolute left-full ml-2 px-2 py-1 bg-surface-container-high border border-outline-variant rounded text-on-surface text-label-caps font-label-caps opacity-0 group-hover:opacity-100 whitespace-nowrap pointer-events-none z-50">Beta Engine</div>
+</button>
+<button class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:bg-surface-container dark:hover:bg-surface-container transition-colors group" title="Infrastructure">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 0;">database</span>
+<div class="absolute left-full ml-2 px-2 py-1 bg-surface-container-high border border-outline-variant rounded text-on-surface text-label-caps font-label-caps opacity-0 group-hover:opacity-100 whitespace-nowrap pointer-events-none z-50">Infrastructure</div>
+</button>
+<button class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:bg-surface-container dark:hover:bg-surface-container transition-colors group" title="Analytics">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 0;">query_stats</span>
+<div class="absolute left-full ml-2 px-2 py-1 bg-surface-container-high border border-outline-variant rounded text-on-surface text-label-caps font-label-caps opacity-0 group-hover:opacity-100 whitespace-nowrap pointer-events-none z-50">Analytics</div>
+</button>
+</div>
+<!-- Footer Nav -->
+<div class="mt-auto w-full flex flex-col items-center space-y-2">
+<button class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:bg-surface-container dark:hover:bg-surface-container transition-colors group" title="Settings">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 0;">settings</span>
+<div class="absolute left-full ml-2 px-2 py-1 bg-surface-container-high border border-outline-variant rounded text-on-surface text-label-caps font-label-caps opacity-0 group-hover:opacity-100 whitespace-nowrap pointer-events-none z-50">Settings</div>
+</button>
+<button class="w-10 h-10 flex items-center justify-center text-on-surface-variant hover:bg-surface-container dark:hover:bg-surface-container transition-colors group" title="Support">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 0;">help_outline</span>
+<div class="absolute left-full ml-2 px-2 py-1 bg-surface-container-high border border-outline-variant rounded text-on-surface text-label-caps font-label-caps opacity-0 group-hover:opacity-100 whitespace-nowrap pointer-events-none z-50">Support</div>
+</button>
+</div>
+</nav>
+<!-- Main Content Area -->
+<div class="flex-1 ml-sidebar-width flex flex-col h-screen relative">
+<!-- TopNavBar -->
+<header class="fixed top-0 right-0 left-sidebar-width h-topbar-height bg-surface dark:bg-surface border-b border-outline-variant dark:border-outline-variant flex items-center justify-between px-gutter z-40 transition-all duration-200">
+<!-- Navigation Links -->
+<div class="flex h-full font-label-caps text-label-caps">
+<button class="text-on-surface-variant h-full flex items-center px-4 hover:text-on-surface dark:hover:text-on-surface focus:outline-none">
+                    Kanban
+                </button>
+<button class="text-on-surface-variant h-full flex items-center px-4 hover:text-on-surface dark:hover:text-on-surface focus:outline-none">
+                    Notes
+                </button>
+<button class="text-on-surface-variant h-full flex items-center px-4 hover:text-on-surface dark:hover:text-on-surface focus:outline-none">
+                    Charts
+                </button>
+<!-- Active Tab -->
+<button class="text-primary border-b-2 border-primary h-full flex items-center px-4 hover:text-on-surface dark:hover:text-on-surface focus:outline-none">
+                    Graph
+                </button>
+<button class="text-on-surface-variant h-full flex items-center px-4 hover:text-on-surface dark:hover:text-on-surface focus:outline-none">
+                    Sprint
+                </button>
+</div>
+<!-- Trailing Actions -->
+<div class="flex items-center space-x-2">
+<div class="relative flex items-center">
+<span class="material-symbols-outlined absolute left-2 text-on-surface-variant text-sm pointer-events-none" style="font-variation-settings: 'FILL' 0;">search</span>
+<input class="bg-surface-container-high border border-outline-variant text-on-surface font-body-sm text-body-sm rounded pl-8 pr-3 py-1.5 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary w-48 placeholder-outline" placeholder="Search..." type="text"/>
+</div>
+<button class="w-8 h-8 flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container rounded transition-colors focus:outline-none">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 0;">notifications</span>
+</button>
+</div>
+</header>
+<!-- Canvas Area (Graph Visualization) -->
+<main class="flex-1 mt-topbar-height mb-statusbar-height relative graph-container overflow-hidden" id="graph-canvas">
+<!-- Physics Control Panel Overlay -->
+<div class="absolute top-4 right-4 bg-surface-container-high border border-outline-variant rounded-lg p-panel-padding shadow-lg w-64 z-30 flex flex-col space-y-4">
+<div class="flex items-center justify-between border-b border-outline-variant pb-2">
+<span class="font-headline-md text-headline-md text-on-surface">Graph Physics</span>
+<span class="material-symbols-outlined text-on-surface-variant text-sm cursor-pointer hover:text-primary">tune</span>
+</div>
+<div class="space-y-3">
+<!-- Gravity -->
+<div class="flex flex-col space-y-1">
+<div class="flex justify-between font-label-caps text-label-caps text-on-surface-variant">
+<span>Gravity</span>
+<span class="text-primary">0.8</span>
+</div>
+<input class="w-full h-1 bg-surface-variant rounded-lg appearance-none cursor-pointer accent-primary" max="100" min="0" type="range" value="80"/>
+</div>
+<!-- Repulsion -->
+<div class="flex flex-col space-y-1">
+<div class="flex justify-between font-label-caps text-label-caps text-on-surface-variant">
+<span>Repulsion</span>
+<span class="text-primary">1.2</span>
+</div>
+<input class="w-full h-1 bg-surface-variant rounded-lg appearance-none cursor-pointer accent-primary" max="100" min="0" type="range" value="60"/>
+</div>
+<!-- Link Distance -->
+<div class="flex flex-col space-y-1">
+<div class="flex justify-between font-label-caps text-label-caps text-on-surface-variant">
+<span>Link Dist</span>
+<span class="text-primary">150</span>
+</div>
+<input class="w-full h-1 bg-surface-variant rounded-lg appearance-none cursor-pointer accent-primary" max="100" min="0" type="range" value="40"/>
+</div>
+</div>
+<!-- Zoom Controls -->
+<div class="flex space-x-2 pt-2 border-t border-outline-variant">
+<button class="flex-1 bg-surface border border-outline-variant hover:border-primary text-on-surface-variant hover:text-primary py-1 rounded flex items-center justify-center transition-colors">
+<span class="material-symbols-outlined text-sm">remove</span>
+</button>
+<div class="flex-1 flex items-center justify-center font-code-sm text-code-sm text-on-surface border border-transparent">
+                        100%
+                    </div>
+<button class="flex-1 bg-surface border border-outline-variant hover:border-primary text-on-surface-variant hover:text-primary py-1 rounded flex items-center justify-center transition-colors">
+<span class="material-symbols-outlined text-sm">add</span>
+</button>
+</div>
+</div>
+<!-- Legend Overlay -->
+<div class="absolute bottom-4 left-4 bg-surface-container border border-outline-variant rounded p-2 flex space-x-4 z-30 font-label-caps text-label-caps">
+<div class="flex items-center space-x-1.5">
+<div class="w-2 h-2 rounded-full bg-surface-high border border-primary"></div>
+<span class="text-on-surface-variant">Core Module</span>
+</div>
+<div class="flex items-center space-x-1.5">
+<div class="w-2 h-2 rounded-full bg-surface-container-high border border-outline-variant"></div>
+<span class="text-on-surface-variant">Task</span>
+</div>
+<div class="flex items-center space-x-1.5">
+<div class="w-2 h-2 rounded-full bg-surface-variant border border-outline-variant"></div>
+<span class="text-on-surface-variant">Note</span>
+</div>
+</div>
+<!-- Simulated Graph Elements (Static for UI layout demonstration) -->
+<div class="w-full h-full relative cursor-grab active:cursor-grabbing" id="graph-wrapper">
+<!-- Edges -->
+<div class="edge" style="width: 180px; left: 35%; top: 45%; transform: rotate(15deg);"></div>
+<div class="edge" style="width: 220px; left: 45%; top: 50%; transform: rotate(-25deg);"></div>
+<div class="edge active" style="width: 150px; left: 55%; top: 40%; transform: rotate(70deg);"></div>
+<div class="edge" style="width: 190px; left: 45%; top: 50%; transform: rotate(145deg);"></div>
+<div class="edge" style="width: 120px; left: 60%; top: 65%; transform: rotate(-10deg);"></div>
+<div class="edge" style="width: 250px; left: 25%; top: 30%; transform: rotate(35deg);"></div>
+<div class="edge" style="width: 140px; left: 35%; top: 45%; transform: rotate(-60deg);"></div>
+<!-- Nodes -->
+<!-- Central/Active Node -->
+<div class="node active node-type-code" style="width: 64px; height: 64px; left: calc(45% - 32px); top: calc(50% - 32px);" title="auth_service.ts">
+<span class="material-symbols-outlined text-primary text-2xl">code</span>
+<div class="absolute top-full mt-1 bg-surface-container-highest px-2 py-0.5 rounded border border-outline-variant text-on-surface font-code-sm text-code-sm whitespace-nowrap">auth_service.ts</div>
+</div>
+<!-- Connected Nodes -->
+<div class="node node-type-task" style="width: 48px; height: 48px; left: calc(35% - 24px); top: calc(45% - 24px);" title="Implement JWT refresh">
+<span class="material-symbols-outlined text-on-surface-variant text-lg">check_circle</span>
+<div class="absolute top-full mt-1 bg-surface px-1.5 py-0.5 rounded border border-transparent text-on-surface-variant font-body-sm text-body-sm whitespace-nowrap text-xs">JWT Refresh</div>
+</div>
+<div class="node node-type-note" style="width: 40px; height: 40px; left: calc(55% - 20px); top: calc(40% - 20px);" title="Security Audit Findings">
+<span class="material-symbols-outlined text-tertiary-fixed-dim text-base">sticky_note_2</span>
+</div>
+<div class="node node-type-code" style="width: 56px; height: 56px; left: calc(60% - 28px); top: calc(65% - 28px);" title="user_model.go">
+<span class="material-symbols-outlined text-secondary-fixed text-xl">data_object</span>
+<div class="absolute top-full mt-1 bg-surface px-1.5 py-0.5 rounded border border-transparent text-on-surface-variant font-code-sm text-code-sm whitespace-nowrap text-xs">user_model.go</div>
+</div>
+<div class="node node-type-task" style="width: 32px; height: 32px; left: calc(25% - 16px); top: calc(30% - 16px);" title="Update deps">
+<span class="material-symbols-outlined text-on-surface-variant text-sm">update</span>
+</div>
+<div class="node node-type-note" style="width: 48px; height: 48px; left: calc(40% - 24px); top: calc(25% - 24px);" title="Architecture V2 Diagram">
+<span class="material-symbols-outlined text-on-surface-variant text-lg">architecture</span>
+</div>
+<div class="node node-type-task" style="width: 36px; height: 36px; left: calc(70% - 18px); top: calc(60% - 18px);" title="Write tests">
+<span class="material-symbols-outlined text-on-surface-variant text-sm">bug_report</span>
+</div>
+</div>
+</main>
+<!-- Footer -->
+<footer class="fixed bottom-0 right-0 left-sidebar-width h-statusbar-height bg-surface-container-lowest dark:bg-surface-container-lowest border-t border-outline-variant dark:border-outline-variant flex items-center justify-between px-gutter font-code-sm text-code-sm cursor-default z-40">
+<!-- Left Info -->
+<div class="flex items-center space-x-4 text-on-surface-variant">
+<div class="flex items-center space-x-1.5">
+<span class="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
+<span>System Health</span>
+</div>
+<div class="h-3 w-px bg-outline-variant"></div>
+<div class="flex items-center space-x-1">
+<span class="material-symbols-outlined text-[14px]">fork_right</span>
+<span>Branch: main</span>
+</div>
+</div>
+<!-- Right Info / Progress -->
+<div class="flex items-center space-x-4">
+<span class="text-on-surface-variant">Timer: 02:45:12</span>
+<div class="flex items-center space-x-2">
+<span class="text-on-surface-variant">Sprint 12:</span>
+<span class="text-primary">84% Complete</span>
+<div class="w-24 h-1.5 bg-surface-container-high rounded-full overflow-hidden ml-2">
+<div class="bg-primary h-full rounded-full" style="width: 84%"></div>
+</div>
+</div>
+<div class="h-3 w-px bg-outline-variant"></div>
+<span class="text-on-surface-variant flex items-center space-x-1">
+<span class="material-symbols-outlined text-[14px] text-primary">sync</span>
+<span>Synced</span>
+</span>
+</div>
+</footer>
+</div>
+<!-- Minimal JS for drag simulation feel (optional for pure visual, but adds to the 'interactive' vibe requested) -->
+<script>
+        // Simple drag logic for nodes to make them feel somewhat interactive
+        const nodes = document.querySelectorAll('.node');
+        let activeNode = null;
+        let offsetX, offsetY;
+
+        nodes.forEach(node => {
+            node.addEventListener('mousedown', (e) => {
+                activeNode = node;
+                // Basic visual feedback
+                nodes.forEach(n => n.classList.remove('active'));
+                node.classList.add('active');
+                
+                const rect = node.getBoundingClientRect();
+                const parentRect = node.parentElement.getBoundingClientRect();
+                
+                offsetX = e.clientX - rect.left;
+                offsetY = e.clientY - rect.top;
+                
+                node.style.cursor = 'grabbing';
+            });
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (!activeNode) return;
+            
+            const wrapper = document.getElementById('graph-wrapper');
+            const wrapperRect = wrapper.getBoundingClientRect();
+            
+            let newX = e.clientX - wrapperRect.left - offsetX;
+            let newY = e.clientY - wrapperRect.top - offsetY;
+            
+            activeNode.style.left = `${newX}px`;
+            activeNode.style.top = `${newY}px`;
+            
+            // Note: In a real app, edges would redraw here based on node positions.
+            // This is omitted here to keep the HTML simple and focused on UI rendering.
+        });
+
+        document.addEventListener('mouseup', () => {
+            if (activeNode) {
+                activeNode.style.cursor = 'pointer';
+                activeNode = null;
+            }
+        });
+    </script>
+</body></html>
