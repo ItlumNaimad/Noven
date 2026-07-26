@@ -72,3 +72,56 @@ pub struct Task {
     pub sync_status: String,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Sprint {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+    pub goal: String,
+    pub start_date: String,
+    pub end_date: String,
+    pub is_active: bool,
+    pub is_completed: bool,
+    pub velocity: Option<f64>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TaskMovement {
+    pub id: String,
+    pub task_id: String,
+    pub from_column_id: Option<String>,
+    pub to_column_id: String,
+    pub moved_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct DailyStat {
+    pub id: String,
+    pub project_id: String,
+    pub date: String,
+    pub tasks_completed: i32,
+    pub tasks_created: i32,
+    pub tasks_moved: i32,
+    pub hours_logged: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Note {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub content: String,
+    pub content_hash: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct NoteLink {
+    pub id: String,
+    pub from_note_id: String,
+    pub to_note_id: String,
+    pub link_type: String,
+}
+

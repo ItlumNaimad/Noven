@@ -1,4 +1,4 @@
-import { Component } from 'solid-js';
+import type { Component } from 'solid-js';
 import '../../styles/modal.css'; // Shared styles for context panel are here
 
 export const ProjectContextPanel: Component = () => {

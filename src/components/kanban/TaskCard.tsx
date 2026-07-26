@@ -1,5 +1,5 @@
-import { Component, createSignal } from 'solid-js';
-import { Task } from '../../types/kanban';
+import { type Component, createSignal } from 'solid-js';
+import type { Task } from '../../types/kanban';
 
 interface TaskCardProps {
   task: Task;

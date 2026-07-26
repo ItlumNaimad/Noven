@@ -1,0 +1,116 @@
+/* Zmienne globalne zostały umieszczone w global.css zgodnie z ustaleniami, 
+   tutaj znajdują się szczegółowe zasady układu dla komponentów z wykresami. */
+
+.charts-dashboard {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 24px;
+  padding: 24px;
+  height: 100%;
+  overflow-y: auto;
+  align-content: start;
+}
+
+.chart-card {
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  box-shadow: none; /* Zgodnie ze Stitch brak cieni */
+}
+
+.chart-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.chart-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.chart-container {
+  flex: 1;
+  min-height: 250px;
+  position: relative;
+}
+
+.chart-controls {
+  display: flex;
+  gap: 12px;
+  padding: 16px 24px;
+  background-color: var(--bg-tertiary);
+  border-bottom: 1px solid var(--border);
+}
+
+.sprint-view-container {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  height: 100%;
+  overflow-y: auto;
+}
+
+.sprint-header {
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border);
+  padding: 20px;
+  border-radius: 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.sprint-info h2 {
+  font-size: 20px;
+  margin-bottom: 8px;
+  color: var(--accent);
+}
+
+.sprint-goal {
+  color: var(--text-secondary);
+  margin-bottom: 12px;
+}
+
+.sprint-stats {
+  display: flex;
+  gap: 16px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.sprint-actions {
+  display: flex;
+  gap: 12px;
+}
+
+.sprint-btn {
+  padding: 8px 16px;
+  border-radius: 4px;
+  font-weight: 500;
+  font-size: 14px;
+  transition: all 0.2s;
+  background-color: var(--bg-tertiary);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+}
+
+.sprint-btn.primary {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.sprint-btn.primary:hover {
+  background-color: var(--accent-hover);
+}
+
+.sprint-btn:hover {
+  background-color: var(--bg-hover);
+}

@@ -1,5 +1,5 @@
-import { Component, For } from 'solid-js';
-import { KanbanColumn, Task } from '../../types/kanban';
+import { type Component, For } from 'solid-js';
+import type { KanbanColumn, Task } from '../../types/kanban';
 import { TaskCard } from './TaskCard';
 
 interface KanbanColumnProps {

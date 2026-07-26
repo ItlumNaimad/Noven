@@ -32,7 +32,7 @@ ponieważ bazowa architektura Tauri IPC (invoke/listen/emit) jest zamknięta w W
 
 1. Zdefiniować **role i odpowiedzialności** każdego CLI toola w ekosystemie Noven
 2. Wskazać **luki w architekturze** i zaproponować konkretne łatki
-3. Ustanowić **protokół współpracy** — jak CLI narzędzia komunikują się ze sobą iz Novenem
+3. Ustanowić **protokół współpracy** — jak CLI narzędzia komunikują się ze sobą i z Novenem
 4. Opisać **scenariusze użycia** i dobre praktyki dla developerów
 
 ---

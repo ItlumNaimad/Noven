@@ -1,5 +1,5 @@
-import { Component, createSignal } from 'solid-js';
-import { Task, Priority } from '../../types/kanban';
+import { type Component, createSignal } from 'solid-js';
+import type { Task, Priority } from '../../types/kanban';
 import '../../styles/modal.css';
 
 interface TaskModalProps {

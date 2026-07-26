@@ -1,9 +1,10 @@
-import { Component, createSignal, onMount, For } from 'solid-js';
+import { type Component, createSignal, onMount, For } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
-import { KanbanColumn, Task } from '../../types/kanban';
+import type { KanbanColumn, Task } from '../../types/kanban';
 import { KanbanColumnView } from './KanbanColumn';
 import { TaskModal } from './TaskModal';
-import { ProjectContextPanel } from './ProjectContextPanel';
+import { KanbanHeader } from './KanbanHeader';
+import { MemberWorkloadWidget } from './MemberWorkloadWidget';
 import '../../styles/kanban.css';
 
 interface KanbanBoardProps {
@@ -25,6 +26,13 @@ export const KanbanBoard: Component<KanbanBoardProps> = (props) => {
       setTasks(ts);
     } catch (e) {
       console.error('Failed to load board data:', e);
+      setColumns([
+        { id: 'c1', project_id: props.projectId, name: 'To Do', color: '#3b82f6', sort_order: 1, is_done: false, is_start: false, wip_limit: 0 },
+        { id: 'c2', project_id: props.projectId, name: 'Done', color: '#22c55e', sort_order: 2, is_done: true, is_start: false, wip_limit: 0 }
+      ]);
+      setTasks([
+        { id: 't1', project_id: props.projectId, column_id: 'c1', title: 'Example Task', description: '', priority: 'high', sort_order: 1, completed_at: null, due_date: null, estimated_hours: null, actual_hours: null }
+      ]);
     }
   };
 
@@ -97,8 +105,8 @@ export const KanbanBoard: Component<KanbanBoardProps> = (props) => {
   };
 
   return (
-    <div style="display: flex; flex-direction: column; height: 100%;">
-      <ProjectContextPanel />
+    <div class="kanban-container">
+      <KanbanHeader projectId={props.projectId} tasks={tasks()} />
       <div class="kanban-board">
         <For each={columns()}>
           {(column) => (
@@ -113,6 +121,9 @@ export const KanbanBoard: Component<KanbanBoardProps> = (props) => {
           )}
         </For>
       </div>
+      
+      <MemberWorkloadWidget tasks={tasks()} />
+      
       {editingTask() && (
         <TaskModal 
           task={editingTask()!} 

@@ -1,14 +1,15 @@
 :root {
-  --bg-primary: #0f0f12;
-  --bg-secondary: #1a1a24;
+  /* Motyw Google Stitch - "Modern Minimalism & Technical Utility" */
+  --bg-primary: #131316;
+  --bg-secondary: #1f1f22;
   --bg-tertiary: #252532;
-  --bg-hover: #2a2a3a;
-  --bg-active: #32324a;
+  --bg-hover: #2a2a2d;
+  --bg-active: #353438;
   --bg-overlay: rgba(0, 0, 0, 0.8);
   
-  --text-primary: #e4e4ef;
-  --text-secondary: #9494a8;
-  --text-muted: #5c5c72;
+  --text-primary: #e4e1e6;
+  --text-secondary: #c7c4d7;
+  --text-muted: #908fa0;
   
   --accent: #6366f1;
   --accent-hover: #818cf8;
@@ -17,13 +18,21 @@
   --border-focus: #6366f1;
   
   --sidebar-bg: #0a0a10;
-  --sidebar-icon-bg: #1a1a24;
+  --sidebar-icon-bg: #1f1f22;
   --sidebar-icon-active: #6366f1;
 
   --font-ui: 'Inter', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', monospace;
-}
 
+  /* Zmienne kolorów dla wykresów (Chart.js) */
+  --chart-primary: #6366f1;
+  --chart-secondary: #8b5cf6;
+  --chart-success: #22c55e;
+  --chart-warning: #f59e0b;
+  --chart-danger: #ef4444;
+  --chart-grid: #2a2a3a;
+  --chart-text: #9494a8;
+}
 * {
   box-sizing: border-box;
   margin: 0;

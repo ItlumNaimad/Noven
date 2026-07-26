@@ -1,6 +1,9 @@
 pub mod connection;
-pub mod migrations;
 pub mod models;
+pub mod migrations;
 pub mod projects;
 pub mod columns;
 pub mod tasks;
+pub mod sprints;
+pub mod notes;
+pub mod stats;

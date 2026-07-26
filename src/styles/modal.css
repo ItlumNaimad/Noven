@@ -142,3 +142,32 @@ textarea.form-control {
   text-transform: uppercase;
   font-weight: bold;
 }
+
+.project-graphic-placeholder {
+  background-color: var(--bg-tertiary);
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  height: 120px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 20px;
+  cursor: pointer;
+  transition: border-color 0.2s;
+  text-align: center;
+}
+
+.project-graphic-placeholder:hover {
+  border-color: var(--accent);
+}
+
+.graphic-icon {
+  font-size: 24px;
+  margin-bottom: 8px;
+}
+
+.graphic-text {
+  color: var(--text-muted);
+  font-size: 13px;
+}

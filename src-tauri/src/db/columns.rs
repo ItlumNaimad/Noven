@@ -1,4 +1,5 @@
 use super::connection::Database;
+use super::models::KanbanColumn;
 use rusqlite::params;
 
 pub fn create_default_columns(db: &Database, project_id: &str) -> Result<(), rusqlite::Error> {
