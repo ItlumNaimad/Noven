@@ -198,16 +198,16 @@ export const NvtCheatSheetModal: Component<NvtCheatSheetModalProps> = (props) =>
       icon: '🕸️',
       items: [
         {
-          name: 'Powiązanie punktowe (p{})',
-          syntax: 'p{slug-naglowka}',
-          description: 'Tworzy węzeł w Grafie Wiedzy i link do odpowiedniego nagłówka.',
-          snippet: 'p{architektura-glowne}',
+          name: 'Odnośnik do pliku / nagłówka (p{})',
+          syntax: 'p{Tytuł Notatki#Nagłówek | Etykieta}',
+          description: 'Odnośnik do pliku (.nvt, .md, .txt) lub konkretnego nagłówka. Możesz też przeciągnąć notatkę z listy!',
+          snippet: 'p{Architektura#Baza Danych | Model Danych}',
         },
         {
-          name: 'Referencja do pliku (ref{})',
-          syntax: 'ref{sciezka, Etykieta}',
-          description: 'Odnośnik do innej notatki lub dokumentacji.',
-          snippet: 'ref{README.md, Zobacz dokumentację}',
+          name: 'Wikilink w stylu Obsidian ([[...]])',
+          syntax: '[[Tytuł Notatki#Nagłówek|Etykieta]]',
+          description: 'Dwukierunkowe powiązanie wiedzy kompatybilne z Obsidianem.',
+          snippet: '[[Architektura#Baza Danych|Model Danych]]',
         },
         {
           name: 'Blok kodu wieloliniowego',

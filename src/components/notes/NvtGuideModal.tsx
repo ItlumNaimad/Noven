@@ -204,16 +204,20 @@ velocity{values="24,28,25,32,36", target=30}`,
     badge: 'Knowledge Graph & Wikilinks',
     code: `# Architektura Systemu @id{architektura}
 
-NovenText w pełni wspiera dwukierunkowe powiązania grafu wiedzy. Możesz używać zarówno składni wikilinków znanej z Obsidianu, jak i natywnego znacznika Noven \`p{}\`:
+NovenText w pełni wspiera dwukierunkowe powiązania grafu wiedzy. Możesz używać składni \`p{}\` lub wikilinków \`[[...]]\`:
 
-## Standardowe Wikilinki i Aliasy:
+## Co można wpisać do p{...}?
+1. Tytuł lub plik: \`p{Baza Danych}\`, \`p{architektura.nvt}\`, \`p{readme.md}\`, \`p{todo.txt}\`
+2. Konkretny nagłówek w pliku: \`p{Baza Danych#migracje}\`
+3. Nagłówek w bieżącym dokumencie: \`p{#backend}\`
+4. Z własną etykietą wyświetlaną: \`p{Baza Danych#migracje | Zarządzanie Schematem}\`
+
+💡 Wskazówka: Możesz po prostu przeciągnąć plik z drzewa notatek po lewej stronie i upuścić go na edytor tekstu — link wstawi się automatycznie w miejscu upuszczenia!
+
+## Odpowiedniki w Wikilinkach ([[...]]):
 - Link do notatki: [[Baza Danych]]
 - Link z aliasem wyświetlania: [[Baza Danych|Dokumentacja SQLite]]
-- Link do nagłówka w innej notatce: [[Baza Danych#migracje]]
-- Skrót natywny p{}: p{architektura#backend}
-
-## Lokalne skoki wewnątrz dokumentu:
-- Przejdź do sekcji backendu: [[#backend|Skocz do Backendu]]
+- Link do nagłówka: [[Baza Danych#migracje|Migracje Bazy]]
 
 ## Moduł Backend @id{backend}
 Silnik bazy danych opiera się na SQLite ze ścisłym modelem pojedynczego pisarza.
@@ -460,12 +464,14 @@ Tekst **pogrubiony**, //kursywa//, __podkreślony__ oraz ~~przekreślony~~.
   {
     id: 'card_anchors',
     category: 'graph',
-    title: 'Kotwice @id{} & Skróty p{}',
-    syntax: '@id{slug} oraz p{slug#sekcja}',
+    title: 'Kotwice @id{} & Odnośniki p{}',
+    syntax: 'p{plik#sekcja | etykieta}',
     badge: 'Native Graph Links',
-    description: 'Natywne kotwice Noven pozwalające na tworzenie unikalnych identyfikatorów węzłów w grafie wiedzy.',
+    description: 'Odnośniki punktowe do notatek (.nvt, .md, .txt), kotwic @id{} lub nagłówków #. Wspiera upuszczanie plików z drzewa.',
     code: `## Architektura Systemu @id{architektura}
-Przejdź do sekcji: p{architektura#backend}`,
+Przejdź do pliku: p{baza-danych.nvt}
+Przejdź do sekcji: p{architektura#backend | Backend Architektury}
+Lokalny skok w dokumencie: p{#backend}`,
   },
 ];
 

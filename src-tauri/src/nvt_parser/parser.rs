@@ -528,4 +528,45 @@ Wykorzystaj wektoryzację AVX2 / NEON do bezkopiącego parsowania AST.
         assert!(html.contains("Optymalizacja SIMD JSON"));
         assert!(html.contains("Wykorzystaj wektoryzację AVX2 / NEON"));
     }
+
+    #[test]
+    fn test_tip_callout_does_not_trigger_point_link() {
+        let input = "Oto box tip{\nUżyj skrótu Ctrl+S do zapisu.\n}\n";
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize();
+        let ast = Parser::parse(tokens);
+        let html = Renderer::render(&ast);
+
+        assert!(html.contains("nvt-callout-tip"));
+        assert!(html.contains("Użyj skrótu Ctrl+S do zapisu."));
+        // Upewnij się, że nie wygenerowano fałszywego odnośnika p{}
+        assert!(!html.contains("class=\"nvt-point-link\""));
+
+        // Test jednolinijkowy
+        let single_line = "tip{Szybka podpowiedź}";
+        let mut lexer2 = Lexer::new(single_line);
+        let tokens2 = lexer2.tokenize();
+        let ast2 = Parser::parse(tokens2);
+        let html2 = Renderer::render(&ast2);
+        assert!(html2.contains("nvt-callout-tip"));
+        assert!(html2.contains("Szybka podpowiedź"));
+        assert!(!html2.contains("class=\"nvt-point-link\""));
+    }
+
+    #[test]
+    fn test_point_link_syntax_and_anchors() {
+        let input = "Odwiedź p{architektura.nvt#backend | Backend Arch} oraz p{todo.md} i [[Notatka#Sekcja]].";
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize();
+        let ast = Parser::parse(tokens);
+        let html = Renderer::render(&ast);
+
+        assert!(html.contains("class=\"nvt-point-link\""));
+        assert!(html.contains("data-target=\"architektura.nvt#backend\""));
+        assert!(html.contains("Backend Arch"));
+        assert!(html.contains("data-target=\"todo.md\""));
+        assert!(html.contains("todo.md"));
+        assert!(html.contains("data-target=\"Notatka#Sekcja\""));
+    }
 }
+

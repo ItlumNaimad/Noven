@@ -179,11 +179,17 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
     }
   };
 
-  const handleDragStartNote = (e: DragEvent, noteId: string) => {
-    e.dataTransfer?.setData('application/noven-note-id', noteId);
-    e.dataTransfer?.setData('text/plain', noteId);
+  const handleDragStartNote = (e: DragEvent, note: Note) => {
+    const payload = JSON.stringify({
+      id: note.id,
+      title: note.title,
+      filePath: note.file_path || '',
+    });
+    e.dataTransfer?.setData('application/noven-note', payload);
+    e.dataTransfer?.setData('application/noven-note-id', note.id);
+    e.dataTransfer?.setData('text/plain', `p{${note.title}}`);
     if (e.dataTransfer) {
-      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.effectAllowed = 'copyMove';
     }
   };
 
@@ -207,9 +213,20 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
     e.preventDefault();
     e.stopPropagation();
     setDragOverFolder(null);
-    const noteId =
-      e.dataTransfer?.getData('application/noven-note-id') ||
-      e.dataTransfer?.getData('text/plain');
+    let noteId = e.dataTransfer?.getData('application/noven-note-id');
+    if (!noteId) {
+      const raw = e.dataTransfer?.getData('application/noven-note');
+      if (raw) {
+        try {
+          noteId = JSON.parse(raw).id;
+        } catch {
+          // ignore
+        }
+      }
+    }
+    if (!noteId) {
+      noteId = e.dataTransfer?.getData('text/plain');
+    }
     if (noteId) {
       await handleMoveNote(noteId, targetFolder);
     }
@@ -230,18 +247,42 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
     }
   };
 
-  const handleNavigateNote = (target: string) => {
+  const handleNavigateNote = (target: string, headingSlug?: string) => {
     const cleanTarget = target.trim().toLowerCase();
     const slugified = cleanTarget.replace(/\s+/g, '-');
+    const withoutExt = cleanTarget.replace(/\.(nvt|md|txt)$/i, '');
+    const withoutExtSlug = withoutExt.replace(/\s+/g, '-');
+
     const found = noteList().find(
       (n) =>
         n.id === target ||
         n.title.toLowerCase() === cleanTarget ||
-        n.title.toLowerCase().replace(/\s+/g, '-') === slugified
+        n.title.toLowerCase().replace(/\s+/g, '-') === slugified ||
+        n.title.toLowerCase() === withoutExt ||
+        n.title.toLowerCase().replace(/\s+/g, '-') === withoutExtSlug ||
+        (n.file_path && (
+          n.file_path.toLowerCase() === cleanTarget ||
+          n.file_path.toLowerCase().endsWith('/' + cleanTarget) ||
+          n.file_path.toLowerCase().endsWith('\\' + cleanTarget) ||
+          n.file_path.toLowerCase().endsWith('/' + withoutExt) ||
+          n.file_path.toLowerCase().endsWith('\\' + withoutExt)
+        ))
     );
     if (found) {
       setActiveNoteId(found.id);
       props.onSelectNote?.(found.id);
+      if (headingSlug) {
+        setTimeout(() => {
+          const headingEl = document.querySelector(`#heading-${headingSlug}`);
+          if (headingEl) {
+            headingEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            headingEl.classList.add('nvt-heading-highlight');
+            setTimeout(() => headingEl.classList.remove('nvt-heading-highlight'), 1800);
+          }
+        }, 300);
+      }
+    } else {
+      toastStore.warning(`Nie znaleziono notatki dla odnośnika "${target}"`);
     }
   };
 
@@ -397,7 +438,7 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
                         <div
                           class={`tree-note-item ${activeNoteId() === note.id ? 'active' : ''}`}
                           draggable={true}
-                          onDragStart={(e) => handleDragStartNote(e, note.id)}
+                          onDragStart={(e) => handleDragStartNote(e, note)}
                           onClick={() => {
                             setActiveNoteId(note.id);
                             props.onSelectNote?.(note.id);
@@ -491,7 +532,7 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
                         <div
                           class={`tree-note-item ${activeNoteId() === note.id ? 'active' : ''}`}
                           draggable={true}
-                          onDragStart={(e) => handleDragStartNote(e, note.id)}
+                          onDragStart={(e) => handleDragStartNote(e, note)}
                           onClick={() => {
                             setActiveNoteId(note.id);
                             props.onSelectNote?.(note.id);

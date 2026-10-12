@@ -28,9 +28,7 @@ impl<'a> Lexer<'a> {
                 continue;
             }
 
-            let is_start_of_line = self.pos == 0 
-                || self.input.as_bytes()[self.pos - 1] == b'\n'
-                || (self.pos >= 2 && &self.input[self.pos - 2..self.pos] == "\r\n");
+            let is_start_of_line = self.pos == 0 || self.input.as_bytes()[self.pos - 1] == b'\n';
 
             // 2. Block elements (tylko na początku linii z opcjonalnym wcięciem)
             if is_start_of_line {
@@ -223,6 +221,43 @@ impl<'a> Lexer<'a> {
                     let first_line = &self.input[self.pos..line_end];
 
                     let rest_of_first_line = &first_line[prefix.len()..];
+                    let trimmed_rest = rest_of_first_line.trim();
+
+                    // Case A: pusty callout lub natychmiastowe zamknięcie np. "tip{}"
+                    if trimmed_rest == "}" {
+                        self.pos = line_end;
+                        if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+                            self.pos += 1;
+                        }
+                        if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                            self.pos += 1;
+                        }
+                        tokens.push(Token::Callout {
+                            kind,
+                            options: String::new(),
+                            content: String::new(),
+                        });
+                        continue;
+                    }
+
+                    // Case B: jednolinijkowy callout z treścią bez opcji np. "tip{To jest wskazówka}"
+                    if trimmed_rest.ends_with('}') && !trimmed_rest[..trimmed_rest.len() - 1].contains('=') {
+                        let inner = trimmed_rest[..trimmed_rest.len() - 1].trim().to_string();
+                        self.pos = line_end;
+                        if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+                            self.pos += 1;
+                        }
+                        if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                            self.pos += 1;
+                        }
+                        tokens.push(Token::Callout {
+                            kind,
+                            options: String::new(),
+                            content: inner,
+                        });
+                        continue;
+                    }
+
                     let (options, content_start) = if let Some(end_brace) = rest_of_first_line.find('}') {
                         let opts = rest_of_first_line[..end_brace].to_string();
                         let mut after = self.pos + prefix.len() + end_brace + 1;
@@ -739,7 +774,46 @@ impl<'a> Lexer<'a> {
                     }
                 }
             }
-            if current_slice.starts_with("p{") {
+            // Callouty inline: tip{...}, note{...}, warn{...}, error{...}, box{...}
+            let inline_callout_match = [
+                ("@trace{", "trace"), ("@note{", "note"), ("@warn{", "warn"), ("@error{", "error"),
+                ("@tip{", "tip"), ("@box{", "box"), ("@callout{", "callout"),
+                ("note{", "note"), ("warn{", "warn"), ("error{", "error"),
+                ("tip{", "tip"), ("box{", "box"), ("callout{", "callout"), ("trace{", "trace"),
+            ].into_iter().find(|(p, _)| current_slice.starts_with(p));
+
+            if let Some((prefix, kind)) = inline_callout_match {
+                let is_word_boundary = if self.pos > 0 {
+                    let prev_ch = self.input[..self.pos].chars().next_back().unwrap();
+                    !prev_ch.is_alphanumeric() && prev_ch != '_'
+                } else {
+                    true
+                };
+                if is_word_boundary {
+                    if let Some(inner) = self.extract_bracketed(prefix.len()) {
+                        tokens.push(Token::Callout {
+                            kind: kind.to_string(),
+                            options: String::new(),
+                            content: inner,
+                        });
+                        continue;
+                    }
+                }
+            }
+
+            // Link punktowy p{...} - TYLKO na granicy słowa (nie wewnątrz np. tip{, step{)
+            let is_p_link_start = current_slice.starts_with("p{") && {
+                let prev = if self.pos > 0 {
+                    self.input[..self.pos].chars().next_back()
+                } else {
+                    None
+                };
+                match prev {
+                    Some(ch) => !ch.is_alphanumeric() && ch != '_',
+                    None => true,
+                }
+            };
+            if is_p_link_start {
                 if let Some(inner) = self.extract_bracketed(2) {
                     tokens.push(Token::PointLink(inner));
                     continue;
@@ -763,11 +837,33 @@ impl<'a> Lexer<'a> {
                     break;
                 }
 
+                let prev_ch = if !text.is_empty() {
+                    text.chars().next_back()
+                } else if self.pos > 0 {
+                    self.input[..self.pos].chars().next_back()
+                } else {
+                    None
+                };
+                let is_word_boundary = match prev_ch {
+                    Some(ch) => !ch.is_alphanumeric() && ch != '_',
+                    None => true,
+                };
+
+                let is_p_link = is_word_boundary && rest.starts_with("p{");
+                let is_callout = is_word_boundary && (
+                    rest.starts_with("tip{") || rest.starts_with("note{") ||
+                    rest.starts_with("warn{") || rest.starts_with("error{") ||
+                    rest.starts_with("box{") || rest.starts_with("trace{") ||
+                    rest.starts_with("@tip{") || rest.starts_with("@note{") ||
+                    rest.starts_with("@warn{") || rest.starts_with("@error{") ||
+                    rest.starts_with("@box{") || rest.starts_with("@trace{")
+                );
+
                 if rest.starts_with("*{") || rest.starts_with("_{") || rest.starts_with("~{") || 
                    rest.starts_with("__{") || rest.starts_with("+{") || rest.starts_with("++{") || 
                    rest.starts_with("+++{") || rest.starts_with("-{") || rest.starts_with("--{") || 
                    (rest.starts_with("---{") && !is_start_of_line) || rest.starts_with('`') ||
-                   rest.starts_with("p{") || rest.starts_with("[[") ||
+                   is_p_link || is_callout || rest.starts_with("[[") ||
                    rest.starts_with("image{") || rest.starts_with("img{") || rest.starts_with("![") ||
                    rest.starts_with("vline{") || rest.starts_with("|||") || rest.starts_with("c{") || rest.starts_with("color{") {
                     break;

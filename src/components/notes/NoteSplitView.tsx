@@ -27,6 +27,7 @@ import {
   Percent,
   TrendingDown,
   Network,
+  Link as LinkIcon,
   ListTree,
   Check,
   SlidersHorizontal,
@@ -311,6 +312,116 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
     window.addEventListener('pointerup', onPointerUp);
   };
 
+  // Obsługa przeciągania i upuszczania notatek z listy na edytor (Drag & Drop -> p{...})
+  const [isDragOverEditor, setIsDragOverEditor] = createSignal(false);
+
+  const handleEditorDragOver = (e: DragEvent) => {
+    e.preventDefault();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'copy';
+    }
+    setIsDragOverEditor(true);
+  };
+
+  const handleEditorDragLeave = (e: DragEvent) => {
+    const currentTarget = e.currentTarget as HTMLElement;
+    const relatedTarget = e.relatedTarget as HTMLElement | null;
+    if (!currentTarget.contains(relatedTarget)) {
+      setIsDragOverEditor(false);
+    }
+  };
+
+  const handleEditorDrop = (e: DragEvent) => {
+    setIsDragOverEditor(false);
+
+    const noteRaw = e.dataTransfer?.getData('application/noven-note');
+    const noteId = e.dataTransfer?.getData('application/noven-note-id');
+    const textPlain = e.dataTransfer?.getData('text/plain');
+    const files = e.dataTransfer?.files;
+
+    let linkToInsert = '';
+
+    if (noteRaw) {
+      try {
+        const noteData = JSON.parse(noteRaw);
+        linkToInsert = `p{${noteData.title}}`;
+      } catch {
+        // fallback
+      }
+    } else if (files && files.length > 0) {
+      const items: string[] = [];
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        const lower = f.name.toLowerCase();
+        if (lower.endsWith('.nvt') || lower.endsWith('.md') || lower.endsWith('.txt')) {
+          items.push(`p{${f.name}}`);
+        } else if (
+          lower.endsWith('.png') ||
+          lower.endsWith('.jpg') ||
+          lower.endsWith('.jpeg') ||
+          lower.endsWith('.webp') ||
+          lower.endsWith('.svg') ||
+          lower.endsWith('.gif')
+        ) {
+          items.push(`image{${f.name}}`);
+        } else {
+          items.push(`p{${f.name}}`);
+        }
+      }
+      linkToInsert = items.join(' ');
+    } else if (textPlain && textPlain.startsWith('p{')) {
+      linkToInsert = textPlain;
+    } else if (noteId) {
+      linkToInsert = `p{${noteId}}`;
+    }
+
+    if (linkToInsert) {
+      e.preventDefault();
+      e.stopPropagation();
+
+      const textarea = textareaRef;
+      if (textarea) {
+        let insertPos = textarea.selectionStart ?? content().length;
+
+        // Próba ustalenia punktu wstawienia z kursora myszy
+        if (typeof (document as any).caretRangeFromPoint === 'function') {
+          const range = (document as any).caretRangeFromPoint(e.clientX, e.clientY);
+          if (range) {
+            insertPos = range.startOffset;
+          }
+        } else if (typeof (document as any).caretPositionFromPoint === 'function') {
+          const pos = (document as any).caretPositionFromPoint(e.clientX, e.clientY);
+          if (pos && typeof pos.offset === 'number') {
+            insertPos = pos.offset;
+          }
+        }
+
+        const curVal = content();
+        const safePos = Math.max(0, Math.min(insertPos, curVal.length));
+
+        const before = curVal.substring(0, safePos);
+        const after = curVal.substring(safePos);
+
+        const prefix = before.length > 0 && !before.endsWith(' ') && !before.endsWith('\n') ? ' ' : '';
+        const suffix = after.length > 0 && !after.startsWith(' ') && !after.startsWith('\n') ? ' ' : '';
+
+        const insertedSnippet = prefix + linkToInsert + suffix;
+        const updated = before + insertedSnippet + after;
+
+        setContent(updated);
+
+        setTimeout(() => {
+          textarea.focus();
+          const nextCaret = safePos + insertedSnippet.length;
+          textarea.selectionStart = nextCaret;
+          textarea.selectionEnd = nextCaret;
+        }, 0);
+
+        toastStore.success(`Wstawiono odnośnik do notatki: ${linkToInsert}`);
+      }
+    }
+  };
+
   // Statystyki dokumentu (Live Telemetry & Meta)
   const wordsCount = () => {
     const text = content().trim();
@@ -578,6 +689,13 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
         <button class="toolbar-btn" onClick={() => insertSnippet('[[', ']]')} title="Wstaw wikilink / połączenie grafu ([[Tytuł Notatki]])">
           <Network size={13} /> Wikilink
         </button>
+        <button
+          class="toolbar-btn"
+          onClick={() => insertSnippet('p{', '}')}
+          title="Wstaw odnośnik punktowy p{Tytuł Notatki#Nagłówek | Etykieta} lub upuść notatkę z listy po lewej"
+        >
+          <LinkIcon size={13} color="#38bdf8" /> p&#123;&#125; Odnośnik
+        </button>
       </div>
 
       <NvtGuideModal
@@ -687,15 +805,21 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
               "min-width": 0,
               "box-sizing": "border-box"
             }}
+            onDragOver={handleEditorDragOver}
+            onDragLeave={handleEditorDragLeave}
+            onDrop={handleEditorDrop}
           >
             <Show when={!loading()} fallback={<div style="color: var(--text-muted); padding: 16px;">Ładowanie notatki...</div>}>
               <textarea
                 ref={textareaRef}
-                class="nvt-textarea"
+                class={`nvt-textarea ${isDragOverEditor() ? 'drag-over-active' : ''}`}
                 value={content()}
                 onInput={(e) => setContent(e.currentTarget.value)}
                 onKeyDown={(e) => handleEditorKeyDown(e, content, setContent, { onSave: handleSave })}
-                placeholder="Wpisz treść w formacie NovumText... Używaj # nagłówków, *{pogrubień}, +[ ] zadań @task{...} lub tabel."
+                onDragOver={handleEditorDragOver}
+                onDragLeave={handleEditorDragLeave}
+                onDrop={handleEditorDrop}
+                placeholder="Wpisz treść w formacie NovumText... Używaj # nagłówków, *{pogrubień}, +[ ] zadań @task{...} lub upuść notatkę z listy, by wstawić p{odnośnik}."
               />
             </Show>
           </div>
@@ -717,6 +841,9 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
             class="preview-pane" 
             ref={previewPaneRef}
             onClick={handlePreviewClick}
+            onDragOver={handleEditorDragOver}
+            onDragLeave={handleEditorDragLeave}
+            onDrop={handleEditorDrop}
             style={{ 
               width: viewMode() === 'preview' ? '100%' : `${100 - splitRatio()}%`,
               "flex-shrink": 0,
