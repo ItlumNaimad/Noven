@@ -1,6 +1,7 @@
 import { type Component, createResource, Show } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import { Portal } from 'solid-js/web';
+import { Play, CheckCircle2, Zap } from 'lucide-solid';
 
 interface ProjectContextPanelProps {
   project: any;
@@ -43,8 +44,20 @@ export const ProjectContextPanel: Component<ProjectContextPanelProps> = (props) 
     <Portal>
       <div 
         class="project-context-panel" 
-        style={{ top: `${Math.max(16, props.yPos - 60)}px`, left: '72px' }}
+        style={{ top: `${Math.max(16, props.yPos - 60)}px`, left: '76px', overflow: 'hidden' }}
       >
+        <Show when={props.project.cover_image}>
+          <div
+            style={{
+              height: '52px',
+              margin: '-18px -18px 12px -18px',
+              background: props.project.cover_image.startsWith('linear-gradient')
+                ? props.project.cover_image
+                : `url("${props.project.cover_image}") center/cover no-repeat`,
+              'border-bottom': '1px solid rgba(255, 255, 255, 0.08)',
+            }}
+          />
+        </Show>
         <h4>{props.project.name}</h4>
         <p class="context-desc">{props.project.short_desc || 'Brak opisu.'}</p>
         
@@ -53,16 +66,25 @@ export const ProjectContextPanel: Component<ProjectContextPanelProps> = (props) 
             <div class="progress-bar-bg">
               <div class="progress-bar-fill" style={{ width: `${data()!.progress}%` }}></div>
             </div>
-            <span class="progress-text">{data()!.progress}% ({data()!.completed}/{data()!.total} zadań)</span>
+            <span class="progress-text">{data()!.progress}% ({data()!.completed}/{data()!.total} atomów)</span>
           </div>
           
           <div class="context-tasks">
-            <div><span class="indicator current">▸</span> Aktualnie: {data()!.currentTask}</div>
-            <div><span class="indicator done">✓</span> Ostatnie: {data()!.recentTask}</div>
+            <div>
+              <span class="indicator current"><Play size={10} color="#818cf8" fill="#818cf8" /></span>
+              <span style={{ color: '#94a3b8', 'font-size': '11px' }}>W toku:</span>
+              <span style={{ 'font-weight': 600 }}>{data()!.currentTask}</span>
+            </div>
+            <div>
+              <span class="indicator done"><CheckCircle2 size={12} color="#34d399" /></span>
+              <span style={{ color: '#94a3b8', 'font-size': '11px' }}>Ostatni:</span>
+              <span>{data()!.recentTask}</span>
+            </div>
           </div>
           
           <div class="context-velocity">
-            Prędkość zespołu: {data()!.velocity} pkt/sprint
+            <Zap size={13} color="#f59e0b" />
+            <span>Prędkość: <strong style={{ color: '#ffffff' }}>{data()!.velocity} SP/sprint</strong></span>
           </div>
         </Show>
       </div>

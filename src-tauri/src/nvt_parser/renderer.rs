@@ -1,94 +1,1550 @@
 use super::ast::AstNode;
+use crate::db::connection::Database;
+use std::collections::HashMap;
 
 pub struct Renderer;
 
 impl Renderer {
     pub fn render(node: &AstNode) -> String {
+        Self::render_with_db(node, None, None)
+    }
+
+    pub fn render_with_db(node: &AstNode, db: Option<&Database>, project_id: Option<&str>) -> String {
         match node {
             AstNode::Document(nodes) => {
-                nodes.iter().map(|n| Self::render(n)).collect::<Vec<String>>().join("\n")
+                nodes.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<Vec<String>>().join("\n")
             }
-            AstNode::Heading(level, inline_nodes) => {
-                let inner_html = inline_nodes.iter().map(|n| Self::render(n)).collect::<String>();
-                format!("<h{level}>{}</h{level}>", inner_html)
+            AstNode::Heading { level, slug, custom_id: _, content } => {
+                let inner_html = content.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<String>();
+                format!("<h{level} id=\"heading-{slug}\" class=\"nvt-heading\">{inner_html}</h{level}>")
             }
             AstNode::Paragraph(inline_nodes) => {
-                let inner_html = inline_nodes.iter().map(|n| Self::render(n)).collect::<String>();
-                format!("<p>{}</p>", inner_html)
+                let inner_html = inline_nodes.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<String>();
+                format!("<p>{inner_html}</p>")
             }
             AstNode::List(items) => {
-                let items_html = items.iter().map(|n| Self::render(n)).collect::<Vec<String>>().join("\n");
-                format!("<ul>\n{}\n</ul>", items_html)
+                let items_html = items.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<Vec<String>>().join("\n");
+                format!("<ul class=\"nvt-list\">\n{items_html}\n</ul>")
             }
             AstNode::ListItem(inline_nodes) => {
-                let inner_html = inline_nodes.iter().map(|n| Self::render(n)).collect::<String>();
-                format!("<li>{}</li>", inner_html)
+                let inner_html = inline_nodes.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<String>();
+                format!("<li>{inner_html}</li>")
             }
-            AstNode::Checkbox(state, inline_nodes) => {
-                let inner_html = inline_nodes.iter().map(|n| Self::render(n)).collect::<String>();
-                let is_checked = state.trim() == "x";
+            AstNode::EnumList(items) => {
+                let items_html = items.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<Vec<String>>().join("\n");
+                format!("<ol class=\"nvt-enum-list\">\n{items_html}\n</ol>")
+            }
+            AstNode::EnumItem(num, inline_nodes) => {
+                let inner_html = inline_nodes.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<String>();
+                format!("<li value=\"{num}\">{inner_html}</li>")
+            }
+            AstNode::Checkbox { indent, state, content, task_id, is_live_task } => {
+                let inner_html = content.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<String>();
+                let state_clean = state.trim();
+                let is_checked = state_clean == "x";
+                let is_cancelled = state_clean == "/";
+                let is_in_progress = state_clean == "~";
+
                 let checked_attr = if is_checked { "checked" } else { "" };
-                let is_cancelled = state.trim() == "/";
-                let style = if is_cancelled { "style=\"text-decoration: line-through; opacity: 0.7;\"" } else { "" };
-                
-                format!("<div class=\"nvt-checkbox\"><input type=\"checkbox\" disabled {}> <span {}>{}</span></div>", checked_attr, style, inner_html)
+                let mut classes = vec!["nvt-checkbox"];
+                if is_cancelled {
+                    classes.push("is-cancelled");
+                }
+                if is_in_progress {
+                    classes.push("is-in-progress");
+                }
+                if *is_live_task {
+                    classes.push("is-live-task");
+                }
+
+                let task_attr = if let Some(id) = task_id {
+                    format!("data-task-id=\"{id}\"")
+                } else {
+                    String::new()
+                };
+
+                let live_badge = if *is_live_task {
+                    if let Some(id) = task_id {
+                        let short = if id.len() >= 4 { &id[0..4] } else { id.as_str() };
+                        format!("<span class=\"nvt-task-badge\" title=\"Zadanie #{id}\">#{short}</span>")
+                    } else {
+                        "<span class=\"nvt-task-badge\">Kanban</span>".to_string()
+                    }
+                } else {
+                    String::new()
+                };
+
+                let indent_style = if *indent > 0 {
+                    format!(" style=\"margin-left: {}px;\"", indent * 24)
+                } else {
+                    String::new()
+                };
+
+                let class_str = classes.join(" ");
+                format!(
+                    "<div class=\"{class_str}\"{indent_style} {task_attr} data-state=\"{state_clean}\">\
+                        <input type=\"checkbox\" {checked_attr} class=\"nvt-checkbox-input\" />\
+                        <span class=\"nvt-checkbox-label\">{inner_html}</span>\
+                        {live_badge}\
+                    </div>"
+                )
             }
             AstNode::HorizontalRule(params) => {
-                format!("<hr class=\"nvt-hr\" data-params=\"{}\" />", params)
+                format!("<hr class=\"nvt-hr\" data-params=\"{params}\" />")
+            }
+            AstNode::VerticalRule(params) => {
+                let mut height = "1.2em".to_string();
+                let mut color = "var(--border)".to_string();
+                let mut margin = "0 8px".to_string();
+                let mut width = "2px".to_string();
+
+                if !params.trim().is_empty() {
+                    for part in params.split(',') {
+                        if let Some((k, v)) = part.trim().split_once('=') {
+                            let key = k.trim().to_lowercase();
+                            let val = v.trim().trim_matches('"').trim_matches('\'').to_string();
+                            match key.as_str() {
+                                "height" | "h" => {
+                                    height = if val.chars().all(|c| c.is_ascii_digit()) {
+                                        format!("{val}px")
+                                    } else {
+                                        val
+                                    }
+                                }
+                                "color" | "c" => color = resolve_nvt_color(&val),
+                                "margin" | "m" => margin = val,
+                                "width" | "w" => {
+                                    width = if val.chars().all(|c| c.is_ascii_digit()) {
+                                        format!("{val}px")
+                                    } else {
+                                        val
+                                    }
+                                }
+                                _ => {}
+                            }
+                        } else {
+                            let val = part.trim().trim_matches('"').trim_matches('\'');
+                            if !val.is_empty() {
+                                color = resolve_nvt_color(val);
+                            }
+                        }
+                    }
+                }
+
+                format!(
+                    "<span class=\"nvt-vline-wrapper\" style=\"display: inline-flex; align-items: stretch; margin: {margin}; height: {height}; vertical-align: middle;\">\
+                        <span class=\"nvt-vline\" style=\"display: inline-block; width: {width}; height: 100%; background-color: {color}; border-radius: 1px;\"></span>\
+                    </span>"
+                )
             }
             AstNode::CodeBlock(lang, code) => {
-                format!("<pre><code class=\"language-{}\">{}</code></pre>", lang.trim(), html_escape(code))
+                let lang_clean = lang.trim();
+                format!(
+                    "<div class=\"nvt-code-block\"><div class=\"nvt-code-header\"><span>{lang_clean}</span></div><pre><code class=\"language-{lang_clean}\">{}</code></pre></div>",
+                    html_escape(code)
+                )
             }
-            AstNode::Table(rows) => {
-                let mut html = String::from("<table class=\"nvt-table\">\n");
-                for (i, row) in rows.iter().enumerate() {
+            AstNode::RawBlock(content) => {
+                format!("<div class=\"nvt-raw-block\"><pre>{}</pre></div>", html_escape(content))
+            }
+            AstNode::ModuleHeader(raw) => {
+                let mut chips_html = String::new();
+                let clean = raw.trim();
+                let inner = if clean.starts_with("module{") && clean.ends_with('}') {
+                    &clean[7..clean.len() - 1]
+                } else {
+                    clean
+                };
+
+                let parts: Vec<&str> = inner.split('|').collect();
+                for part in parts {
+                    let p = part.trim();
+                    if p.is_empty() {
+                        continue;
+                    }
+
+                    let (key, val) = if let Some((k, v)) = p.split_once(':') {
+                        (k.trim(), v.trim().trim_matches('"').trim_matches('\'').trim())
+                    } else if let Some((k, v)) = p.split_once('=') {
+                        (k.trim(), v.trim().trim_matches('"').trim_matches('\'').trim())
+                    } else {
+                        ("", p.trim_matches('"').trim_matches('\'').trim())
+                    };
+
+                    let k_lower = key.to_lowercase();
+                    let (icon, label_text, chip_class) = match k_lower.as_str() {
+                        "module" | "mod" | "package" | "pkg" => ("📦", "MODUŁ", "nvt-module-chip-primary"),
+                        "spec" | "version" | "ver" => ("⚡", "SPEC", "nvt-module-chip-spec"),
+                        "status" | "state" => ("●", "STATUS", "nvt-module-chip-status"),
+                        "target" | "arch" => ("🖥️", "ARCH", "nvt-module-chip-arch"),
+                        "author" | "owner" | "lead" => ("👤", "AUTOR", "nvt-module-chip-author"),
+                        _ if key.is_empty() => ("🏷️", "INFO", "nvt-module-chip-default"),
+                        _ => ("🏷️", key, "nvt-module-chip-default"),
+                    };
+
+                    chips_html.push_str(&format!(
+                        "<div class=\"nvt-module-chip {chip_class}\">\
+                            <span class=\"nvt-chip-icon\">{icon}</span>\
+                            <span class=\"nvt-chip-label\">{label_text}</span>\
+                            <span class=\"nvt-chip-val\">{val}</span>\
+                        </div>"
+                    ));
+                }
+
+                format!(
+                    "<div class=\"nvt-module-header\">\
+                        <div class=\"nvt-module-header-glow\"></div>\
+                        <div class=\"nvt-module-chips\">{chips_html}</div>\
+                    </div>\n"
+                )
+            }
+            AstNode::Table { options, rows } => {
+                let mut html = format!("<div class=\"nvt-table-wrapper\"><table class=\"nvt-table\" data-options=\"{options}\">\n");
+                for row in rows {
                     html.push_str("  <tr>\n");
                     for cell in row {
-                        let tag = if i == 0 { "th" } else { "td" }; // Pierwszy wiersz to nagłówek
-                        let cell_html = cell.iter().map(|n| Self::render(n)).collect::<String>();
-                        html.push_str(&format!("    <{tag}>{}</{tag}>\n", cell_html));
+                        if cell.is_continuation {
+                            continue;
+                        }
+
+                        let tag = if cell.is_header { "th" } else { "td" };
+                        let mut span_attrs = String::new();
+                        if cell.colspan > 1 {
+                            span_attrs.push_str(&format!(" colspan=\"{}\"", cell.colspan));
+                        }
+                        if cell.rowspan > 1 {
+                            span_attrs.push_str(&format!(" rowspan=\"{}\"", cell.rowspan));
+                        }
+
+                        let cell_html = cell.content.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<String>();
+                        html.push_str(&format!("    <{tag}{span_attrs}>{cell_html}</{tag}>\n"));
                     }
                     html.push_str("  </tr>\n");
                 }
-                html.push_str("</table>");
+                html.push_str("</table></div>");
                 html
+            }
+            AstNode::Callout { kind, title, options, content } => {
+                let callout_opts = super::options::parse_callout_options(options);
+
+                let is_trace = kind == "trace";
+                let is_collapsible = is_trace
+                    || kind == "details"
+                    || kind == "collapse"
+                    || callout_opts.collapsible == Some(true)
+                    || callout_opts.collapsed.is_some();
+
+                let effective_title = if !title.is_empty() {
+                    title.clone()
+                } else if let Some(ref l) = callout_opts.label {
+                    l.clone()
+                } else if is_trace {
+                    "Wielo-spektralny ślad myślenia (AST Trace)".to_string()
+                } else {
+                    String::new()
+                };
+
+                let effective_badge = callout_opts.badge.clone().or_else(|| {
+                    if is_trace {
+                        Some("4 fazy".to_string())
+                    } else {
+                        None
+                    }
+                });
+
+                let icon = if let Some(ref ic) = callout_opts.icon {
+                    if ic == "none" || ic.is_empty() {
+                        String::new()
+                    } else {
+                        ic.clone()
+                    }
+                } else {
+                    match kind.as_str() {
+                        "note" => "info".to_string(),
+                        "warn" => "warn".to_string(),
+                        "error" => "error".to_string(),
+                        "tip" => "tip".to_string(),
+                        "box" => "package".to_string(),
+                        "trace" => "sparkles".to_string(),
+                        "details" | "collapse" => "info".to_string(),
+                        _ => "pin".to_string(),
+                    }
+                };
+
+                let mut container_styles = Vec::new();
+                let mut header_styles = Vec::new();
+
+                let default_border = if is_trace { Some("rgba(56, 189, 248, 0.4)".to_string()) } else { None };
+                let border_opt = callout_opts.border.as_ref().or(default_border.as_ref());
+
+                if let Some(border) = border_opt {
+                    let border_resolved = resolve_nvt_color(border);
+                    let border_val = if border_resolved.starts_with('#') || border_resolved.starts_with("rgb") || border_resolved.starts_with("hsl") || !border_resolved.contains(' ') {
+                        format!("1px solid {border_resolved}")
+                    } else {
+                        border_resolved.clone()
+                    };
+                    container_styles.push(format!("border: {border_val}"));
+                    header_styles.push(format!("border-bottom: {border_val}"));
+                    header_styles.push(format!("color: {border_resolved}"));
+                }
+
+                if let Some(ref bg) = callout_opts.bg {
+                    container_styles.push(format!("background-color: {}", resolve_nvt_color(bg)));
+                }
+
+                if let Some(ref color) = callout_opts.color {
+                    let col = resolve_nvt_color(color);
+                    container_styles.push(format!("color: {col}"));
+                    header_styles.push(format!("color: {col}"));
+                }
+
+                if let Some(ref pad) = callout_opts.padding {
+                    let pad_val = if pad.chars().all(|c| c.is_ascii_digit()) {
+                        format!("{pad}px")
+                    } else {
+                        pad.clone()
+                    };
+                    container_styles.push(format!("padding: {pad_val}"));
+                }
+
+                let style_attr = if !container_styles.is_empty() {
+                    format!(" style=\"{}\"", container_styles.join("; "))
+                } else {
+                    String::new()
+                };
+
+                let header_style_attr = if !header_styles.is_empty() {
+                    format!(" style=\"{}\"", header_styles.join("; "))
+                } else {
+                    String::new()
+                };
+
+                let id_attr = if let Some(ref id) = callout_opts.id {
+                    format!(" id=\"{id}\"")
+                } else {
+                    String::new()
+                };
+
+                let icon_html = if !icon.is_empty() {
+                    let rendered_icon = Self::render_icon_svg(&icon);
+                    format!("<span class=\"nvt-callout-icon\">{rendered_icon}</span>")
+                } else {
+                    String::new()
+                };
+
+                let badge_html = if let Some(ref badge) = effective_badge {
+                    format!("<span class=\"nvt-callout-badge\">{badge}</span>")
+                } else {
+                    String::new()
+                };
+
+                let header_html = if !effective_title.is_empty() || !icon.is_empty() {
+                    if is_collapsible {
+                        format!(
+                            "<summary class=\"nvt-callout-header nvt-collapsible-summary\"{header_style_attr}>\
+                                <div class=\"nvt-callout-header-left\">\
+                                    {icon_html}\
+                                    <span class=\"nvt-callout-title\">{effective_title}</span>\
+                                    {badge_html}\
+                                </div>\
+                                <span class=\"nvt-collapsible-chevron\">\
+                                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m6 9 6 6 6-6\"/></svg>\
+                                </span>\
+                            </summary>"
+                        )
+                    } else {
+                        format!(
+                            "<div class=\"nvt-callout-header\"{header_style_attr}>\
+                                <div class=\"nvt-callout-header-left\">\
+                                    {icon_html}\
+                                    <span class=\"nvt-callout-title\">{effective_title}</span>\
+                                    {badge_html}\
+                                </div>\
+                            </div>"
+                        )
+                    }
+                } else {
+                    String::new()
+                };
+
+                let body_style_attr = if let Some(ref color) = callout_opts.color {
+                    format!(" style=\"color: {}\"", resolve_nvt_color(color))
+                } else {
+                    String::new()
+                };
+
+                let body_html = content.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<String>();
+
+                if is_collapsible {
+                    let is_open = callout_opts.collapsed != Some(true);
+                    let open_attr = if is_open { " open" } else { "" };
+                    format!(
+                        "<details class=\"nvt-callout nvt-callout-{kind} nvt-collapsible-box\"{open_attr}{id_attr}{style_attr}>\
+                            {header_html}\
+                            <div class=\"nvt-callout-body\"{body_style_attr}>{body_html}</div>\
+                        </details>"
+                    )
+                } else {
+                    format!(
+                        "<div class=\"nvt-callout nvt-callout-{kind}\"{id_attr}{style_attr}>\
+                            {header_html}\
+                            <div class=\"nvt-callout-body\"{body_style_attr}>{body_html}</div>\
+                        </div>"
+                    )
+                }
+            }
+            AstNode::LiveWidget { widget_type, params } => {
+                render_widget_with_db(widget_type, params, db, project_id)
+            }
+            AstNode::PointLink(raw) => {
+                let (target_raw, display_raw) = if let Some((t, d)) = raw.split_once('|') {
+                    (t.trim(), d.trim())
+                } else {
+                    (raw.trim(), raw.trim())
+                };
+
+                let (note_part, heading_part) = if let Some((n, h)) = target_raw.split_once('#') {
+                    (n.trim(), h.trim())
+                } else {
+                    (target_raw, "")
+                };
+
+                let display = if display_raw.is_empty() {
+                    if !note_part.is_empty() && !heading_part.is_empty() {
+                        format!("{} > {}", note_part, heading_part)
+                    } else if !note_part.is_empty() {
+                        note_part.to_string()
+                    } else {
+                        heading_part.to_string()
+                    }
+                } else {
+                    display_raw.to_string()
+                };
+
+                let heading_slug = if !heading_part.is_empty() {
+                    generate_slug(heading_part)
+                } else {
+                    String::new()
+                };
+
+                let href = if !heading_slug.is_empty() {
+                    format!("#heading-{}", heading_slug)
+                } else {
+                    format!("#note-{}", generate_slug(note_part))
+                };
+
+                let target_attr = html_escape(target_raw);
+                let note_attr = html_escape(note_part);
+                let heading_attr = html_escape(&heading_slug);
+                let display_escaped = html_escape(&display);
+
+                format!(
+                    "<a class=\"nvt-point-link\" href=\"{href}\" data-target=\"{target_attr}\" data-note=\"{note_attr}\" data-heading=\"{heading_attr}\" title=\"Przejdź do: {target_attr}\">\
+                        <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"nvt-link-icon\"><path d=\"M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71\"/><path d=\"M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71\"/></svg>\
+                        <span class=\"nvt-link-text\">{display_escaped}</span>\
+                    </a>"
+                )
             }
             AstNode::Text(content) => {
                 html_escape(content)
             }
             AstNode::Bold(nodes) => {
-                format!("<strong>{}</strong>", render_inlines(nodes))
+                format!("<strong>{}</strong>", render_inlines_with_db(nodes, db, project_id))
             }
             AstNode::Italic(nodes) => {
-                format!("<em>{}</em>", render_inlines(nodes))
+                format!("<em>{}</em>", render_inlines_with_db(nodes, db, project_id))
             }
             AstNode::Strikethrough(nodes) => {
-                format!("<del>{}</del>", render_inlines(nodes))
+                format!("<del>{}</del>", render_inlines_with_db(nodes, db, project_id))
             }
             AstNode::Underline(nodes) => {
-                format!("<u>{}</u>", render_inlines(nodes))
+                format!("<u>{}</u>", render_inlines_with_db(nodes, db, project_id))
             }
             AstNode::SizePlus(level, nodes) => {
-                let size_class = format!("nvt-size-plus-{}", level);
-                format!("<span class=\"{}\">{}</span>", size_class, render_inlines(nodes))
+                let size_class = format!("nvt-size-plus-{level}");
+                format!("<span class=\"{size_class}\">{}</span>", render_inlines_with_db(nodes, db, project_id))
             }
             AstNode::SizeMinus(level, nodes) => {
-                let size_class = format!("nvt-size-minus-{}", level);
-                format!("<span class=\"{}\">{}</span>", size_class, render_inlines(nodes))
+                let size_class = format!("nvt-size-minus-{level}");
+                format!("<span class=\"{size_class}\">{}</span>", render_inlines_with_db(nodes, db, project_id))
             }
             AstNode::InlineCode(code) => {
                 format!("<code>{}</code>", html_escape(code))
             }
+            AstNode::ColoredText { color, content } => {
+                let resolved = resolve_nvt_color(color);
+                format!("<span class=\"nvt-colored-text\" style=\"color: {resolved};\">{}</span>", render_inlines_with_db(content, db, project_id))
+            }
+        }
+    }
+
+    pub fn render_icon_svg(name: &str) -> String {
+        let trimmed = name.trim().to_lowercase();
+        let svg_body = match trimmed.as_str() {
+            "trace" | "cpu" => "<rect width=\"16\" height=\"16\" x=\"4\" y=\"4\" rx=\"2\"/><rect width=\"6\" height=\"6\" x=\"9\" y=\"9\" rx=\"1\"/><path d=\"M15 2v2\"/><path d=\"M15 20v2\"/><path d=\"M2 15h2\"/><path d=\"M2 9h2\"/><path d=\"M20 15h2\"/><path d=\"M20 9h2\"/><path d=\"M9 2v2\"/><path d=\"M9 20v2\"/>",
+            "rocket" => "<path d=\"M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z\"/><path d=\"m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z\"/><path d=\"M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0\"/><path d=\"M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5\"/>",
+            "gem" => "<path d=\"M6 3h12l4 6-10 13L2 9Z\"/><path d=\"M11 3 8 9l4 13 4-13-3-6\"/><path d=\"M2 9h20\"/>",
+            "flame" => "<path d=\"M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z\"/>",
+            "atom" => "<circle cx=\"12\" cy=\"12\" r=\"1\"/><path d=\"M20.2 20.2c2.04-2.03.02-7.36-4.5-11.9-4.54-4.52-9.87-6.54-11.9-4.5-2.04 2.03-.02 7.36 4.5 11.9 4.54 4.52 9.87 6.54 11.9 4.5Z\"/><path d=\"M15.7 15.7c4.52-4.54 6.54-9.87 4.5-11.9-2.03-2.04-7.36-.02-11.9 4.5-4.52 4.54-6.54 9.87-4.5 11.9 2.03 2.04 7.36.02 11.9-4.5Z\"/>",
+            "triangle" => "<path d=\"M13.73 4a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z\"/>",
+            "sparkles" => "<path d=\"m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z\"/><path d=\"M5 3v4\"/><path d=\"M19 17v4\"/><path d=\"M3 5h4\"/><path d=\"M17 19h4\"/>",
+            "zap" => "<path d=\"M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z\"/>",
+            "lightbulb" | "tip" => "<path d=\"M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5\"/><path d=\"M9 18h6\"/><path d=\"M10 22h4\"/>",
+            "target" => "<circle cx=\"12\" cy=\"12\" r=\"10\"/><circle cx=\"12\" cy=\"12\" r=\"6\"/><circle cx=\"12\" cy=\"12\" r=\"2\"/>",
+            "wrench" => "<path d=\"M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z\"/>",
+            "file-text" | "file" => "<path d=\"M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z\"/><path d=\"M14 2v4a2 2 0 0 0 2 2h4\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>",
+            "lock" => "<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\"/><path d=\"M7 11V7a5 5 0 0 1 10 0v4\"/>",
+            "star" => "<polygon points=\"12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2\"/>",
+            "shield" => "<path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/>",
+            "check-circle" | "check" => "<path d=\"M22 11.08V12a10 10 0 1 1-5.93-9.14\"/><path d=\"m9 11 3 3L22 4\"/>",
+            "alert-triangle" | "warn" => "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z\"/><line x1=\"12\" y1=\"9\" x2=\"12\" y2=\"13\"/><line x1=\"12\" y1=\"17\" x2=\"12.01\" y2=\"17\"/>",
+            "info" | "note" => "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4\"/><path d=\"M12 8h.01\"/>",
+            "error" => "<polygon points=\"7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2\"/><line x1=\"15\" y1=\"9\" x2=\"9\" y2=\"15\"/><line x1=\"9\" y1=\"9\" x2=\"15\" y2=\"15\"/>",
+            "terminal" => "<polyline points=\"4 17 10 11 4 5\"/><line x1=\"12\" y1=\"19\" x2=\"20\" y2=\"19\"/>",
+            "users" => "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M22 21v-2a4 4 0 0 0-3-3.87\"/><path d=\"M16 3.13a4 4 0 0 1 0 7.75\"/>",
+            "folder-kanban" | "folder" => "<path d=\"M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z\"/><path d=\"M8 10v4\"/><path d=\"M12 10v2\"/><path d=\"M16 10v6\"/>",
+            "package" | "box" => "<path d=\"M16.5 9.4 7.55 4.24a1.78 1.78 0 0 0-2.5 1.55v8.42a1.78 1.78 0 0 0 .89 1.55l8.95 5.16a1.78 1.78 0 0 0 2.5-1.55V10.95a1.78 1.78 0 0 0-.89-1.55Z\"/><polyline points=\"3.29 7 12 12.01 20.71 7\"/><line x1=\"12\" y1=\"22.08\" x2=\"12\" y2=\"12\"/>",
+            "pin" => "<line x1=\"12\" y1=\"17\" x2=\"12\" y2=\"22\"/><path d=\"M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z\"/>",
+            _ => return html_escape(name),
+        };
+
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide-nvt-icon\" style=\"display:inline-block;vertical-align:middle;margin-right:4px;\">{}</svg>",
+            svg_body
+        )
+    }
+}
+
+#[allow(dead_code)]
+fn render_inlines(nodes: &[AstNode]) -> String {
+    Renderer::render(nodes.iter().next().unwrap_or(&AstNode::Text(String::new())))
+}
+
+fn render_inlines_with_db(nodes: &[AstNode], db: Option<&Database>, project_id: Option<&str>) -> String {
+    nodes.iter().map(|n| Renderer::render_with_db(n, db, project_id)).collect::<String>()
+}
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn generate_slug(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<&str>>()
+        .join("-")
+}
+
+fn parse_widget_params(params: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for part in params.split(',') {
+        if let Some((k, v)) = part.trim().split_once('=') {
+            let key = k.trim().to_lowercase();
+            let val = v.trim().trim_matches('"').trim_matches('\'').to_string();
+            map.insert(key, val);
+        } else if !part.trim().is_empty() {
+            map.insert(part.trim().to_lowercase(), "true".to_string());
+        }
+    }
+    map
+}
+
+#[derive(Clone, Debug)]
+pub struct ChartTheme {
+    pub primary: String,
+    pub secondary: String,
+    pub accent: String,
+    pub glow: String,
+    pub grad_start: String,
+    pub grad_mid: String,
+    pub grad_end: String,
+}
+
+pub fn resolve_chart_theme(theme_name: Option<&str>, color_override: Option<&str>) -> ChartTheme {
+    if let Some(color) = color_override {
+        let trimmed = color.trim();
+        if !trimmed.is_empty() {
+            let col = trimmed.to_string();
+            return ChartTheme {
+                primary: col.clone(),
+                secondary: col.clone(),
+                accent: col.clone(),
+                glow: col.clone(),
+                grad_start: col.clone(),
+                grad_mid: col.clone(),
+                grad_end: col,
+            };
+        }
+    }
+
+    match theme_name.unwrap_or("indigo").trim().to_lowercase().as_str() {
+        "emerald" | "green" => ChartTheme {
+            primary: "#10b981".to_string(),
+            secondary: "#34d399".to_string(),
+            accent: "#6ee7b7".to_string(),
+            glow: "rgba(16, 185, 129, 0.45)".to_string(),
+            grad_start: "#a7f3d0".to_string(),
+            grad_mid: "#34d399".to_string(),
+            grad_end: "#059669".to_string(),
+        },
+        "amber" | "orange" | "yellow" => ChartTheme {
+            primary: "#f59e0b".to_string(),
+            secondary: "#fbbf24".to_string(),
+            accent: "#fde68a".to_string(),
+            glow: "rgba(245, 158, 11, 0.45)".to_string(),
+            grad_start: "#fef3c7".to_string(),
+            grad_mid: "#fbbf24".to_string(),
+            grad_end: "#d97706".to_string(),
+        },
+        "rose" | "pink" | "red" => ChartTheme {
+            primary: "#f43f5e".to_string(),
+            secondary: "#fb7185".to_string(),
+            accent: "#fda4af".to_string(),
+            glow: "rgba(244, 63, 94, 0.45)".to_string(),
+            grad_start: "#ffe4e6".to_string(),
+            grad_mid: "#fb7185".to_string(),
+            grad_end: "#e11d48".to_string(),
+        },
+        "cyan" | "blue" | "sky" => ChartTheme {
+            primary: "#06b6d4".to_string(),
+            secondary: "#38bdf8".to_string(),
+            accent: "#7dd3fc".to_string(),
+            glow: "rgba(6, 182, 212, 0.45)".to_string(),
+            grad_start: "#cffafe".to_string(),
+            grad_mid: "#38bdf8".to_string(),
+            grad_end: "#0284c7".to_string(),
+        },
+        "violet" | "purple" => ChartTheme {
+            primary: "#8b5cf6".to_string(),
+            secondary: "#a78bfa".to_string(),
+            accent: "#c4b5fd".to_string(),
+            glow: "rgba(139, 92, 246, 0.45)".to_string(),
+            grad_start: "#ede9fe".to_string(),
+            grad_mid: "#a78bfa".to_string(),
+            grad_end: "#7c3aed".to_string(),
+        },
+        _ => ChartTheme {
+            primary: "#6366f1".to_string(),
+            secondary: "#818cf8".to_string(),
+            accent: "#a5b4fc".to_string(),
+            glow: "rgba(99, 102, 241, 0.45)".to_string(),
+            grad_start: "#c0c1ff".to_string(),
+            grad_mid: "#818cf8".to_string(),
+            grad_end: "#4f46e5".to_string(),
+        },
+    }
+}
+
+pub fn render_widget(widget_type: &str, params: &str) -> String {
+    render_widget_with_db(widget_type, params, None, None)
+}
+
+pub fn render_widget_with_db(
+    widget_type: &str,
+    params: &str,
+    db: Option<&Database>,
+    project_id: Option<&str>,
+) -> String {
+    let p_map = parse_widget_params(params);
+    match widget_type {
+        "image" | "img" => render_image(&p_map, params),
+        "progress_bar" => render_progress_bar_with_db(&p_map, db, project_id),
+        "bar_graph" => render_bar_graph_with_db(&p_map, db, project_id),
+        "circle_graph" => render_circle_graph_with_db(&p_map, db, project_id),
+        "burndown" => render_burndown_with_db(&p_map, db, project_id),
+        "velocity" => render_velocity_with_db(&p_map, db, project_id),
+        "kanban" => render_kanban_preview(&p_map),
+        _ => {
+            let widget_name = match widget_type {
+                "task_list" => "Lista zadań",
+                _ => "Live Widget",
+            };
+            format!(
+                "<div class=\"nvt-widget\" data-widget=\"{widget_type}\" data-params=\"{params}\">\
+                    <div class=\"nvt-widget-header\">\
+                        <span class=\"nvt-widget-title\">📊 {widget_name}</span>\
+                        <span class=\"nvt-widget-params\">{params}</span>\
+                    </div>\
+                    <div class=\"nvt-widget-placeholder\">\
+                        <span>Aktywny binding do danych projektu</span>\
+                    </div>\
+                </div>"
+            )
         }
     }
 }
 
-fn render_inlines(nodes: &[AstNode]) -> String {
-    nodes.iter().map(|n| Renderer::render(n)).collect::<String>()
+pub fn render_progress_bar(params: &HashMap<String, String>) -> String {
+    render_progress_bar_with_db(params, None, None)
 }
 
-fn html_escape(text: &str) -> String {
-    text.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
+pub fn render_progress_bar_with_db(
+    params: &HashMap<String, String>,
+    db: Option<&Database>,
+    project_id: Option<&str>,
+) -> String {
+    let mut label = params.get("label").or_else(|| params.get("title")).cloned().unwrap_or_else(|| "Postęp atomów".to_string());
+    let theme = resolve_chart_theme(
+        params.get("theme").map(|s| s.as_str()),
+        params.get("color").map(|s| s.as_str()),
+    );
+    let mut value_opt: Option<f64> = params.get("value").or_else(|| params.get("val")).and_then(|v| v.parse().ok());
+    let mut max_opt: Option<f64> = params.get("max").and_then(|v| v.parse().ok());
+    let mut unit = params.get("unit").cloned().unwrap_or_else(|| "%".to_string());
+
+    if value_opt.is_none() {
+        if let (Some(db_ref), Some(pid)) = (db, project_id) {
+            let sprint_param = params.get("sprint");
+            if let Some(sp) = sprint_param {
+                let conn = db_ref.writer.lock().ok();
+                if let Some(c) = conn {
+                    let sprint_row: Option<(String, String)> = if sp.eq_ignore_ascii_case("active") {
+                        c.query_row(
+                            "SELECT id, name FROM sprints WHERE project_id = ?1 AND is_active = 1 LIMIT 1",
+                            rusqlite::params![pid],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        ).ok()
+                    } else {
+                        c.query_row(
+                            "SELECT id, name FROM sprints WHERE project_id = ?1 AND (id = ?2 OR name = ?2) LIMIT 1",
+                            rusqlite::params![pid, sp],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        ).ok()
+                    };
+
+                    if let Some((s_id, s_name)) = sprint_row {
+                        label = format!("Postęp sprintu: {s_name}");
+                        unit = "atomów".to_string();
+                        let counts: Option<(i64, i64)> = c.query_row(
+                            "SELECT COUNT(id), SUM(CASE WHEN completed_at IS NOT NULL THEN 1 ELSE 0 END) FROM tasks WHERE sprint_id = ?1",
+                            rusqlite::params![s_id],
+                            |r| Ok((r.get(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0))),
+                        ).ok();
+                        if let Some((tot, comp)) = counts {
+                            if tot > 0 {
+                                value_opt = Some(comp as f64);
+                                max_opt = Some(tot as f64);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let value = value_opt.unwrap_or(65.0);
+    let max = max_opt.unwrap_or(100.0);
+    let pct = if max > 0.0 { ((value / max) * 100.0).clamp(0.0, 100.0) } else { 0.0 };
+    let remaining = (max - value).max(0.0);
+
+    format!(
+        "<div class=\"nvt-widget nvt-widget-chart nvt-widget-progress\" data-widget=\"progress_bar\">\
+            <div class=\"nvt-widget-header\">\
+                <span class=\"nvt-widget-title\">\
+                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"nvt-widget-svg-icon\"><path d=\"M22 11.08V12a10 10 0 1 1-5.93-9.14\"/><path d=\"m9 11 3 3L22 4\"/></svg>\
+                    {label}\
+                </span>\
+                <span class=\"nvt-badge\">{value:.0} / {max:.0} {unit} ({pct:.0}%)</span>\
+            </div>\
+            <div class=\"nvt-progress-track\">\
+                <div class=\"nvt-progress-fill\" style=\"width: {pct:.1}%; background: linear-gradient(90deg, {grad_start} 0%, {grad_mid} 50%, {grad_end} 100%);\">\
+                    <div class=\"nvt-progress-shine\"></div>\
+                </div>\
+            </div>\
+            <div class=\"nvt-progress-footer\">\
+                <span class=\"nvt-stat-pill\"><span class=\"nvt-stat-dot\" style=\"background-color: {primary}; box-shadow: 0 0 6px {primary};\"></span>Zrealizowano: <strong>{pct:.1}%</strong></span>\
+                <span class=\"nvt-stat-pill\">Pozostało: <strong>{remaining:.0}</strong></span>\
+            </div>\
+        </div>",
+        grad_start = theme.grad_start,
+        grad_mid = theme.grad_mid,
+        grad_end = theme.grad_end,
+        primary = theme.primary,
+    )
+}
+
+pub fn render_bar_graph(params: &HashMap<String, String>) -> String {
+    render_bar_graph_with_db(params, None, None)
+}
+
+pub fn render_bar_graph_with_db(
+    params: &HashMap<String, String>,
+    db: Option<&Database>,
+    project_id: Option<&str>,
+) -> String {
+    let title = params.get("title").cloned().unwrap_or_else(|| "Dzienny dowóz atomów".to_string());
+    let theme = resolve_chart_theme(
+        params.get("theme").map(|s| s.as_str()),
+        params.get("color").map(|s| s.as_str()),
+    );
+    let svg_h: f64 = params.get("height").and_then(|v| v.parse::<f64>().ok()).unwrap_or(160.0_f64).clamp(100.0_f64, 400.0_f64);
+
+    let mut values: Vec<f64> = Vec::new();
+    let mut labels: Vec<String> = Vec::new();
+
+    if let Some(v_str) = params.get("values") {
+        values = v_str.split(',').filter_map(|s| s.trim().parse::<f64>().ok()).collect();
+    }
+    if let Some(l_str) = params.get("labels") {
+        labels = l_str.split(',').map(|s| s.trim().to_string()).collect();
+    }
+
+    if values.is_empty() {
+        if let (Some(db_ref), Some(pid)) = (db, project_id) {
+            let days: i32 = params.get("days").and_then(|v| v.parse().ok()).unwrap_or(7);
+            let group = params.get("group").map(|s| s.as_str());
+            if let Ok(stats) = crate::db::stats::get_daily_completed(db_ref, pid, days, group) {
+                if !stats.is_empty() {
+                    values = stats.iter().map(|s| s.completed as f64).collect();
+                    labels = stats.iter().map(|s| {
+                        if s.date.len() >= 10 {
+                            s.date[5..10].to_string()
+                        } else {
+                            s.date.clone()
+                        }
+                    }).collect();
+                }
+            }
+        }
+    }
+
+    if values.is_empty() {
+        values = vec![12.0, 19.0, 15.0, 24.0, 32.0, 20.0, 28.0];
+    }
+    if labels.is_empty() {
+        labels = vec!["Pn".to_string(), "Wt".to_string(), "Śr".to_string(), "Cz".to_string(), "Pt".to_string(), "So".to_string(), "Nd".to_string()];
+    }
+
+    let count = values.len().max(1);
+    let max_val = values.iter().copied().fold(10.0_f64, |a, b| a.max(b));
+    let sum: f64 = values.iter().sum();
+    let avg = sum / (count as f64);
+
+    let svg_w = 460.0;
+    let pad_bottom = 30.0;
+    let pad_top = 24.0;
+    let chart_h = (svg_h - pad_bottom - pad_top).max(40.0);
+    let col_w = svg_w / (count as f64);
+    let bar_w = (col_w * 0.58).clamp(14.0, 42.0);
+    let y_zero = pad_top + chart_h;
+    let y_mid = pad_top + chart_h / 2.0;
+
+    let mut bars_svg = String::new();
+    for (i, val) in values.iter().enumerate() {
+        let x = (i as f64) * col_w + (col_w - bar_w) / 2.0;
+        let h = if max_val > 0.0 { (*val / max_val) * chart_h } else { 0.0 };
+        let y = pad_top + (chart_h - h);
+        let center_x = x + bar_w / 2.0;
+        let label = labels.get(i).map(|s| s.as_str()).unwrap_or("");
+        let delay_ms = i * 70;
+        let gloss_w = (bar_w * 0.28).max(3.0);
+
+        bars_svg.push_str(&format!(
+            "<g class=\"nvt-bar-group\" style=\"animation-delay: {delay_ms}ms;\">\
+                <rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{bar_w:.1}\" height=\"{h:.1}\" rx=\"5\" fill=\"url(#nvtBarGrad)\" class=\"nvt-bar-rect\" filter=\"url(#nvtBarShadow)\" style=\"transform-origin: {center_x:.1}px {y_zero:.1}px; animation-delay: {delay_ms}ms;\" />\
+                <rect x=\"{x_gloss:.1}\" y=\"{y:.1}\" width=\"{gloss_w:.1}\" height=\"{h:.1}\" rx=\"2\" fill=\"rgba(255,255,255,0.22)\" class=\"nvt-bar-gloss\" style=\"transform-origin: {center_x:.1}px {y_zero:.1}px; animation-delay: {delay_ms}ms;\" />\
+                <text x=\"{center_x:.1}\" y=\"{val_y:.1}\" text-anchor=\"middle\" class=\"nvt-svg-text-val\">{val:.0}</text>\
+                <text x=\"{center_x:.1}\" y=\"{lbl_y:.1}\" text-anchor=\"middle\" class=\"nvt-svg-text-label\">{label}</text>\
+            </g>",
+            val_y = (y - 5.0_f64).max(12.0_f64),
+            lbl_y = svg_h - 10.0,
+            x_gloss = x + 2.0,
+        ));
+    }
+
+    format!(
+        "<div class=\"nvt-widget nvt-widget-chart\" data-widget=\"bar_graph\">\
+            <div class=\"nvt-widget-header\">\
+                <span class=\"nvt-widget-title\">\
+                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"nvt-widget-svg-icon\"><line x1=\"18\" y1=\"20\" x2=\"18\" y2=\"10\"/><line x1=\"12\" y1=\"20\" x2=\"12\" y2=\"4\"/><line x1=\"6\" y1=\"20\" x2=\"6\" y2=\"14\"/></svg>\
+                    {title}\
+                </span>\
+                <span class=\"nvt-badge\">Suma: {sum:.0}</span>\
+            </div>\
+            <div class=\"nvt-chart-svg-container\">\
+                <svg viewBox=\"0 0 {svg_w} {svg_h}\" class=\"nvt-chart-svg\" preserveAspectRatio=\"xMidYMid meet\">\
+                    <defs>\
+                        <linearGradient id=\"nvtBarGrad\" x1=\"0%\" y1=\"0%\" x2=\"0%\" y2=\"100%\">\
+                            <stop offset=\"0%\" stop-color=\"{grad_start}\" />\
+                            <stop offset=\"30%\" stop-color=\"{grad_mid}\" />\
+                            <stop offset=\"100%\" stop-color=\"{grad_end}\" />\
+                        </linearGradient>\
+                        <filter id=\"nvtBarShadow\" x=\"-20%\" y=\"-20%\" width=\"140%\" height=\"140%\">\
+                            <feDropShadow dx=\"0\" dy=\"3\" stdDeviation=\"3\" flood-color=\"{primary}\" flood-opacity=\"0.45\" />\
+                        </filter>\
+                    </defs>\
+                    <line x1=\"0\" y1=\"{y_zero:.1}\" x2=\"{svg_w}\" y2=\"{y_zero:.1}\" stroke=\"rgba(255,255,255,0.08)\" stroke-width=\"1\" />\
+                    <line x1=\"0\" y1=\"{y_mid:.1}\" x2=\"{svg_w}\" y2=\"{y_mid:.1}\" stroke=\"rgba(255,255,255,0.04)\" stroke-dasharray=\"4,4\" stroke-width=\"1\" />\
+                    {bars_svg}\
+                </svg>\
+            </div>\
+            <div class=\"nvt-chart-summary\">\
+                <span class=\"nvt-stat-pill\"><span class=\"nvt-stat-dot\" style=\"background-color: {primary}; box-shadow: 0 0 6px {primary};\"></span>Suma: <strong>{sum:.0} atomów</strong></span>\
+                <span class=\"nvt-stat-pill\">Średnia: <strong>{avg:.1} / okres</strong></span>\
+                <span class=\"nvt-stat-pill\">Szczyt: <strong>{max_val:.0}</strong></span>\
+            </div>\
+        </div>",
+        grad_start = theme.grad_start,
+        grad_mid = theme.grad_mid,
+        grad_end = theme.grad_end,
+        primary = theme.primary,
+    )
+}
+
+pub fn render_circle_graph(params: &HashMap<String, String>) -> String {
+    render_circle_graph_with_db(params, None, None)
+}
+
+pub fn render_circle_graph_with_db(
+    params: &HashMap<String, String>,
+    db: Option<&Database>,
+    project_id: Option<&str>,
+) -> String {
+    let title = params.get("title").cloned().unwrap_or_else(|| "Status atomów".to_string());
+    let mut done_opt: Option<f64> = params.get("done").and_then(|v| v.parse().ok());
+    let mut in_prog_opt: Option<f64> = params.get("in_progress").or_else(|| params.get("active")).and_then(|v| v.parse().ok());
+    let mut todo_opt: Option<f64> = params.get("todo").and_then(|v| v.parse().ok());
+
+    if done_opt.is_none() && in_prog_opt.is_none() && todo_opt.is_none() {
+        if let (Some(db_ref), Some(pid)) = (db, project_id) {
+            if let Ok(cols) = crate::db::stats::get_column_distribution(db_ref, pid) {
+                let mut d = 0.0;
+                let mut p = 0.0;
+                let mut t = 0.0;
+                for c in &cols {
+                    let name_lower = c.column_name.to_lowercase();
+                    if name_lower.contains("done") || name_lower.contains("ukończon") || name_lower.contains("zamknięt") {
+                        d += c.count as f64;
+                    } else if name_lower.contains("progress") || name_lower.contains("w toku") || name_lower.contains("trwa") || name_lower.contains("active") {
+                        p += c.count as f64;
+                    } else {
+                        t += c.count as f64;
+                    }
+                }
+                if d + p + t > 0.0 {
+                    done_opt = Some(d);
+                    in_prog_opt = Some(p);
+                    todo_opt = Some(t);
+                }
+            }
+        }
+    }
+
+    let done = done_opt.unwrap_or(14.0);
+    let in_progress = in_prog_opt.unwrap_or(4.0);
+    let total_param: Option<f64> = params.get("total").and_then(|v| v.parse().ok());
+    let todo: f64 = if let Some(tot) = total_param {
+        (tot - done - in_progress).max(0.0)
+    } else {
+        todo_opt.unwrap_or(6.0)
+    };
+    let total = (done + in_progress + todo).max(1.0);
+    let done_pct = ((done / total) * 100.0).clamp(0.0, 100.0);
+    let in_prog_pct = ((in_progress / total) * 100.0).clamp(0.0, 100.0);
+
+    let r = 54.0;
+    let circumference = 2.0 * std::f64::consts::PI * r;
+    let done_dash = (done_pct / 100.0) * circumference;
+    let in_prog_dash = (in_prog_pct / 100.0) * circumference;
+    let in_prog_offset = -done_dash;
+
+    format!(
+        "<div class=\"nvt-widget nvt-widget-chart\" data-widget=\"circle_graph\">\
+            <div class=\"nvt-widget-header\">\
+                <span class=\"nvt-widget-title\">\
+                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"nvt-widget-svg-icon\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 2a10 10 0 0 1 10 10\"/></svg>\
+                    {title}\
+                </span>\
+                <span class=\"nvt-badge\">Łącznie: {total:.0}</span>\
+            </div>\
+            <div class=\"nvt-donut-wrapper\">\
+                <div class=\"nvt-donut-chart-box\">\
+                    <svg viewBox=\"0 0 160 160\" class=\"nvt-donut-svg\">\
+                        <defs>\
+                            <linearGradient id=\"donutDoneGrad\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\
+                                <stop offset=\"0%\" stop-color=\"#34d399\" />\
+                                <stop offset=\"100%\" stop-color=\"#059669\" />\
+                            </linearGradient>\
+                            <linearGradient id=\"donutProgGrad\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\
+                                <stop offset=\"0%\" stop-color=\"#fbbf24\" />\
+                                <stop offset=\"100%\" stop-color=\"#d97706\" />\
+                            </linearGradient>\
+                            <filter id=\"donutGlow\" x=\"-30%\" y=\"-30%\" width=\"160%\" height=\"160%\">\
+                                <feDropShadow dx=\"0\" dy=\"0\" stdDeviation=\"4\" flood-color=\"#10b981\" flood-opacity=\"0.4\" />\
+                            </filter>\
+                        </defs>\
+                        <circle cx=\"80\" cy=\"80\" r=\"{r}\" fill=\"none\" stroke=\"rgba(255,255,255,0.06)\" stroke-width=\"16\" />\
+                        <circle cx=\"80\" cy=\"80\" r=\"{r}\" fill=\"none\" stroke=\"url(#donutProgGrad)\" stroke-width=\"16\" \
+                            stroke-dasharray=\"{in_prog_dash:.1} {circumference:.1}\" \
+                            stroke-dashoffset=\"{in_prog_offset:.1}\" \
+                            transform=\"rotate(-90 80 80)\" \
+                            class=\"nvt-donut-segment nvt-donut-prog\" />\
+                        <circle cx=\"80\" cy=\"80\" r=\"{r}\" fill=\"none\" stroke=\"url(#donutDoneGrad)\" stroke-width=\"16\" \
+                            stroke-dasharray=\"{done_dash:.1} {circumference:.1}\" \
+                            stroke-dashoffset=\"0\" \
+                            stroke-linecap=\"round\" \
+                            transform=\"rotate(-90 80 80)\" \
+                            filter=\"url(#donutGlow)\" \
+                            class=\"nvt-donut-segment nvt-donut-done\" />\
+                        <text x=\"80\" y=\"76\" text-anchor=\"middle\" class=\"nvt-donut-text-main\">{done_pct:.0}%</text>\
+                        <text x=\"80\" y=\"94\" text-anchor=\"middle\" class=\"nvt-donut-text-sub\">UKOŃCZONE</text>\
+                    </svg>\
+                </div>\
+                <div class=\"nvt-donut-legend\">\
+                    <div class=\"nvt-legend-item\"><span class=\"nvt-stat-dot\" style=\"background-color:#10b981;box-shadow:0 0 8px rgba(16,185,129,0.7);\"></span><span>Ukończone:</span><strong>{done:.0} ({done_pct:.0}%)</strong></div>\
+                    <div class=\"nvt-legend-item\"><span class=\"nvt-stat-dot\" style=\"background-color:#f59e0b;box-shadow:0 0 8px rgba(245,158,11,0.7);\"></span><span>W toku:</span><strong>{in_progress:.0} ({in_prog_pct:.0}%)</strong></div>\
+                    <div class=\"nvt-legend-item\"><span class=\"nvt-stat-dot\" style=\"background-color:rgba(255,255,255,0.3);\"></span><span>Do zrobienia:</span><strong>{todo:.0}</strong></div>\
+                </div>\
+            </div>\
+        </div>"
+    )
+}
+
+pub fn render_burndown(params: &HashMap<String, String>) -> String {
+    render_burndown_with_db(params, None, None)
+}
+
+pub fn render_burndown_with_db(
+    params: &HashMap<String, String>,
+    db: Option<&Database>,
+    project_id: Option<&str>,
+) -> String {
+    let sprint_param = params.get("sprint").map(|s| s.as_str());
+    let mut sprint_name = sprint_param.unwrap_or("Aktywny sprint").to_string();
+    let theme = resolve_chart_theme(
+        params.get("theme").map(|s| s.as_str()),
+        params.get("color").map(|s| s.as_str()),
+    );
+    let svg_h: f64 = params.get("height").and_then(|v| v.parse::<f64>().ok()).unwrap_or(160.0_f64).clamp(100.0_f64, 400.0_f64);
+    let show_ideal = params.get("ideal").map(|s| s != "false").unwrap_or(true);
+    let show_dots = params.get("dots").map(|s| s != "false").unwrap_or(true);
+
+    let mut values: Vec<f64> = Vec::new();
+    let mut total: f64 = params.get("total").or_else(|| params.get("points")).and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let mut days: usize = params.get("days").and_then(|v| v.parse().ok()).unwrap_or(0);
+
+    if let Some(v_str) = params.get("values") {
+        values = v_str.split(',').filter_map(|s| s.trim().parse::<f64>().ok()).collect();
+    }
+
+    if values.is_empty() {
+        if let (Some(db_ref), Some(pid)) = (db, project_id) {
+            let target_sprint_id = if let Some(sp) = sprint_param {
+                if sp.eq_ignore_ascii_case("active") {
+                    None
+                } else {
+                    let conn = db_ref.writer.lock().ok();
+                    if let Some(c) = conn {
+                        c.query_row(
+                            "SELECT id, name FROM sprints WHERE project_id = ?1 AND (id = ?2 OR name = ?2) LIMIT 1",
+                            rusqlite::params![pid, sp],
+                            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                        ).ok().map(|(id, name)| {
+                            sprint_name = name;
+                            id
+                        })
+                    } else {
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+
+            if let Ok(points) = crate::db::stats::get_burndown_data(db_ref, pid, target_sprint_id.as_deref()) {
+                if !points.is_empty() {
+                    values = points.iter().map(|p| p.remaining as f64).collect();
+                    if total <= 0.0 {
+                        total = points.first().map(|p| p.remaining as f64).unwrap_or(30.0).max(1.0);
+                    }
+                    if days == 0 {
+                        days = points.len();
+                    }
+                }
+            }
+        }
+    }
+
+    if values.is_empty() {
+        values = vec![30.0, 27.0, 25.0, 21.0, 18.0, 14.0, 10.0, 7.0, 3.0, 0.0];
+    }
+    if total <= 0.0 {
+        total = values.first().copied().unwrap_or(30.0).max(1.0);
+    }
+    if days == 0 {
+        days = values.len();
+    }
+
+    let title = params.get("title").cloned().unwrap_or_else(|| format!("Burndown: {sprint_name}"));
+
+    let svg_w = 460.0;
+    let pad_x = 36.0;
+    let pad_top = 20.0;
+    let pad_bottom = 26.0;
+    let plot_w = svg_w - 2.0 * pad_x;
+    let plot_h = (svg_h - pad_top - pad_bottom).max(40.0);
+
+    let num_points = values.len().max(2);
+    let step_x = plot_w / ((num_points - 1) as f64);
+
+    let mut pts = Vec::new();
+    for (i, v) in values.iter().enumerate() {
+        let x = pad_x + (i as f64) * step_x;
+        let y = pad_top + (1.0 - (*v / total.max(1.0)).clamp(0.0, 1.0)) * plot_h;
+        pts.push((x, y));
+    }
+
+    let polyline_str = pts.iter().map(|(x, y)| format!("{:.1},{:.1}", x, y)).collect::<Vec<_>>().join(" ");
+    let mut area_poly = polyline_str.clone();
+    area_poly.push_str(&format!(" {:.1},{:.1} {:.1},{:.1}", pts.last().unwrap().0, pad_top + plot_h, pts[0].0, pad_top + plot_h));
+
+    let mut dots_svg = String::new();
+    if show_dots {
+        for (i, (x, y)) in pts.iter().enumerate() {
+            let delay_ms = i * 80;
+            dots_svg.push_str(&format!(
+                "<circle cx=\"{x:.1}\" cy=\"{y:.1}\" r=\"4\" class=\"nvt-burndown-dot\" fill=\"{accent}\" stroke=\"{primary}\" stroke-width=\"2\" style=\"animation-delay: {delay_ms}ms;\" />\
+                 <text x=\"{x:.1}\" y=\"{label_y:.1}\" text-anchor=\"middle\" class=\"nvt-svg-text-label\">D{day}</text>",
+                accent = theme.accent,
+                primary = theme.primary,
+                label_y = pad_top + plot_h + 16.0,
+                day = i + 1
+            ));
+        }
+    }
+
+    let current_remaining = values.last().copied().unwrap_or(0.0);
+    let x_end = pad_x + plot_w;
+    let y_end = pad_top + plot_h;
+
+    let ideal_line_svg = if show_ideal {
+        format!("<line x1=\"{pad_x}\" y1=\"{pad_top}\" x2=\"{x_end:.1}\" y2=\"{y_end:.1}\" stroke=\"rgba(255,255,255,0.22)\" stroke-dasharray=\"5,5\" stroke-width=\"1.5\" />")
+    } else {
+        String::new()
+    };
+
+    let ideal_pill_svg = if show_ideal {
+        "<span class=\"nvt-stat-pill\"><span class=\"nvt-stat-dot\" style=\"background-color:rgba(255,255,255,0.4);\"></span>Linia idealna</span>"
+    } else {
+        ""
+    };
+
+    let sprint_clean = generate_slug(&sprint_name);
+
+    format!(
+        "<div class=\"nvt-widget nvt-widget-chart\" data-widget=\"burndown\">\
+            <div class=\"nvt-widget-header\">\
+                <span class=\"nvt-widget-title\">\
+                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"nvt-widget-svg-icon\"><line x1=\"22\" y1=\"12\" x2=\"2\" y2=\"12\"/><path d=\"M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z\"/></svg>\
+                    {title}\
+                </span>\
+                <span class=\"nvt-badge\">Pozostało: {current_remaining:.0} / {total:.0} pkt</span>\
+            </div>\
+            <div class=\"nvt-chart-svg-container\">\
+                <svg viewBox=\"0 0 {svg_w} {svg_h}\" class=\"nvt-chart-svg\" preserveAspectRatio=\"xMidYMid meet\">\
+                    <defs>\
+                        <linearGradient id=\"burnGrad_{sprint_clean}\" x1=\"0%\" y1=\"0%\" x2=\"0%\" y2=\"100%\">\
+                            <stop offset=\"0%\" stop-color=\"{grad_start}\" stop-opacity=\"0.45\" />\
+                            <stop offset=\"50%\" stop-color=\"{grad_mid}\" stop-opacity=\"0.2\" />\
+                            <stop offset=\"100%\" stop-color=\"{grad_end}\" stop-opacity=\"0.02\" />\
+                        </linearGradient>\
+                        <filter id=\"burnGlow_{sprint_clean}\" x=\"-20%\" y=\"-20%\" width=\"140%\" height=\"140%\">\
+                            <feDropShadow dx=\"0\" dy=\"2\" stdDeviation=\"4\" flood-color=\"{primary}\" flood-opacity=\"0.6\" />\
+                        </filter>\
+                    </defs>\
+                    {ideal_line_svg}\
+                    <polygon points=\"{area_poly}\" fill=\"url(#burnGrad_{sprint_clean})\" />\
+                    <polyline points=\"{polyline_str}\" fill=\"none\" stroke=\"{accent}\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" filter=\"url(#burnGlow_{sprint_clean})\" class=\"nvt-burndown-line\" />\
+                    {dots_svg}\
+                </svg>\
+            </div>\
+            <div class=\"nvt-chart-summary\">\
+                {ideal_pill_svg}\
+                <span class=\"nvt-stat-pill\"><span class=\"nvt-stat-dot\" style=\"background-color:{primary};box-shadow:0 0 6px {primary};\"></span>Faktyczny dowóz</span>\
+                <span class=\"nvt-stat-pill\">Dni: <strong>{days}</strong></span>\
+            </div>\
+        </div>",
+        grad_start = theme.grad_start,
+        grad_mid = theme.grad_mid,
+        grad_end = theme.grad_end,
+        primary = theme.primary,
+        accent = theme.accent,
+    )
+}
+
+pub fn render_velocity(params: &HashMap<String, String>) -> String {
+    render_velocity_with_db(params, None, None)
+}
+
+pub fn render_velocity_with_db(
+    params: &HashMap<String, String>,
+    db: Option<&Database>,
+    project_id: Option<&str>,
+) -> String {
+    let theme = resolve_chart_theme(
+        params.get("theme").map(|s| s.as_str()),
+        params.get("color").map(|s| s.as_str()),
+    );
+    let title = params.get("title").cloned().unwrap_or_else(|| "Wykres Velocity Sprintów".to_string());
+    let svg_h: f64 = params.get("height").and_then(|v| v.parse::<f64>().ok()).unwrap_or(160.0_f64).clamp(100.0_f64, 400.0_f64);
+    let target: f64 = params.get("target").and_then(|v| v.parse().ok()).unwrap_or(30.0);
+    let limit: i32 = params.get("limit").and_then(|v| v.parse().ok()).unwrap_or(5);
+
+    let mut values: Vec<f64> = Vec::new();
+    let mut labels: Vec<String> = Vec::new();
+
+    if let Some(v_str) = params.get("values") {
+        values = v_str.split(',').filter_map(|s| s.trim().parse::<f64>().ok()).collect();
+    }
+
+    if values.is_empty() {
+        if let (Some(db_ref), Some(pid)) = (db, project_id) {
+            if let Ok(stats) = crate::db::stats::get_velocity_data(db_ref, pid, limit) {
+                if !stats.is_empty() {
+                    values = stats.iter().map(|s| s.velocity).collect();
+                    labels = stats.iter().map(|s| s.sprint_name.clone()).collect();
+                }
+            }
+        }
+    }
+
+    if values.is_empty() {
+        values = vec![22.0, 28.0, 26.0, 34.0, 38.0];
+    }
+    if labels.is_empty() {
+        labels = (1..=values.len()).map(|i| format!("Sprint {i}")).collect();
+    }
+
+    let count = values.len().max(1);
+    let max_val = values.iter().copied().fold(target, |a, b| a.max(b)) * 1.15;
+    let sum: f64 = values.iter().sum();
+    let avg = sum / (count as f64);
+
+    let svg_w = 460.0;
+    let pad_bottom = 28.0;
+    let pad_top = 22.0;
+    let chart_h = (svg_h - pad_bottom - pad_top).max(40.0);
+    let col_w = svg_w / (count as f64);
+    let bar_w = (col_w * 0.48).clamp(16.0, 48.0);
+    let y_zero = pad_top + chart_h;
+    let target_y = pad_top + (1.0 - (target / max_val.max(1.0))) * chart_h;
+
+    let mut bars_svg = String::new();
+    for (i, val) in values.iter().enumerate() {
+        let x = (i as f64) * col_w + (col_w - bar_w) / 2.0;
+        let h = (*val / max_val.max(1.0)) * chart_h;
+        let y = pad_top + (chart_h - h);
+        let center_x = x + bar_w / 2.0;
+        let sprint_label = labels.get(i).cloned().unwrap_or_else(|| format!("Sprint {}", i + 1));
+        let delay_ms = i * 70;
+        let gloss_w = (bar_w * 0.28).max(3.0);
+
+        bars_svg.push_str(&format!(
+            "<g class=\"nvt-bar-group\" style=\"animation-delay: {delay_ms}ms;\">\
+                <rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{bar_w:.1}\" height=\"{h:.1}\" rx=\"5\" fill=\"url(#veloGrad)\" class=\"nvt-bar-rect\" filter=\"url(#veloGlow)\" style=\"transform-origin: {center_x:.1}px {y_zero:.1}px; animation-delay: {delay_ms}ms;\" />\
+                <rect x=\"{x_gloss:.1}\" y=\"{y:.1}\" width=\"{gloss_w:.1}\" height=\"{h:.1}\" rx=\"2\" fill=\"rgba(255,255,255,0.25)\" class=\"nvt-bar-gloss\" style=\"transform-origin: {center_x:.1}px {y_zero:.1}px; animation-delay: {delay_ms}ms;\" />\
+                <text x=\"{center_x:.1}\" y=\"{val_y:.1}\" text-anchor=\"middle\" class=\"nvt-svg-text-val\">{val:.0}</text>\
+                <text x=\"{center_x:.1}\" y=\"{lbl_y:.1}\" text-anchor=\"middle\" class=\"nvt-svg-text-label\">{sprint_label}</text>\
+            </g>",
+            val_y = (y - 5.0).max(12.0),
+            lbl_y = svg_h - 10.0,
+            x_gloss = x + 2.0,
+        ));
+    }
+
+    let svg_w_minus = svg_w - 8.0;
+    let target_y_minus = target_y - 4.0;
+
+    format!(
+        "<div class=\"nvt-widget nvt-widget-chart\" data-widget=\"velocity\">\
+            <div class=\"nvt-widget-header\">\
+                <span class=\"nvt-widget-title\">\
+                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"nvt-widget-svg-icon\"><polygon points=\"13 2 3 14 12 14 11 22 21 10 12 10 13 2\"/></svg>\
+                    {title}\
+                </span>\
+                <span class=\"nvt-badge\">Średnia: {avg:.1} pkt/sprint</span>\
+            </div>\
+            <div class=\"nvt-chart-svg-container\">\
+                <svg viewBox=\"0 0 {svg_w} {svg_h}\" class=\"nvt-chart-svg\" preserveAspectRatio=\"xMidYMid meet\">\
+                    <defs>\
+                        <linearGradient id=\"veloGrad\" x1=\"0%\" y1=\"0%\" x2=\"0%\" y2=\"100%\">\
+                            <stop offset=\"0%\" stop-color=\"{grad_start}\" />\
+                            <stop offset=\"50%\" stop-color=\"{grad_mid}\" />\
+                            <stop offset=\"100%\" stop-color=\"{grad_end}\" />\
+                        </linearGradient>\
+                        <filter id=\"veloGlow\" x=\"-20%\" y=\"-20%\" width=\"140%\" height=\"140%\">\
+                            <feDropShadow dx=\"0\" dy=\"3\" stdDeviation=\"3\" flood-color=\"{primary}\" flood-opacity=\"0.4\" />\
+                        </filter>\
+                    </defs>\
+                    <line x1=\"0\" y1=\"{target_y:.1}\" x2=\"{svg_w}\" y2=\"{target_y:.1}\" stroke=\"#f59e0b\" stroke-dasharray=\"4,4\" stroke-width=\"1.5\" />\
+                    <text x=\"{svg_w_minus:.1}\" y=\"{target_y_minus:.1}\" text-anchor=\"end\" class=\"nvt-target-text\">Cel: {target:.0}</text>\
+                    {bars_svg}\
+                </svg>\
+            </div>\
+            <div class=\"nvt-chart-summary\">\
+                <span class=\"nvt-stat-pill\"><span class=\"nvt-stat-dot\" style=\"background-color:{primary};box-shadow:0 0 6px {primary};\"></span>Velocity sprintu</span>\
+                <span class=\"nvt-stat-pill\"><span class=\"nvt-stat-dot\" style=\"background-color:#f59e0b;box-shadow:0 0 6px #f59e0b;\"></span>Cel ({target:.0} pkt)</span>\
+                <span class=\"nvt-stat-pill\">Sprinty: <strong>{count}</strong></span>\
+            </div>\
+        </div>",
+        grad_start = theme.grad_start,
+        grad_mid = theme.grad_mid,
+        grad_end = theme.grad_end,
+        primary = theme.primary,
+    )
+}
+
+fn render_kanban_preview(params: &HashMap<String, String>) -> String {
+    let group = params.get("group").cloned().unwrap_or_else(|| "Wszystkie grupy".to_string());
+    format!(
+        "<div class=\"nvt-widget nvt-widget-chart nvt-widget-kanban-embed\" data-widget=\"kanban\">\
+            <div class=\"nvt-widget-header\">\
+                <span class=\"nvt-widget-title\">📌 Tablica Kanban (Aktywny widok: {group})</span>\
+                <span class=\"nvt-badge\">Live sync</span>\
+            </div>\
+            <div class=\"nvt-kanban-embed-grid\">\
+                <div class=\"nvt-kanban-col-preview\"><div class=\"nvt-col-header\"><span>Do zrobienia</span><span class=\"nvt-col-badge\">3</span></div><div class=\"nvt-atom-card-mock\">Konfiguracja bazy SQLite</div><div class=\"nvt-atom-card-mock\">Parser składni NVT</div></div>\
+                <div class=\"nvt-kanban-col-preview\"><div class=\"nvt-col-header\"><span>W toku</span><span class=\"nvt-col-badge\">1</span></div><div class=\"nvt-atom-card-mock is-active\">Wizualizacja wykresów</div></div>\
+                <div class=\"nvt-kanban-col-preview\"><div class=\"nvt-col-header\"><span>Ukończone</span><span class=\"nvt-col-badge\">5</span></div><div class=\"nvt-atom-card-mock is-done\">Architektura atomów</div></div>\
+            </div>\
+        </div>"
+    )
+}
+
+fn extract_quoted_param(raw: &str, key: &str) -> Option<String> {
+    for quote in ['"', '\''] {
+        let pattern = format!("{key}={quote}");
+        if let Some(pos) = raw.find(&pattern) {
+            let start = pos + pattern.len();
+            if let Some(end) = raw[start..].find(quote) {
+                return Some(raw[start..start + end].to_string());
+            }
+        }
+    }
+    None
+}
+
+fn format_css_dimension(val: &str) -> String {
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    // Jeśli to pojedyncza liczba np. "400" lub "20.5" -> dodaj "px"
+    if trimmed.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        format!("{}px", trimmed)
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn render_image(p_map: &HashMap<String, String>, raw_params: &str) -> String {
+    // 1. Ekstrakcja parametru src / url
+    let mut src = p_map.get("src").or_else(|| p_map.get("url")).cloned();
+
+    // Jeśli nie ma lub był rozcięty przez przecinki wewnątrz cudzysłowu (np. data:image/png;base64,...)
+    if let Some(src_match) = extract_quoted_param(raw_params, "src").or_else(|| extract_quoted_param(raw_params, "url")) {
+        src = Some(src_match);
+    } else if src.is_none() {
+        // Fallback: sprawdź czy pierwszy parametr bez nazwy to ścieżka / URL
+        let trimmed = raw_params.trim();
+        let first_part = trimmed.split(',').next().unwrap_or("").trim();
+        if !first_part.contains('=') && !first_part.is_empty() {
+            let clean = first_part.trim_matches('"').trim_matches('\'').trim();
+            if clean.starts_with("http://") || clean.starts_with("https://") || clean.starts_with("data:") ||
+               clean.starts_with('/') || clean.starts_with("./") || clean.starts_with("../") ||
+               clean.ends_with(".png") || clean.ends_with(".jpg") || clean.ends_with(".jpeg") ||
+               clean.ends_with(".webp") || clean.ends_with(".svg") || clean.ends_with(".gif") || clean.ends_with(".bmp") {
+                src = Some(clean.to_string());
+            }
+        }
+    }
+
+    let src = src.unwrap_or_default();
+    if src.is_empty() {
+        return "<div class=\"nvt-image-wrapper nvt-image-error\"><div class=\"nvt-image-error-text\">⚠️ Brak źródła obrazka (podaj src=\"...\")</div></div>".to_string();
+    }
+
+    // 2. Alt / Caption / Title
+    let alt = if let Some(alt_val) = extract_quoted_param(raw_params, "alt") {
+        alt_val
+    } else {
+        p_map.get("alt").cloned().unwrap_or_default()
+    };
+
+    let caption = extract_quoted_param(raw_params, "caption")
+        .or_else(|| extract_quoted_param(raw_params, "title"))
+        .or_else(|| p_map.get("caption").or_else(|| p_map.get("title")).cloned());
+
+    // 3. Rozmiar: width, height, scale, max_width
+    let mut img_styles = Vec::new();
+    let mut wrapper_styles = Vec::new();
+
+    // Szerokość
+    if let Some(w) = p_map.get("width").or_else(|| p_map.get("w")) {
+        let w_val = format_css_dimension(w);
+        img_styles.push(format!("width: {};", w_val));
+    }
+
+    // Wysokość
+    if let Some(h) = p_map.get("height").or_else(|| p_map.get("h")) {
+        let h_val = format_css_dimension(h);
+        img_styles.push(format!("height: {};", h_val));
+    }
+
+    // Skalowanie (scale) - np. scale=0.8, scale="75%", scale=1.2
+    if let Some(scale) = p_map.get("scale") {
+        let s_trimmed = scale.trim();
+        if let Ok(num) = s_trimmed.parse::<f64>() {
+            let pct = (num * 100.0).clamp(5.0, 500.0);
+            img_styles.push(format!("max-width: {:.1}%;", pct));
+            wrapper_styles.push(format!("max-width: {:.1}%;", pct));
+        } else if s_trimmed.ends_with('%') {
+            img_styles.push(format!("max-width: {};", s_trimmed));
+            wrapper_styles.push(format!("max-width: {};", s_trimmed));
+        }
+    }
+
+    // Max-width
+    if let Some(mw) = p_map.get("max_width").or_else(|| p_map.get("max-width")) {
+        img_styles.push(format!("max-width: {};", format_css_dimension(mw)));
+    } else if !p_map.contains_key("scale") {
+        img_styles.push("max-width: 100%;".to_string());
+    }
+
+    // Fit (object-fit)
+    if let Some(fit) = p_map.get("fit").or_else(|| p_map.get("object_fit")).or_else(|| p_map.get("object-fit")) {
+        img_styles.push(format!("object-fit: {};", fit.trim()));
+    }
+
+    // Zaokrąglenie (radius / r)
+    if let Some(r) = p_map.get("radius").or_else(|| p_map.get("r")) {
+        img_styles.push(format!("border-radius: {};", format_css_dimension(r)));
+    } else {
+        img_styles.push("border-radius: 8px;".to_string());
+    }
+
+    // Obramowanie (border)
+    if let Some(b) = p_map.get("border") {
+        let b_val = if b.starts_with('#') || b.starts_with("rgb") || b.starts_with("var(") {
+            format!("1px solid {}", b)
+        } else if b == "true" {
+            "1px solid var(--border, rgba(255,255,255,0.15))".to_string()
+        } else {
+            b.clone()
+        };
+        img_styles.push(format!("border: {};", b_val));
+    }
+
+    // Cień (shadow)
+    if let Some(s) = p_map.get("shadow") {
+        if s == "true" || s == "yes" || s == "1" {
+            img_styles.push("box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.5), 0 0 15px -3px rgba(99, 102, 241, 0.15);".to_string());
+        } else if s != "false" && s != "none" {
+            img_styles.push(format!("box-shadow: {};", s));
+        }
+    }
+
+    // Marginesy (margin / m)
+    let mut custom_margin = false;
+    if let Some(m) = extract_quoted_param(raw_params, "margin")
+        .or_else(|| extract_quoted_param(raw_params, "m"))
+        .or_else(|| p_map.get("margin").or_else(|| p_map.get("m")).cloned()) {
+        wrapper_styles.push(format!("margin: {};", format_css_dimension(&m)));
+        custom_margin = true;
+    }
+    if let Some(mt) = p_map.get("margin_top").or_else(|| p_map.get("mt")) {
+        wrapper_styles.push(format!("margin-top: {};", format_css_dimension(mt)));
+        custom_margin = true;
+    }
+    if let Some(mb) = p_map.get("margin_bottom").or_else(|| p_map.get("mb")) {
+        wrapper_styles.push(format!("margin-bottom: {};", format_css_dimension(mb)));
+        custom_margin = true;
+    }
+    if let Some(ml) = p_map.get("margin_left").or_else(|| p_map.get("ml")) {
+        wrapper_styles.push(format!("margin-left: {};", format_css_dimension(ml)));
+        custom_margin = true;
+    }
+    if let Some(mr) = p_map.get("margin_right").or_else(|| p_map.get("mr")) {
+        wrapper_styles.push(format!("margin-right: {};", format_css_dimension(mr)));
+        custom_margin = true;
+    }
+
+    // Wyrównanie (align)
+    let align = p_map.get("align").map(|s| s.as_str()).unwrap_or("center");
+    let align_class = match align {
+        "left" => "nvt-image-align-left",
+        "right" => "nvt-image-align-right",
+        _ => "nvt-image-align-center",
+    };
+
+    if !custom_margin {
+        match align {
+            "center" => wrapper_styles.push("margin: 20px auto;".to_string()),
+            "left" => wrapper_styles.push("margin: 16px 0;".to_string()),
+            "right" => wrapper_styles.push("margin: 16px 0; margin-left: auto;".to_string()),
+            _ => wrapper_styles.push("margin: 20px auto;".to_string()),
+        }
+    }
+
+    let wrapper_style_str = if wrapper_styles.is_empty() {
+        String::new()
+    } else {
+        format!(" style=\"{}\"", wrapper_styles.join(" "))
+    };
+
+    let img_style_str = if img_styles.is_empty() {
+        String::new()
+    } else {
+        format!(" style=\"{}\"", img_styles.join(" "))
+    };
+
+    let caption_html = if let Some(cap) = caption {
+        format!("<figcaption class=\"nvt-image-caption\">{}</figcaption>", html_escape(&cap))
+    } else {
+        String::new()
+    };
+
+    let alt_escaped = html_escape(&alt);
+    let src_escaped = html_escape(&src);
+
+    format!(
+        "<figure class=\"nvt-image-wrapper {}\"{}>\
+            <img src=\"{}\" alt=\"{}\" class=\"nvt-image\"{} loading=\"lazy\" />\
+            {}\
+        </figure>",
+        align_class,
+        wrapper_style_str,
+        src_escaped,
+        alt_escaped,
+        img_style_str,
+        caption_html,
+    )
+}
+
+pub fn resolve_nvt_color(c: &str) -> String {
+    let trimmed = c.trim().trim_matches('"').trim_matches('\'');
+    match trimmed.to_lowercase().as_str() {
+        "cyan" | "sky" => "#38bdf8".to_string(),
+        "emerald" | "green" => "#10b981".to_string(),
+        "amber" | "yellow" => "#fbbf24".to_string(),
+        "blue" => "#60a5fa".to_string(),
+        "indigo" | "purple" | "violet" => "#818cf8".to_string(),
+        "rose" | "red" => "#f43f5e".to_string(),
+        "slate" | "gray" | "grey" => "#94a3b8".to_string(),
+        "zinc" | "white" => "#f8fafc".to_string(),
+        other => {
+            if other.starts_with('#') || other.starts_with("rgb") || other.starts_with("hsl") || other.starts_with("var(") {
+                other.to_string()
+            } else {
+                format!("#{other}")
+            }
+        }
+    }
 }

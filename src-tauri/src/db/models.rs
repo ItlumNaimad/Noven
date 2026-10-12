@@ -4,16 +4,30 @@ use serde::{Deserialize, Serialize};
 pub struct Project {
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub short_desc: String,
+    #[serde(default)]
     pub icon_path: Option<String>,
+    #[serde(default = "default_color")]
     pub color: String,
+    #[serde(default)]
     pub detailed_doc: Option<String>,
+    #[serde(default)]
     pub has_sprints: bool,
+    #[serde(default)]
     pub created_at: String,
+    #[serde(default)]
     pub updated_at: String,
+    #[serde(default)]
     pub last_opened_at: Option<String>,
+    #[serde(default)]
     pub sort_order: i32,
+    #[serde(default)]
     pub is_archived: bool,
+    #[serde(default)]
+    pub cover_image: Option<String>,
+    #[serde(default)]
+    pub project_dir: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -21,11 +35,17 @@ pub struct KanbanColumn {
     pub id: String,
     pub project_id: String,
     pub name: String,
+    #[serde(default = "default_color")]
     pub color: String,
+    #[serde(default)]
     pub sort_order: i32,
+    #[serde(default)]
     pub is_done: bool,
+    #[serde(default)]
     pub is_start: bool,
+    #[serde(default)]
     pub wip_limit: i32,
+    #[serde(default)]
     pub created_at: String,
 }
 
@@ -51,25 +71,62 @@ impl Priority {
     }
 }
 
+fn default_color() -> String {
+    "#6366f1".to_string()
+}
+
+fn default_priority() -> Priority {
+    Priority::None
+}
+
+fn default_source() -> String {
+    "ui".to_string()
+}
+
+fn default_sync_status() -> String {
+    "synced".to_string()
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Task {
     pub id: String,
+    #[serde(default)]
+    pub short_id: Option<String>,
     pub project_id: String,
     pub column_id: String,
+    #[serde(default)]
     pub sprint_id: Option<String>,
     pub title: String,
+    #[serde(default)]
     pub description: String,
+    #[serde(default = "default_priority")]
     pub priority: Priority,
+    #[serde(default)]
     pub sort_order: i32,
+    #[serde(default)]
     pub created_at: String,
+    #[serde(default)]
     pub updated_at: String,
+    #[serde(default)]
     pub completed_at: Option<String>,
+    #[serde(default)]
     pub due_date: Option<String>,
+    #[serde(default)]
     pub estimated_hours: Option<f64>,
+    #[serde(default)]
     pub actual_hours: Option<f64>,
+    #[serde(default)]
     pub is_active: bool,
+    #[serde(default)]
+    pub nvt_source_id: Option<String>,
+    #[serde(default)]
+    pub nvt_checkbox_id: Option<String>,
+    #[serde(default = "default_source")]
     pub source: String,
+    #[serde(default = "default_sync_status")]
     pub sync_status: String,
+    #[serde(default)]
+    pub assignee_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -77,12 +134,17 @@ pub struct Sprint {
     pub id: String,
     pub project_id: String,
     pub name: String,
+    #[serde(default)]
     pub goal: String,
     pub start_date: String,
     pub end_date: String,
+    #[serde(default)]
     pub is_active: bool,
+    #[serde(default)]
     pub is_completed: bool,
+    #[serde(default)]
     pub velocity: Option<f64>,
+    #[serde(default)]
     pub created_at: String,
 }
 
@@ -115,6 +177,8 @@ pub struct Note {
     pub content_hash: String,
     pub created_at: String,
     pub updated_at: String,
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -124,4 +188,20 @@ pub struct NoteLink {
     pub to_note_id: String,
     pub link_type: String,
 }
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TeamMember {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default = "default_color")]
+    pub avatar_color: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub created_at: String,
+}
+
 

@@ -5,8 +5,8 @@ use rusqlite::params;
 pub fn create_project(db: &Database, project: Project) -> Result<(), rusqlite::Error> {
     let conn = db.writer.lock().unwrap();
     conn.execute(
-        "INSERT INTO projects (id, name, short_desc, icon_path, color, detailed_doc, has_sprints, created_at, updated_at, last_opened_at, sort_order, is_archived)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        "INSERT INTO projects (id, name, short_desc, icon_path, color, detailed_doc, has_sprints, created_at, updated_at, last_opened_at, sort_order, is_archived, cover_image, project_dir)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             project.id,
             project.name,
@@ -19,7 +19,9 @@ pub fn create_project(db: &Database, project: Project) -> Result<(), rusqlite::E
             project.updated_at,
             project.last_opened_at,
             project.sort_order,
-            project.is_archived
+            project.is_archived,
+            project.cover_image,
+            project.project_dir
         ],
     )?;
     Ok(())
@@ -27,21 +29,26 @@ pub fn create_project(db: &Database, project: Project) -> Result<(), rusqlite::E
 
 pub fn list_projects(db: &Database) -> Result<Vec<Project>, rusqlite::Error> {
     let conn = db.writer.lock().unwrap();
-    let mut stmt = conn.prepare("SELECT id, name, short_desc, icon_path, color, detailed_doc, has_sprints, created_at, updated_at, last_opened_at, sort_order, is_archived FROM projects WHERE is_archived = 0 ORDER BY sort_order ASC")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, name, short_desc, icon_path, color, detailed_doc, has_sprints, created_at, updated_at, last_opened_at, sort_order, is_archived, cover_image, project_dir 
+         FROM projects WHERE is_archived = 0 ORDER BY sort_order ASC, created_at DESC"
+    )?;
     let project_iter = stmt.query_map([], |row| {
         Ok(Project {
             id: row.get(0)?,
             name: row.get(1)?,
-            short_desc: row.get(2)?,
+            short_desc: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
             icon_path: row.get(3)?,
-            color: row.get(4)?,
+            color: row.get::<_, Option<String>>(4)?.unwrap_or_else(|| "#6366f1".to_string()),
             detailed_doc: row.get(5)?,
-            has_sprints: row.get(6)?,
+            has_sprints: row.get::<_, Option<i32>>(6)?.unwrap_or(0) == 1,
             created_at: row.get(7)?,
             updated_at: row.get(8)?,
             last_opened_at: row.get(9)?,
-            sort_order: row.get(10)?,
-            is_archived: row.get(11)?,
+            sort_order: row.get::<_, Option<i32>>(10)?.unwrap_or(0),
+            is_archived: row.get::<_, Option<i32>>(11)?.unwrap_or(0) == 1,
+            cover_image: row.get(12)?,
+            project_dir: row.get(13)?,
         })
     })?;
 
@@ -50,4 +57,70 @@ pub fn list_projects(db: &Database) -> Result<Vec<Project>, rusqlite::Error> {
         projects.push(p?);
     }
     Ok(projects)
+}
+
+pub fn get_project(db: &Database, project_id: &str) -> Result<Project, rusqlite::Error> {
+    let conn = db.writer.lock().unwrap();
+    conn.query_row(
+        "SELECT id, name, short_desc, icon_path, color, detailed_doc, has_sprints, created_at, updated_at, last_opened_at, sort_order, is_archived, cover_image, project_dir 
+         FROM projects WHERE id = ?1",
+        [project_id],
+        |row| {
+            Ok(Project {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                short_desc: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                icon_path: row.get(3)?,
+                color: row.get::<_, Option<String>>(4)?.unwrap_or_else(|| "#6366f1".to_string()),
+                detailed_doc: row.get(5)?,
+                has_sprints: row.get::<_, Option<i32>>(6)?.unwrap_or(0) == 1,
+                created_at: row.get(7)?,
+                updated_at: row.get(8)?,
+                last_opened_at: row.get(9)?,
+                sort_order: row.get::<_, Option<i32>>(10)?.unwrap_or(0),
+                is_archived: row.get::<_, Option<i32>>(11)?.unwrap_or(0) == 1,
+                cover_image: row.get(12)?,
+                project_dir: row.get(13)?,
+            })
+        },
+    )
+}
+
+pub fn update_project(db: &Database, project: Project) -> Result<(), rusqlite::Error> {
+    let conn = db.writer.lock().unwrap();
+    let updated_at = chrono::Utc::now().to_rfc3339();
+    conn.execute(
+        "UPDATE projects SET name = ?1, short_desc = ?2, color = ?3, cover_image = ?4, project_dir = ?5, updated_at = ?6 
+         WHERE id = ?7",
+        params![
+            project.name,
+            project.short_desc,
+            project.color,
+            project.cover_image,
+            project.project_dir,
+            updated_at,
+            project.id
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn set_project_dir(db: &Database, project_id: &str, project_dir: Option<&str>) -> Result<(), rusqlite::Error> {
+    let conn = db.writer.lock().unwrap();
+    let updated_at = chrono::Utc::now().to_rfc3339();
+    conn.execute(
+        "UPDATE projects SET project_dir = ?1, updated_at = ?2 WHERE id = ?3",
+        params![project_dir, updated_at, project_id],
+    )?;
+    Ok(())
+}
+
+pub fn delete_project(db: &Database, project_id: &str) -> Result<(), rusqlite::Error> {
+    let conn = db.writer.lock().unwrap();
+    let _ = conn.execute("DELETE FROM tasks WHERE project_id = ?1", [project_id]);
+    let _ = conn.execute("DELETE FROM columns WHERE project_id = ?1", [project_id]);
+    let _ = conn.execute("DELETE FROM sprints WHERE project_id = ?1", [project_id]);
+    let _ = conn.execute("DELETE FROM notes WHERE project_id = ?1", [project_id]);
+    conn.execute("DELETE FROM projects WHERE id = ?1", [project_id])?;
+    Ok(())
 }

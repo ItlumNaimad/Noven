@@ -1,0 +1,344 @@
+/* ============================================================
+   WIDOK GRAFU POWIĄZAŃ (KNOWLEDGE GRAPH MATRIX - CANVAS 2D)
+   ============================================================ */
+
+.graph-view-wrapper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-primary, #0b0b0e);
+  background-image: radial-gradient(circle at 50% 50%, rgba(99, 102, 241, 0.03) 0%, transparent 60%);
+  display: flex;
+}
+
+.graph-canvas-container {
+  flex: 1;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+.graph-canvas-container.grabbing {
+  cursor: grabbing;
+}
+
+.graph-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.graph-loading-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: rgba(11, 11, 14, 0.85);
+  backdrop-filter: blur(10px);
+  color: var(--text-secondary, #cbd5e1);
+  font-size: 13px;
+  font-weight: 500;
+  z-index: 50;
+}
+
+.graph-spin-icon {
+  color: #38bdf8;
+  animation: graph-spin 3s linear infinite;
+}
+
+@keyframes graph-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* Panel Kontrolny Grafu (Cyberpunk HUD Matrix) */
+.graph-controls-panel {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  background: rgba(16, 16, 23, 0.88);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 270px;
+  z-index: 15;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+.graph-hud-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.graph-hud-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-primary, #ffffff);
+}
+
+.graph-hud-icon {
+  color: #38bdf8;
+}
+
+/* Wyszukiwarka w grafie */
+.graph-search-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.graph-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--text-muted, #94a3b8);
+  pointer-events: none;
+}
+
+.graph-search-input {
+  width: 100%;
+  background: rgba(11, 11, 16, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--text-primary, #f1f5f9);
+  border-radius: 8px;
+  padding: 6px 10px 6px 30px;
+  font-size: 12px;
+  outline: none;
+  transition: all 0.2s ease;
+}
+
+.graph-search-input:focus {
+  border-color: rgba(56, 189, 248, 0.6);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.25);
+  background: rgba(14, 14, 22, 0.95);
+}
+
+/* Suwaki Fizyki */
+.graph-slider-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.graph-slider-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: var(--text-secondary, #94a3b8);
+  font-weight: 500;
+}
+
+.graph-val-badge {
+  font-size: 10px;
+  font-weight: 700;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.graph-slider {
+  width: 100%;
+  height: 5px;
+  accent-color: #6366f1;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 3px;
+  cursor: pointer;
+  outline: none;
+}
+
+.graph-actions-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.graph-btn {
+  flex: 1;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--text-primary, #ffffff);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.graph-btn:hover {
+  background: rgba(99, 102, 241, 0.2);
+  border-color: rgba(99, 102, 241, 0.5);
+  box-shadow: 0 0 12px rgba(99, 102, 241, 0.3);
+  transform: translateY(-1px);
+}
+
+/* Telemetria Węzłów i Krawędzi */
+.graph-telemetry-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 6px 8px;
+  background: rgba(11, 11, 16, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 8px;
+  font-size: 11px;
+  color: var(--text-muted, #94a3b8);
+}
+
+.graph-telemetry-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.graph-telemetry-divider {
+  color: rgba(255, 255, 255, 0.1);
+}
+
+.telemetry-val {
+  font-weight: 700;
+}
+
+.telemetry-val.cyan {
+  color: #38bdf8;
+}
+
+.telemetry-val.indigo {
+  color: #a5b4fc;
+}
+
+/* Tooltip nad węzłem (HUD Inspector) */
+.graph-tooltip {
+  position: absolute;
+  pointer-events: none;
+  background: rgba(13, 13, 20, 0.95);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 8px;
+  padding: 8px 12px;
+  color: var(--text-primary, #ffffff);
+  font-size: 12px;
+  z-index: 25;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65), 0 0 14px rgba(56, 189, 248, 0.15);
+  transform: translate(-50%, -100%);
+  margin-top: -12px;
+  white-space: nowrap;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tooltip-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.tooltip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 6px #38bdf8;
+}
+
+.tooltip-title {
+  font-weight: 700;
+  color: #38bdf8;
+  font-size: 12px;
+}
+
+.tooltip-meta {
+  font-size: 11px;
+  color: var(--text-secondary, #cbd5e1);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tooltip-meta .meta-icon {
+  color: var(--text-muted, #94a3b8);
+}
+
+/* Legenda Grafu (HUD Legend) */
+.graph-legend {
+  position: absolute;
+  bottom: 16px;
+  right: 16px;
+  background: rgba(16, 16, 23, 0.85);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--text-secondary, #cbd5e1);
+  pointer-events: none;
+  z-index: 15;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.graph-legend-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--text-muted, #94a3b8);
+  letter-spacing: 0.5px;
+  margin-bottom: 2px;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: 0 0 6px currentColor;
+}
+
+.legend-line {
+  width: 16px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.legend-line.dashed {
+  border-top: 2px dashed #94a3b8;
+  height: 0;
+}

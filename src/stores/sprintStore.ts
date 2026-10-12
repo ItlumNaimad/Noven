@@ -1,6 +1,7 @@
 import { createSignal } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import type { Sprint } from '../types/sprint';
+import type { Task } from '../types/kanban';
 
 export const [sprints, setSprints] = createSignal<Sprint[]>([]);
 export const [activeSprint, setActiveSprint] = createSignal<Sprint | null>(null);
@@ -51,5 +52,32 @@ export async function endSprint(sprintId: string, projectId: string, velocity: n
     await loadSprints(projectId);
   } catch (error) {
     console.error('Failed to end sprint:', error);
+  }
+}
+
+export async function deleteSprint(sprintId: string, projectId: string) {
+  try {
+    await invoke('delete_sprint', { sprintId });
+    await loadSprints(projectId);
+  } catch (error) {
+    console.error('Failed to delete sprint:', error);
+  }
+}
+
+export async function assignTaskToSprint(taskId: string, sprintId: string | null, projectId: string) {
+  try {
+    await invoke('assign_task_to_sprint', { taskId, sprintId });
+    await loadSprints(projectId);
+  } catch (error) {
+    console.error('Failed to assign task to sprint:', error);
+  }
+}
+
+export async function fetchSprintTasks(sprintId: string): Promise<Task[]> {
+  try {
+    return await invoke<Task[]>('get_sprint_tasks', { sprintId });
+  } catch (error) {
+    console.error('Failed to fetch sprint tasks:', error);
+    return [];
   }
 }

@@ -1,51 +1,56 @@
-import { type Component, createSignal, onMount, For } from 'solid-js';
+import { type Component, createSignal, createEffect, onMount, For } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
-import type { KanbanColumn, Task } from '../../types/kanban';
+import type { Task, KanbanColumn } from '../../types/kanban';
 import { KanbanColumnView } from './KanbanColumn';
-import { TaskModal } from './TaskModal';
 import { KanbanHeader } from './KanbanHeader';
+import { TaskModal } from './TaskModal';
+import { CreateTaskModal } from './CreateTaskModal';
 import { MemberWorkloadWidget } from './MemberWorkloadWidget';
+import { toastStore } from '../../services/toastStore';
+import { loadTeamMembers } from '../../stores/teamStore';
+import { draggedTaskId, startDraggingTask, clearDraggingTaskImmediate } from '../../stores/kanbanDragStore';
 import '../../styles/kanban.css';
 
-interface KanbanBoardProps {
-  projectId: string;
-}
-
-export const KanbanBoard: Component<KanbanBoardProps> = (props) => {
+export const KanbanBoard: Component<{ projectId: string }> = (props) => {
   const [columns, setColumns] = createSignal<KanbanColumn[]>([]);
   const [tasks, setTasks] = createSignal<Task[]>([]);
-  const [draggedTaskId, setDraggedTaskId] = createSignal<string | null>(null);
   const [editingTask, setEditingTask] = createSignal<Task | null>(null);
+  const [searchQuery, setSearchQuery] = createSignal<string>('');
+  const [selectedPriority, setSelectedPriority] = createSignal<string>('all');
+
+  // Modal tworzenia zadania
+  const [isCreateTaskModalOpen, setIsCreateTaskModalOpen] = createSignal(false);
+  const [createTaskColumnId, setCreateTaskColumnId] = createSignal<string>('');
 
   const fetchData = async () => {
     try {
-      const cols = await invoke<KanbanColumn[]>('list_columns', { projectId: props.projectId });
-      setColumns(cols);
+      const cols: KanbanColumn[] = await invoke('list_columns', { projectId: props.projectId });
+      const t: Task[] = await invoke('list_tasks', { projectId: props.projectId });
       
-      const ts = await invoke<Task[]>('list_tasks', { projectId: props.projectId });
-      setTasks(ts);
-    } catch (e) {
+      setColumns(cols);
+      setTasks(t);
+    } catch (e: any) {
       console.error('Failed to load board data:', e);
-      setColumns([
-        { id: 'c1', project_id: props.projectId, name: 'To Do', color: '#3b82f6', sort_order: 1, is_done: false, is_start: false, wip_limit: 0 },
-        { id: 'c2', project_id: props.projectId, name: 'Done', color: '#22c55e', sort_order: 2, is_done: true, is_start: false, wip_limit: 0 }
-      ]);
-      setTasks([
-        { id: 't1', project_id: props.projectId, column_id: 'c1', title: 'Example Task', description: '', priority: 'high', sort_order: 1, completed_at: null, due_date: null, estimated_hours: null, actual_hours: null }
-      ]);
+      toastStore.error(`Błąd ładowania zadań: ${e?.message || e}`);
     }
   };
 
+  createEffect(() => {
+    if (props.projectId) {
+      fetchData();
+    }
+  });
+
   onMount(() => {
-    fetchData();
+    loadTeamMembers();
   });
 
   const handleDragStart = (taskId: string) => {
-    setDraggedTaskId(taskId);
+    startDraggingTask(taskId);
   };
 
-  const handleDrop = async (columnId: string) => {
-    const taskId = draggedTaskId();
+  const handleDrop = async (columnId: string, explicitTaskId?: string) => {
+    const taskId = explicitTaskId || draggedTaskId();
     if (!taskId) return;
     
     // Optymistyczna aktualizacja interfejsu (UX)
@@ -54,7 +59,7 @@ export const KanbanBoard: Component<KanbanBoardProps> = (props) => {
     
     if (currentTaskIndex > -1) {
       if (prevTasks[currentTaskIndex].column_id === columnId) {
-          setDraggedTaskId(null);
+          clearDraggingTaskImmediate();
           return;
       }
       const newTasks = [...prevTasks];
@@ -62,7 +67,7 @@ export const KanbanBoard: Component<KanbanBoardProps> = (props) => {
       setTasks(newTasks);
     }
 
-    setDraggedTaskId(null);
+    clearDraggingTaskImmediate();
 
     // Zapis w bazie przez IPC Tauri
     try {
@@ -72,26 +77,19 @@ export const KanbanBoard: Component<KanbanBoardProps> = (props) => {
         newSortOrder: 0,
         source: 'ui'
       });
+      fetchData(); // Odśwież dane z bazy dla spójności
+      toastStore.success('Przeniesiono atom zadania');
     } catch (e) {
       console.error('Failed to move task', e);
       setTasks(prevTasks); // Cofnięcie zmiany w razie błędu
+      toastStore.error('Nie udało się przenieść zadania');
     }
   };
 
-  const handleAddTask = async (columnId: string, title: string) => {
-    try {
-      await invoke('create_task', {
-        projectId: props.projectId,
-        columnId,
-        title,
-        description: '',
-        priority: 'none',
-        source: 'ui'
-      });
-      fetchData(); // Odśwież widok by pokazać nowe zadanie
-    } catch (e) {
-      console.error('Failed to create task', e);
-    }
+  const openCreateTaskModal = (colId?: string) => {
+    const target = colId || (columns().length > 0 ? columns()[0].id : '');
+    setCreateTaskColumnId(target);
+    setIsCreateTaskModalOpen(true);
   };
 
   const handleUpdateTask = async (updatedTask: Task) => {
@@ -99,24 +97,76 @@ export const KanbanBoard: Component<KanbanBoardProps> = (props) => {
       await invoke('update_task', { task: updatedTask });
       setEditingTask(null);
       fetchData();
+      toastStore.success('Zaktualizowano atom zadania');
     } catch (e) {
       console.error('Failed to update task', e);
+      toastStore.error('Błąd aktualizacji zadania');
     }
+  };
+
+  const handleUpdateTaskPriority = async (task: Task, newPriority: any) => {
+    try {
+      await invoke('update_task', { task: { ...task, priority: newPriority } });
+      fetchData();
+      toastStore.success(`Zmieniono priorytet na: ${newPriority}`);
+    } catch (e) {
+      console.error('Failed to update task priority', e);
+      toastStore.error('Błąd aktualizacji priorytetu');
+    }
+  };
+
+  const handleDeleteTask = async (taskId: string) => {
+    if (!confirm('Czy na pewno chcesz usunąć ten atom zadania?')) return;
+    try {
+      await invoke('delete_task', { taskId });
+      fetchData();
+      toastStore.info('Usunięto atom zadania');
+    } catch (e) {
+      console.error('Failed to delete task', e);
+      toastStore.error('Błąd usuwania zadania');
+    }
+  };
+
+  // Filtrowanie zadań po zapytaniu i priorytecie
+  const filteredTasks = () => {
+    return tasks().filter(t => {
+      // 1. Filtr priorytetu
+      if (selectedPriority() !== 'all' && t.priority !== selectedPriority()) {
+        return false;
+      }
+      // 2. Filtr wyszukiwania
+      const q = searchQuery().trim().toLowerCase();
+      if (!q) return true;
+      const matchTitle = t.title.toLowerCase().includes(q);
+      const matchDesc = t.description?.toLowerCase().includes(q) ?? false;
+      const matchShortId = (t.short_id || t.id).toLowerCase().includes(q);
+      return matchTitle || matchDesc || matchShortId;
+    });
   };
 
   return (
     <div class="kanban-container">
-      <KanbanHeader projectId={props.projectId} tasks={tasks()} />
+      <KanbanHeader 
+        projectId={props.projectId} 
+        tasks={tasks()} 
+        searchQuery={searchQuery()}
+        onSearchChange={setSearchQuery}
+        selectedPriority={selectedPriority()}
+        onSelectPriority={setSelectedPriority}
+        onQuickTask={() => openCreateTaskModal()}
+      />
       <div class="kanban-board">
         <For each={columns()}>
           {(column) => (
             <KanbanColumnView 
               column={column} 
-              tasks={tasks().filter(t => t.column_id === column.id)}
+              tasks={filteredTasks().filter(t => t.column_id === column.id)}
               onDragStart={handleDragStart}
-              onDrop={() => handleDrop(column.id)}
-              onAddTask={(title) => handleAddTask(column.id, title)}
+              onDrop={(droppedId) => handleDrop(column.id, droppedId)}
+              onRequestAddTask={() => openCreateTaskModal(column.id)}
               onTaskClick={(task) => setEditingTask(task)}
+              onUpdateTaskPriority={handleUpdateTaskPriority}
+              onDeleteTask={handleDeleteTask}
             />
           )}
         </For>
@@ -131,6 +181,15 @@ export const KanbanBoard: Component<KanbanBoardProps> = (props) => {
           onSave={handleUpdateTask}
         />
       )}
+
+      <CreateTaskModal
+        isOpen={isCreateTaskModalOpen()}
+        projectId={props.projectId}
+        columns={columns()}
+        initialColumnId={createTaskColumnId()}
+        onClose={() => setIsCreateTaskModalOpen(false)}
+        onTaskCreated={fetchData}
+      />
     </div>
   );
 };

@@ -26,18 +26,21 @@ pub fn create_default_columns(db: &Database, project_id: &str) -> Result<(), rus
 
 pub fn list_columns(db: &Database, project_id: &str) -> Result<Vec<KanbanColumn>, rusqlite::Error> {
     let conn = db.writer.lock().unwrap();
-    let mut stmt = conn.prepare("SELECT * FROM kanban_columns WHERE project_id = ?1 ORDER BY sort_order ASC")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, project_id, name, color, sort_order, is_done, is_start, wip_limit, created_at 
+         FROM kanban_columns WHERE project_id = ?1 ORDER BY sort_order ASC"
+    )?;
     
     let col_iter = stmt.query_map([project_id], |row| {
         Ok(KanbanColumn {
             id: row.get(0)?,
             project_id: row.get(1)?,
             name: row.get(2)?,
-            color: row.get(3)?,
-            sort_order: row.get(4)?,
-            is_done: row.get::<_, i32>(5)? == 1,
-            is_start: row.get::<_, i32>(6)? == 1,
-            wip_limit: row.get(7)?,
+            color: row.get::<_, Option<String>>(3)?.unwrap_or_else(|| "#6366f1".to_string()),
+            sort_order: row.get::<_, Option<i32>>(4)?.unwrap_or(0),
+            is_done: row.get::<_, Option<i32>>(5)?.unwrap_or(0) == 1,
+            is_start: row.get::<_, Option<i32>>(6)?.unwrap_or(0) == 1,
+            wip_limit: row.get::<_, Option<i32>>(7)?.unwrap_or(0),
             created_at: row.get(8)?,
         })
     })?;

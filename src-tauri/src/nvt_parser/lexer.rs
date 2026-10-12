@@ -1,4 +1,4 @@
-use super::tokens::Token;
+use super::tokens::{TaskAnnotation, Token};
 
 pub struct Lexer<'a> {
     input: &'a str,
@@ -22,35 +22,78 @@ impl<'a> Lexer<'a> {
                 self.pos += 1;
                 continue;
             }
+            if current_slice.starts_with("\r\n") {
+                tokens.push(Token::Newline);
+                self.pos += 2;
+                continue;
+            }
 
-            // 2. Block elements (tylko na początku linii)
-            let is_start_of_line = self.pos == 0 || self.input.as_bytes()[self.pos - 1] == b'\n';
+            let is_start_of_line = self.pos == 0 
+                || self.input.as_bytes()[self.pos - 1] == b'\n'
+                || (self.pos >= 2 && &self.input[self.pos - 2..self.pos] == "\r\n");
 
+            // 2. Block elements (tylko na początku linii z opcjonalnym wcięciem)
             if is_start_of_line {
-                // Horizontal Rule z parametrami
-                if current_slice.starts_with("---") {
-                    let end_of_line = self.find_next('\n');
-                    let line = &self.input[self.pos..end_of_line];
-                    self.pos = end_of_line;
-                    
-                    let params = if line.starts_with("---{") && line.ends_with("}") {
-                        line[4..line.len()-1].to_string()
+                // Count leading whitespace on this line for indentation and subpoints
+                let mut ws_len = 0;
+                let mut tab_count = 0;
+                let mut space_count = 0;
+                for b in current_slice.bytes() {
+                    if b == b'\t' {
+                        tab_count += 1;
+                        ws_len += 1;
+                    } else if b == b' ' {
+                        space_count += 1;
+                        ws_len += 1;
                     } else {
-                        String::new()
-                    };
-                    tokens.push(Token::HorizontalRule(params));
+                        break;
+                    }
+                }
+                let indent = tab_count + (space_count / 2);
+                let after_ws = &current_slice[ws_len..];
+
+                // If line contains only whitespace followed by newline, skip whitespace
+                if after_ws.starts_with('\n') || after_ws.starts_with("\r\n") {
+                    self.pos += ws_len;
                     continue;
                 }
 
-                // Code block
-                if current_slice.starts_with("code{") {
+                // Raw Block: raw{s} ... raw{e}
+                if after_ws.starts_with("raw{s}") {
+                    self.pos += ws_len + 6;
+                    if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                        self.pos += 1;
+                    }
+                    let mut raw_content = String::new();
+                    while self.pos < self.input.len() {
+                        let rest = &self.input[self.pos..];
+                        if rest.starts_with("raw{e}") {
+                            self.pos += 6;
+                            break;
+                        }
+                        let c = rest.chars().next().unwrap();
+                        raw_content.push(c);
+                        self.pos += c.len_utf8();
+                    }
+                    tokens.push(Token::RawBlock(raw_content));
+                    continue;
+                }
+
+                // Code Block: code{s, rust} ... code{e} lub code{rust} ... code{}
+                if after_ws.starts_with("code{") {
+                    self.pos += ws_len;
                     let end_brace = self.find_next('}');
-                    let params = self.input[self.pos + 5..end_brace].to_string();
+                    let mut params = self.input[self.pos + 5..end_brace].to_string();
+                    if params.starts_with("s,") {
+                        params = params[2..].trim().to_string();
+                    } else if params.starts_with('s') {
+                        params = params[1..].trim().to_string();
+                    }
                     self.pos = end_brace + 1;
                     if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
                         self.pos += 1;
                     }
-                    
+
                     let mut code_content = String::new();
                     while self.pos < self.input.len() {
                         let slice = &self.input[self.pos..];
@@ -66,57 +109,427 @@ impl<'a> Lexer<'a> {
                     continue;
                 }
 
-                // Nagłówki
-                if current_slice.starts_with('#') {
+                // Module Spec Header: module: "..." | spec: 2.4.0 | status: ...
+                if after_ws.starts_with("module:") || after_ws.starts_with("module{") {
+                    self.pos += ws_len;
+                    let line_end = self.find_next('\n');
+                    let raw_line = self.input[self.pos..line_end].trim();
+                    self.pos = line_end;
+                    if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+                        self.pos += 1;
+                    }
+                    if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                        self.pos += 1;
+                    }
+
+                    tokens.push(Token::ModuleHeader(raw_line.to_string()));
+                    continue;
+                }
+
+                // Markdown directive callouts: :::callout[danger]{title="..."} ... :::
+                if after_ws.starts_with(":::") {
+                    self.pos += ws_len + 3;
+                    let line_end = self.find_next('\n');
+                    let first_line = self.input[self.pos..line_end].trim();
+                    self.pos = line_end;
+                    if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+                        self.pos += 1;
+                    }
+                    if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                        self.pos += 1;
+                    }
+
+                    let mut kind = "note".to_string();
+                    let mut options = String::new();
+
+                    let mut rest = first_line;
+                    if rest.starts_with("callout") {
+                        rest = rest["callout".len()..].trim();
+                    }
+                    if rest.starts_with('[') {
+                        if let Some(bracket_end) = rest.find(']') {
+                            kind = rest[1..bracket_end].trim().to_lowercase();
+                            rest = rest[bracket_end + 1..].trim();
+                        }
+                    } else if let Some(brace_start) = rest.find('{') {
+                        let potential_kind = rest[..brace_start].trim().to_lowercase();
+                        if !potential_kind.is_empty() {
+                            kind = potential_kind;
+                        }
+                        rest = &rest[brace_start..];
+                    } else if !rest.is_empty() && !rest.starts_with('{') {
+                        kind = rest.trim().to_lowercase();
+                        rest = "";
+                    }
+
+                    if rest.starts_with('{') {
+                        if let Some(brace_end) = rest.rfind('}') {
+                            options = rest[1..brace_end].trim().to_string();
+                        }
+                    }
+
+                    if kind == "danger" {
+                        kind = "error".to_string();
+                    } else if kind == "warning" {
+                        kind = "warn".to_string();
+                    } else if kind == "info" {
+                        kind = "note".to_string();
+                    }
+
+                    let mut content = String::new();
+                    while self.pos < self.input.len() {
+                        let next_nl = self.find_next('\n');
+                        let line_full = &self.input[self.pos..next_nl];
+                        let line_trimmed = line_full.trim();
+
+                        if line_trimmed.starts_with(":::") {
+                            self.pos = next_nl;
+                            if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+                                self.pos += 1;
+                            }
+                            if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                                self.pos += 1;
+                            }
+                            break;
+                        }
+
+                        content.push_str(line_full);
+                        self.pos = next_nl;
+                        if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+                            self.pos += 1;
+                        }
+                        if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                            content.push('\n');
+                            self.pos += 1;
+                        }
+                    }
+
+                    tokens.push(Token::Callout { kind, options, content });
+                    continue;
+                }
+
+                // Callout boxes: note{...}, warn{...}, error{...}, tip{...}, box{...}, trace{...}, details{...}, collapse{...}
+                let callout_prefix = [
+                    "@trace{", "@note{", "@warn{", "@error{", "@tip{", "@box{", "@callout{", "@details{", "@collapse{",
+                    "note{", "warn{", "error{", "tip{", "box{", "callout{", "trace{", "details{", "collapse{"
+                ]
+                    .into_iter()
+                    .find(|prefix| after_ws.starts_with(prefix));
+
+                if let Some(prefix) = callout_prefix {
+                    self.pos += ws_len;
+                    let kind = prefix.trim_start_matches('@').trim_end_matches('{').to_string();
+                    let line_end = self.find_next('\n');
+                    let first_line = &self.input[self.pos..line_end];
+
+                    let rest_of_first_line = &first_line[prefix.len()..];
+                    let (options, content_start) = if let Some(end_brace) = rest_of_first_line.find('}') {
+                        let opts = rest_of_first_line[..end_brace].to_string();
+                        let mut after = self.pos + prefix.len() + end_brace + 1;
+                        if after < self.input.len() && self.input.as_bytes()[after] == b'\r' {
+                            after += 1;
+                        }
+                        if after < self.input.len() && self.input.as_bytes()[after] == b'\n' {
+                            after += 1;
+                        }
+                        (opts, after)
+                    } else {
+                        let mut after = line_end;
+                        if after < self.input.len() && self.input.as_bytes()[after] == b'\r' {
+                            after += 1;
+                        }
+                        if after < self.input.len() && self.input.as_bytes()[after] == b'\n' {
+                            after += 1;
+                        }
+                        (String::new(), after)
+                    };
+
+                    self.pos = content_start;
+
+                    // Content until note{} / warn{} / box{} lub pojedynczy zamykający } w nowej linii
+                    let closing_tag1 = format!("{prefix}}}");
+                    let closing_tag2 = format!("{kind}{{}}");
+                    let mut content = String::new();
+                    let mut callout_depth = 1;
+                    let mut in_code_block = false;
+                    let mut in_raw_block = false;
+
+                    while self.pos < self.input.len() {
+                        let next_nl = self.find_next('\n');
+                        let line_full = &self.input[self.pos..next_nl];
+                        let line_trimmed = line_full.trim();
+
+                        if in_code_block {
+                            if line_trimmed.starts_with("code{e}") || line_trimmed.starts_with("code{}") {
+                                in_code_block = false;
+                            }
+                            content.push_str(line_full);
+                            self.pos = next_nl;
+                            if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                                content.push('\n');
+                                self.pos += 1;
+                            }
+                            continue;
+                        }
+
+                        if in_raw_block {
+                            if line_trimmed.starts_with("raw{e}") {
+                                in_raw_block = false;
+                            }
+                            content.push_str(line_full);
+                            self.pos = next_nl;
+                            if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                                content.push('\n');
+                                self.pos += 1;
+                            }
+                            continue;
+                        }
+
+                        if line_trimmed.starts_with("code{") {
+                            in_code_block = true;
+                        } else if line_trimmed.starts_with("raw{s}") {
+                            in_raw_block = true;
+                        }
+
+                        let is_nested_callout_open = [
+                            "@note{", "@warn{", "@error{", "@tip{", "@box{", "@callout{", "@trace{", "@details{", "@collapse{",
+                            "note{", "warn{", "error{", "tip{", "box{", "callout{", "trace{", "details{", "collapse{"
+                        ]
+                            .iter()
+                            .any(|p| line_trimmed.starts_with(p));
+
+                        let is_closing = line_trimmed == "}"
+                            || line_trimmed == "@end"
+                            || line_trimmed == &closing_tag1
+                            || line_trimmed == &closing_tag2
+                            || line_trimmed == "note{}"
+                            || line_trimmed == "warn{}"
+                            || line_trimmed == "error{}"
+                            || line_trimmed == "tip{}"
+                            || line_trimmed == "box{}"
+                            || line_trimmed == "callout{}"
+                            || line_trimmed == "trace{}"
+                            || line_trimmed == "details{}"
+                            || line_trimmed == "collapse{}"
+                            || line_trimmed == "@note{}"
+                            || line_trimmed == "@warn{}"
+                            || line_trimmed == "@error{}"
+                            || line_trimmed == "@tip{}"
+                            || line_trimmed == "@box{}"
+                            || line_trimmed == "@callout{}"
+                            || line_trimmed == "@trace{}"
+                            || line_trimmed == "@details{}"
+                            || line_trimmed == "@collapse{}";
+
+                        if is_closing {
+                            if callout_depth > 1 {
+                                callout_depth -= 1;
+                                content.push_str(line_full);
+                                self.pos = next_nl;
+                                if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                                    content.push('\n');
+                                    self.pos += 1;
+                                }
+                                continue;
+                            } else {
+                                self.pos = next_nl;
+                                if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                                    self.pos += 1;
+                                }
+                                break;
+                            }
+                        }
+
+                        if is_nested_callout_open {
+                            callout_depth += 1;
+                        }
+
+                        content.push_str(line_full);
+                        self.pos = next_nl;
+                        if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                            content.push('\n');
+                            self.pos += 1;
+                        }
+                    }
+
+                    tokens.push(Token::Callout {
+                        kind,
+                        options,
+                        content: content.trim_end_matches(&['\r', '\n'][..]).to_string(),
+                    });
+                    continue;
+                }
+
+                // Table: table lub table{opcje} z wierszami [cell | cell]
+                if after_ws.starts_with("table") {
+                    self.pos += ws_len;
+                    let end_of_first_line = self.find_next('\n');
+                    let first_line = self.input[self.pos..end_of_first_line].trim();
+                    let is_table_header = first_line == "table" 
+                        || (first_line.starts_with("table{") && first_line.ends_with('}'));
+
+                    if is_table_header {
+                        let options = if first_line.starts_with("table{") {
+                            first_line[6..first_line.len() - 1].to_string()
+                        } else {
+                            String::new()
+                        };
+
+                        self.pos = end_of_first_line;
+                        if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                            self.pos += 1;
+                        }
+
+                        let mut rows = Vec::new();
+                        while self.pos < self.input.len() {
+                            let line_slice = &self.input[self.pos..];
+                            let trimmed = line_slice.trim_start();
+                            if !trimmed.starts_with('[') {
+                                break;
+                            }
+                            let end_line = self.find_next('\n');
+                            let row_line = self.input[self.pos..end_line].trim();
+                            self.pos = end_line;
+                            if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                                self.pos += 1;
+                            }
+
+                            if row_line.starts_with('[') && row_line.ends_with(']') {
+                                let row_content = &row_line[1..row_line.len() - 1];
+                                let cells = parse_table_row(row_content);
+                                rows.push(cells);
+                            } else {
+                                break;
+                            }
+                        }
+
+                        tokens.push(Token::Table { options, rows });
+                        continue;
+                    }
+                }
+
+                // Live Widgets: image{...}, img{...}, bar_graph{...}, circle_graph{...}, progress_bar{...}, burndown{...}, velocity{...}, kanban{...}, task_list{...}
+                let widget_prefix = ["image{", "img{", "bar_graph{", "circle_graph{", "progress_bar{", "burndown{", "velocity{", "kanban{", "task_list{"]
+                    .into_iter()
+                    .find(|prefix| after_ws.starts_with(prefix));
+
+                if let Some(prefix) = widget_prefix {
+                    self.pos += ws_len;
+                    let widget_type = prefix.trim_end_matches('{').to_string();
+                    let end_brace = self.find_next('}');
+                    let params = self.input[self.pos + prefix.len()..end_brace].to_string();
+                    self.pos = end_brace + 1;
+                    tokens.push(Token::LiveWidget { widget_type, params });
+                    continue;
+                }
+
+                // Horizontal Rule z opcjonalnymi parametrami
+                if after_ws.starts_with("---") {
+                    self.pos += ws_len;
+                    let end_of_line = self.find_next('\n');
+                    let line = self.input[self.pos..end_of_line].trim();
+                    self.pos = end_of_line;
+                    let params = if line.starts_with("---{") && line.ends_with('}') {
+                        line[4..line.len() - 1].to_string()
+                    } else {
+                        String::new()
+                    };
+                    tokens.push(Token::HorizontalRule(params));
+                    continue;
+                }
+
+                // Vertical Rule: ||| lub |||{height=80, margin="0 20px", color="#6366f1"} lub vline{...}
+                if after_ws.starts_with("|||") {
+                    self.pos += ws_len + 3;
+                    let params = if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'{' {
+                        if let Some(end_brace) = self.input[self.pos..].find('}') {
+                            let p = self.input[self.pos + 1..self.pos + end_brace].to_string();
+                            self.pos += end_brace + 1;
+                            p
+                        } else {
+                            String::new()
+                        }
+                    } else {
+                        String::new()
+                    };
+                    tokens.push(Token::VerticalRule(params));
+                    continue;
+                }
+
+                if after_ws.starts_with("vline{") {
+                    self.pos += ws_len;
+                    let end_brace = self.find_next('}');
+                    let params = self.input[self.pos + 6..end_brace].to_string();
+                    self.pos = end_brace + 1;
+                    tokens.push(Token::VerticalRule(params));
+                    continue;
+                }
+
+                // Nagłówki: # Tytuł lub # Tytuł @id{custom-id}
+                if after_ws.starts_with('#') {
                     let mut level = 0;
-                    let mut temp_pos = self.pos;
+                    let mut temp_pos = self.pos + ws_len;
                     while temp_pos < self.input.len() && self.input.as_bytes()[temp_pos] == b'#' {
                         level += 1;
                         temp_pos += 1;
                     }
-                    if temp_pos < self.input.len() && self.input.as_bytes()[temp_pos] == b' ' {
+                    if level <= 4 && temp_pos < self.input.len() && self.input.as_bytes()[temp_pos] == b' ' {
                         self.pos = temp_pos + 1;
-                        let content = self.read_until('\n');
-                        tokens.push(Token::Heading(level as u8, content));
+                        let line = self.read_until('\n');
+                        let (content, custom_id) = parse_heading_id(&line);
+                        tokens.push(Token::Heading(level as u8, content, custom_id));
                         continue;
                     }
                 }
 
-                // Checkboxy
-                if current_slice.starts_with("+[") {
-                    if let Some(end) = current_slice.find(']') {
-                        let state = &current_slice[2..end];
-                        self.pos += end + 1;
+                // Checkboxy: +[] Zadanie lub +[] Zadanie @task{...}
+                if after_ws.starts_with("+[") {
+                    if let Some(end_bracket) = after_ws.find(']') {
+                        let state = after_ws[2..end_bracket].to_string();
+                        self.pos += ws_len + end_bracket + 1;
                         if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b' ' {
                             self.pos += 1;
                         }
-                        let content = self.read_until('\n');
-                        tokens.push(Token::Checkbox(state.to_string(), content));
+                        let line = self.read_until('\n');
+                        let (clean_content, task_ann) = parse_task_annotation(&line);
+                        tokens.push(Token::Checkbox {
+                            indent,
+                            state,
+                            content: clean_content,
+                            task_annotation: task_ann,
+                        });
                         continue;
                     }
                 }
 
-                // Elementy list
-                if current_slice.starts_with("- ") {
-                    self.pos += 2;
+                // Listy punktowane: - Punkt lub * Punkt
+                if after_ws.starts_with("- ") || after_ws.starts_with("* ") {
+                    self.pos += ws_len + 2;
                     let content = self.read_until('\n');
-                    tokens.push(Token::ListItem(content));
+                    tokens.push(Token::ListItem { indent, content });
                     continue;
                 }
-                
-                // Tabele
-                if current_slice.starts_with("| ") {
-                    let line = self.read_until('\n');
-                    let cells: Vec<String> = line.split('|')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                    tokens.push(Token::TableRow(cells));
+
+                // Listy numerowane: 1. Punkt
+                if let Some((num, advance)) = parse_enum_prefix(after_ws) {
+                    self.pos += ws_len + advance;
+                    let content = self.read_until('\n');
+                    tokens.push(Token::EnumItem { indent, num, content });
                     continue;
                 }
             }
 
-            // 3. Elementy Inline i Tekst
+            // 3. Inline elementy z obsługą ucieczki (Escaping)
+            if current_slice.starts_with('\\') && current_slice.len() > 1 {
+                // Escape next char
+                self.pos += 1;
+                let c = self.input[self.pos..].chars().next().unwrap();
+                self.pos += c.len_utf8();
+                tokens.push(Token::Text(c.to_string()));
+                continue;
+            }
+
+            // Inline formatting
             if current_slice.starts_with("*{") {
                 if let Some(inner) = self.extract_bracketed(2) {
                     tokens.push(Token::Bold(inner));
@@ -181,9 +594,164 @@ impl<'a> Lexer<'a> {
                 self.pos += 1;
                 let end = self.find_next('`');
                 let code = self.input[self.pos..end].to_string();
-                self.pos = end + 1;
+                self.pos = if end < self.input.len() { end + 1 } else { end };
                 tokens.push(Token::InlineCode(code));
                 continue;
+            }
+            if current_slice.starts_with("image{") {
+                if let Some(inner) = self.extract_bracketed(6) {
+                    tokens.push(Token::LiveWidget {
+                        widget_type: "image".to_string(),
+                        params: inner,
+                    });
+                    continue;
+                }
+            }
+            if current_slice.starts_with("img{") {
+                if let Some(inner) = self.extract_bracketed(4) {
+                    tokens.push(Token::LiveWidget {
+                        widget_type: "image".to_string(),
+                        params: inner,
+                    });
+                    continue;
+                }
+            }
+            if current_slice.starts_with("![") {
+                if let Some(close_bracket) = current_slice.find(']') {
+                    let alt = &current_slice[2..close_bracket];
+                    let after_bracket = &current_slice[close_bracket + 1..];
+                    if after_bracket.starts_with('(') {
+                        if let Some(close_paren) = after_bracket.find(')') {
+                            let url = &after_bracket[1..close_paren];
+                            let mut consumed_len = 2 + alt.len() + 1 + 1 + url.len() + 1;
+                            let mut params_str = format!("src=\"{}\", alt=\"{}\"", url.trim(), alt.trim());
+                            let after_paren = &current_slice[consumed_len..];
+                            if after_paren.starts_with('{') {
+                                if let Some(close_brace) = after_paren.find('}') {
+                                    let extra_params = &after_paren[1..close_brace];
+                                    params_str.push_str(", ");
+                                    params_str.push_str(extra_params);
+                                    consumed_len += 1 + extra_params.len() + 1;
+                                }
+                            }
+                            self.pos += consumed_len;
+                            tokens.push(Token::LiveWidget {
+                                widget_type: "image".to_string(),
+                                params: params_str,
+                            });
+                            continue;
+                        }
+                    }
+                }
+            }
+            if current_slice.starts_with("vline{") {
+                if let Some(inner) = self.extract_bracketed(6) {
+                    tokens.push(Token::VerticalRule(inner));
+                    continue;
+                }
+            }
+            if current_slice.starts_with("|||") {
+                self.pos += 3;
+                let params = if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'{' {
+                    if let Some(end_brace) = self.input[self.pos..].find('}') {
+                        let p = self.input[self.pos + 1..self.pos + end_brace].to_string();
+                        self.pos += end_brace + 1;
+                        p
+                    } else {
+                        String::new()
+                    }
+                } else {
+                    String::new()
+                };
+                tokens.push(Token::VerticalRule(params));
+                continue;
+            }
+            if current_slice.starts_with("c{") {
+                if let Some(brace_end) = current_slice.find('}') {
+                    let color = current_slice[2..brace_end].trim().to_string();
+                    let after_brace = &current_slice[brace_end + 1..];
+                    if after_brace.starts_with('[') {
+                        if let Some(close_bracket) = after_brace.find(']') {
+                            let content = after_brace[1..close_bracket].to_string();
+                            self.pos += brace_end + 1 + close_bracket + 1;
+                            tokens.push(Token::ColoredText { color, content });
+                            continue;
+                        }
+                    } else if after_brace.starts_with('{') {
+                        if let Some(close_bracket) = after_brace.find('}') {
+                            let content = after_brace[1..close_bracket].to_string();
+                            self.pos += brace_end + 1 + close_bracket + 1;
+                            tokens.push(Token::ColoredText { color, content });
+                            continue;
+                        }
+                    }
+                }
+            }
+            if current_slice.starts_with("color{") {
+                if let Some(brace_end) = current_slice.find('}') {
+                    let color_raw = current_slice[6..brace_end].trim();
+                    let color = if let Some((_, v)) = color_raw.split_once('=') {
+                        v.trim().trim_matches('"').trim_matches('\'').to_string()
+                    } else {
+                        color_raw.trim_matches('"').trim_matches('\'').to_string()
+                    };
+                    let after_brace = &current_slice[brace_end + 1..];
+                    if after_brace.starts_with('[') {
+                        if let Some(close_bracket) = after_brace.find(']') {
+                            let content = after_brace[1..close_bracket].to_string();
+                            self.pos += brace_end + 1 + close_bracket + 1;
+                            tokens.push(Token::ColoredText { color, content });
+                            continue;
+                        }
+                    } else if after_brace.starts_with('{') {
+                        if let Some(close_bracket) = after_brace.find('}') {
+                            let content = after_brace[1..close_bracket].to_string();
+                            self.pos += brace_end + 1 + close_bracket + 1;
+                            tokens.push(Token::ColoredText { color, content });
+                            continue;
+                        }
+                    }
+                }
+            }
+            if current_slice.starts_with('[') && !current_slice.starts_with("[[") && !current_slice.starts_with("[ ]") && !current_slice.starts_with("[x]") && !current_slice.starts_with("[/]") && !current_slice.starts_with("[~]") {
+                if let Some(close_bracket) = current_slice.find(']') {
+                    let content = &current_slice[1..close_bracket];
+                    let after_bracket = &current_slice[close_bracket + 1..];
+                    if after_bracket.starts_with('{') {
+                        if let Some(close_brace) = after_bracket.find('}') {
+                            let attr = after_bracket[1..close_brace].trim();
+                            let color = if attr.starts_with("color=") || attr.starts_with("c=") {
+                                attr.split_once('=').map(|(_, v)| v.trim().trim_matches('"').trim_matches('\'')).unwrap_or("")
+                            } else if attr.starts_with('#') || ["cyan", "amber", "emerald", "blue", "indigo", "rose", "violet", "red", "green", "yellow"].contains(&attr) {
+                                attr
+                            } else {
+                                ""
+                            };
+                            if !color.is_empty() {
+                                self.pos += 1 + content.len() + 1 + 1 + attr.len() + 1;
+                                tokens.push(Token::ColoredText {
+                                    color: color.to_string(),
+                                    content: content.to_string(),
+                                });
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+            if current_slice.starts_with("p{") {
+                if let Some(inner) = self.extract_bracketed(2) {
+                    tokens.push(Token::PointLink(inner));
+                    continue;
+                }
+            }
+            if current_slice.starts_with("[[") {
+                if let Some(end) = current_slice[2..].find("]]") {
+                    let inner = current_slice[2..2 + end].trim().to_string();
+                    self.pos += 2 + end + 2;
+                    tokens.push(Token::PointLink(inner));
+                    continue;
+                }
             }
 
             // Normalny tekst wczytywany partiami
@@ -191,17 +759,20 @@ impl<'a> Lexer<'a> {
             while self.pos < self.input.len() {
                 let rest = &self.input[self.pos..];
                 let c = rest.chars().next().unwrap();
-                if c == '\n' {
+                if c == '\n' || c == '\r' || c == '\\' {
                     break;
                 }
-                
+
                 if rest.starts_with("*{") || rest.starts_with("_{") || rest.starts_with("~{") || 
                    rest.starts_with("__{") || rest.starts_with("+{") || rest.starts_with("++{") || 
                    rest.starts_with("+++{") || rest.starts_with("-{") || rest.starts_with("--{") || 
-                   (rest.starts_with("---{") && !is_start_of_line) || rest.starts_with('`') {
+                   (rest.starts_with("---{") && !is_start_of_line) || rest.starts_with('`') ||
+                   rest.starts_with("p{") || rest.starts_with("[[") ||
+                   rest.starts_with("image{") || rest.starts_with("img{") || rest.starts_with("![") ||
+                   rest.starts_with("vline{") || rest.starts_with("|||") || rest.starts_with("c{") || rest.starts_with("color{") {
                     break;
                 }
-                
+
                 text.push(c);
                 self.pos += c.len_utf8();
             }
@@ -209,7 +780,7 @@ impl<'a> Lexer<'a> {
                 tokens.push(Token::Text(text));
             }
         }
-        
+
         tokens.push(Token::Eof);
         tokens
     }
@@ -219,12 +790,16 @@ impl<'a> Lexer<'a> {
         while self.pos < self.input.len() {
             let slice = &self.input[self.pos..];
             let c = slice.chars().next().unwrap();
-            if c == delimiter {
+            if c == delimiter || (delimiter == '\n' && c == '\r') {
                 break;
             }
             self.pos += c.len_utf8();
         }
-        self.input[start..self.pos].to_string()
+        let result = self.input[start..self.pos].to_string();
+        if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+            self.pos += 1;
+        }
+        result
     }
 
     fn find_next(&self, delimiter: char) -> usize {
@@ -253,7 +828,7 @@ impl<'a> Lexer<'a> {
                 depth -= 1;
                 if depth == 0 {
                     let content = self.input[start..i].to_string();
-                    self.pos = i + 1; // } to zawsze 1 bajt
+                    self.pos = i + 1;
                     return Some(content);
                 }
             }
@@ -261,4 +836,116 @@ impl<'a> Lexer<'a> {
         }
         None
     }
+}
+
+// Helpers
+fn parse_table_row(content: &str) -> Vec<String> {
+    let mut cells = Vec::new();
+    let mut current = String::new();
+    let mut chars = content.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(&next) = chars.peek() {
+                if next == '|' {
+                    current.push('|');
+                    chars.next();
+                    continue;
+                }
+            }
+            current.push('\\');
+        } else if c == '|' {
+            // Jeśli po | następuje > lub ^, to jest to część znacznika |> lub |^, a nie separator kolumny!
+            if let Some(&next) = chars.peek() {
+                if next == '>' || next == '^' {
+                    current.push('|');
+                    current.push(next);
+                    chars.next();
+                    continue;
+                }
+            }
+            cells.push(current.trim().to_string());
+            current.clear();
+        } else {
+            current.push(c);
+        }
+    }
+    cells.push(current.trim().to_string());
+    cells
+}
+
+fn parse_heading_id(content: &str) -> (String, Option<String>) {
+    if let Some(pos) = content.find("@id{") {
+        if let Some(end_brace) = content[pos..].find('}') {
+            let id = content[pos + 4..pos + end_brace].trim().to_string();
+            let clean_title = content[..pos].trim().to_string();
+            return (clean_title, Some(id));
+        }
+    }
+    (content.trim().to_string(), None)
+}
+
+fn parse_task_annotation(line: &str) -> (String, Option<TaskAnnotation>) {
+    if let Some(pos) = line.find("@task{") {
+        if let Some(end_brace) = line[pos..].find('}') {
+            let params = &line[pos + 6..pos + end_brace];
+            let clean_content = line[..pos].trim().to_string();
+
+            let mut id = None;
+            let mut column = None;
+            let mut priority = None;
+            let mut group = None;
+
+            for part in params.split(',') {
+                let part = part.trim();
+                if let Some((k, v)) = part.split_once('=') {
+                    let key = k.trim().to_lowercase();
+                    let val = v.trim().trim_matches('"').trim_matches('\'').to_string();
+                    match key.as_str() {
+                        "id" => id = Some(val),
+                        "column" | "col" => column = Some(val),
+                        "priority" | "prio" => priority = Some(val),
+                        "group" => group = Some(val),
+                        _ => {}
+                    }
+                } else if !part.is_empty() && id.is_none() {
+                    let val = part.trim_matches('"').trim_matches('\'').to_string();
+                    id = Some(val);
+                }
+            }
+
+            return (
+                clean_content,
+                Some(TaskAnnotation {
+                    id,
+                    column,
+                    priority,
+                    group,
+                }),
+            );
+        }
+    }
+    (line.trim().to_string(), None)
+}
+
+fn parse_enum_prefix(slice: &str) -> Option<(u32, usize)> {
+    let mut digits = String::new();
+    let mut chars = slice.chars();
+    let mut advance = 0;
+
+    for c in chars.by_ref() {
+        if c.is_ascii_digit() {
+            digits.push(c);
+            advance += 1;
+        } else {
+            break;
+        }
+    }
+
+    if !digits.is_empty() && slice[advance..].starts_with(". ") {
+        if let Ok(num) = digits.parse::<u32>() {
+            return Some((num, advance + 2));
+        }
+    }
+    None
 }

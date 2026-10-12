@@ -7,3 +7,5 @@ pub mod tasks;
 pub mod sprints;
 pub mod notes;
 pub mod stats;
+pub mod graph;
+pub mod team;

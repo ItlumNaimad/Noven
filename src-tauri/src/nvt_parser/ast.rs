@@ -1,14 +1,56 @@
-#[derive(Debug, Clone)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TableCell {
+    pub is_header: bool,
+    pub colspan: usize,
+    pub rowspan: usize,
+    pub is_continuation: bool,
+    pub content: Vec<AstNode>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AstNode {
     Document(Vec<AstNode>),
-    Heading(u8, Vec<AstNode>), //czym służy zmiana na Vec<AstNode>?
+    Heading {
+        level: u8,
+        slug: String,
+        custom_id: Option<String>,
+        content: Vec<AstNode>,
+    },
     Paragraph(Vec<AstNode>),
     List(Vec<AstNode>),
     ListItem(Vec<AstNode>),
-    Checkbox(String, Vec<AstNode>),
+    EnumList(Vec<AstNode>),
+    EnumItem(u32, Vec<AstNode>),
+    Checkbox {
+        indent: usize,
+        state: String,
+        content: Vec<AstNode>,
+        task_id: Option<String>,
+        is_live_task: bool,
+    },
     HorizontalRule(String),
+    VerticalRule(String),
     CodeBlock(String, String),
-    Table(Vec<Vec<Vec<AstNode>>>), // Zewnętrzny Vec to wiersze, wewnętrzny to komórki, najgłębszy to węzły inline
+    Table {
+        options: String,
+        rows: Vec<Vec<TableCell>>,
+    },
+    Callout {
+        kind: String, // "note", "warn", "error", "tip", "box"
+        title: String,
+        options: String,
+        content: Vec<AstNode>,
+    },
+    LiveWidget {
+        widget_type: String,
+        params: String,
+    },
+    PointLink(String),
+    RawBlock(String),
+    ModuleHeader(String),
+    
     // Inline nodes
     Text(String),
     Bold(Vec<AstNode>),
@@ -18,4 +60,8 @@ pub enum AstNode {
     SizePlus(u8, Vec<AstNode>),
     SizeMinus(u8, Vec<AstNode>),
     InlineCode(String),
+    ColoredText {
+        color: String,
+        content: Vec<AstNode>,
+    },
 }

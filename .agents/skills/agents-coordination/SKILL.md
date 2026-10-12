@@ -1,0 +1,83 @@
+---
+name: agents-coordination
+description: >-
+  Enforces multi-agent collaboration protocols, file locking with TTL and heartbeats, Git commit/branch conventions, and execution reporting based on AGENTS.md. Use this skill when preparing git commits, coordinating multi-agent workflows, managing file locks, or logging automated tasks.
+---
+
+# Multi-Agent Coordination Protocol in Noven
+
+This skill defines the rules of engagement for AI tools (Freebuff, Kimi, Antigravity, Qodex) collaborating on the Noven codebase, as specified in `AGENTS.md`.
+
+---
+
+## 1. File Locking & Concurrency Protection
+
+To prevent concurrent overwrites and race conditions:
+1. **Lock Directory**: `~/.noven/locks/` (or `%APPDATA%/noven/locks/` on Windows).
+2. **Lock Format**:
+   ```json
+   {
+     "path": "src-tauri/src/nvt_parser/",
+     "locked_by": "antigravity",
+     "locked_at": "2026-09-10T11:00:00Z",
+     "expires_at": "2026-09-10T13:00:00Z",
+     "purpose": "Implement table parsing with colspans and rowspans",
+     "files": ["src-tauri/src/nvt_parser/table_parser.rs"]
+   }
+   ```
+3. **Lock Rules**:
+   - Default TTL is 2 hours.
+   - Active agents refresh lock timestamp with a heartbeat every 30 seconds.
+   - If a lock file is older than TTL, it is considered expired and can be overridden.
+   - Always verify file content hash before writing to disk to detect external modifications.
+
+---
+
+## 2. Git Conventions for Agents
+
+### Branching Convention
+```
+{tool}/{typ}/{krótki-opis}
+```
+Examples:
+- `antigravity/feat/api-server-axum`
+- `kimi/fix/parser-table-rowspan`
+- `freebuff/feat/kanban-wip-limits`
+- `qodex/test/endpoint-tasks`
+
+### Commit Message Convention
+```
+[{tool}] {typ}: {krótki opis}
+```
+Examples:
+- `[antigravity] feat: add REST API endpoints for tasks and notes`
+- `[kimi] fix: correct table continuation parsing in lexer`
+- `[freebuff] refactor: improve column drag and drop feedback`
+- `[qodex] test: add integration tests for sprint burndown aggregation`
+
+### Commit Rights & PR Policy
+- Only commit working, validated code (run `cargo clippy` and `npm run check` or typechecks).
+- **Rule**: Never push directly to `main` without developer approval. Work on feature branches.
+
+---
+
+## 3. Execution Reporting
+
+After finishing a non-trivial task or refactoring phase, agents write a standardized execution report to:
+`~/.noven/logs/{tool}-{timestamp}.json` (or `%APPDATA%/noven/logs/`):
+```json
+{
+  "tool": "antigravity",
+  "action": "implement_skills_and_guidelines",
+  "files_changed": [
+    ".agents/skills/solidjs-reactivity/SKILL.md",
+    ".agents/skills/tauri-v2-patterns/SKILL.md",
+    ".agents/skills/novumtext-parser-spec/SKILL.md",
+    ".agents/skills/sqlite-rusqlite-patterns/SKILL.md",
+    ".agents/skills/agents-coordination/SKILL.md",
+    ".agents/skills/d3-graph-canvas/SKILL.md"
+  ],
+  "duration_ms": 1240,
+  "success": true
+}
+```

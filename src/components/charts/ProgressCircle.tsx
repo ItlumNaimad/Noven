@@ -1,26 +1,29 @@
-import { type Component, createResource, onMount } from 'solid-js';
+import { type Component, createResource, Show } from 'solid-js';
 import { Doughnut } from 'solid-chartjs';
 import { invoke } from '@tauri-apps/api/core';
 import type { ColumnDistributionStat } from '../../types/chart';
-import { Chart, ArcElement } from 'chart.js';
+import { Chart, ArcElement, Tooltip, Legend } from 'chart.js';
 
-onMount(() => {
-    Chart.register(ArcElement);
-});
+Chart.register(ArcElement, Tooltip, Legend);
 
 export const ProgressCircle: Component<{ projectId: string }> = (props) => {
   const [data] = createResource(
     () => props.projectId,
     async (id) => {
-      const stats = await invoke<ColumnDistributionStat[]>('get_column_distribution', { projectId: id });
-      return stats;
+      try {
+        if (!id) return [];
+        const stats = await invoke<ColumnDistributionStat[]>('get_column_distribution', { projectId: id });
+        return stats || [];
+      } catch (err) {
+        console.error('Failed to load column distribution:', err);
+        return [];
+      }
     }
   );
 
   const chartData = () => {
     const stats = data() || [];
-    // Użyjmy domyślnych kolorów
-    const colors = ['#64748b', '#3b82f6', '#f59e0b', '#8b5cf6', '#22c55e'];
+    const colors = ['#475569', '#38bdf8', '#fbbf24', '#818cf8', '#34d399', '#f43f5e', '#a855f7'];
     
     return {
       labels: stats.map(s => s.column_name),
@@ -28,7 +31,8 @@ export const ProgressCircle: Component<{ projectId: string }> = (props) => {
         {
           data: stats.map(s => s.count),
           backgroundColor: colors.slice(0, stats.length),
-          borderWidth: 0,
+          borderColor: '#101017',
+          borderWidth: 2,
         }
       ]
     };
@@ -37,14 +41,34 @@ export const ProgressCircle: Component<{ projectId: string }> = (props) => {
   const chartOptions = {
     responsive: true,
     maintainAspectRatio: false,
+    cutout: '68%',
     plugins: {
-      legend: { position: 'right' as const }
+      legend: {
+        position: 'right' as const,
+        labels: {
+          color: '#94a3b8',
+          boxWidth: 12,
+          padding: 12,
+          font: { size: 12 }
+        }
+      }
     }
   };
 
   return (
-    <div style="height: 100%; width: 100%;">
-      {data.loading ? <div>Ładowanie...</div> : <Doughnut data={chartData()} options={chartOptions} width={400} height={250} />}
+    <div style="height: 100%; width: 100%; display: flex; align-items: center; justify-content: center;">
+      <Show when={!data.loading} fallback={<div>Ładowanie...</div>}>
+        <Show
+          when={(data() || []).length > 0}
+          fallback={
+            <div style="color: var(--text-muted); font-size: 14px; text-align: center; padding: 24px;">
+              Brak zadań w kolumnach.
+            </div>
+          }
+        >
+          <Doughnut data={chartData()} options={chartOptions} width={400} height={250} />
+        </Show>
+      </Show>
     </div>
   );
 };

@@ -1,4 +1,5 @@
 import { type Component, For, createSignal, Show } from 'solid-js';
+import { Bot, Users, Plus, Settings, BookOpen } from 'lucide-solid';
 import { ProjectContextPanel } from './ProjectContextPanel';
 import '../../styles/sidebar.css';
 
@@ -7,6 +8,10 @@ interface SidebarProps {
   activeProjectId: string | null;
   onProjectSelect: (id: string) => void;
   onAddProject: () => void;
+  onOpenSettings?: () => void;
+  onOpenTeam?: () => void;
+  onOpenNovus?: () => void;
+  onOpenNovenLite?: () => void;
 }
 
 export const Sidebar: Component<SidebarProps> = (props) => {
@@ -21,7 +26,7 @@ export const Sidebar: Component<SidebarProps> = (props) => {
 
   return (
     <nav class="sidebar">
-      <div class="sidebar-logo" onClick={() => props.onProjectSelect('')}>Nv</div>
+      <div class="sidebar-logo" onClick={() => props.onProjectSelect('')} title="Noven Home">Nv</div>
       
       <div class="project-list">
         <For each={props.projects}>
@@ -31,17 +36,31 @@ export const Sidebar: Component<SidebarProps> = (props) => {
               onClick={() => props.onProjectSelect(project.id)}
               onMouseEnter={(e) => handleMouseEnter(e, project)}
               onMouseLeave={() => setHoveredProject(null)}
+              title={project.name}
             >
               {project.name.substring(0, 2).toUpperCase()}
             </div>
           )}
         </For>
+        <div class="sidebar-icon add-project-icon" onClick={props.onAddProject} title="Nowy Projekt (Ctrl+N)" style={{ 'border-style': 'dashed' }}>
+          <Plus size={18} />
+        </div>
       </div>
       
       <div class="sidebar-bottom">
         <div class="sidebar-divider"></div>
-        <div class="sidebar-icon" onClick={props.onAddProject} title="Nowy Projekt">+</div>
-        <div class="sidebar-icon" title="Ustawienia">⚙</div>
+        <div class="sidebar-icon" onClick={props.onOpenNovus} title="Agent Novus AI (Ctrl+Shift+A)">
+          <Bot size={18} />
+        </div>
+        <div class="sidebar-icon" onClick={props.onOpenNovenLite} title="Noven Lite Reader/Editor (Ctrl+Shift+L)">
+          <BookOpen size={18} />
+        </div>
+        <div class="sidebar-icon" onClick={props.onOpenTeam} title="Zarządzanie Zespołem">
+          <Users size={18} />
+        </div>
+        <div class="sidebar-icon" onClick={props.onOpenSettings} title="Ustawienia (Ctrl+,)">
+          <Settings size={18} />
+        </div>
       </div>
 
       <Show when={hoveredProject()}>

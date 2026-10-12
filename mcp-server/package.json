@@ -1,0 +1,10 @@
+{
+  "name": "noven-mcp-server",
+  "version": "1.0.0",
+  "description": "Noven Model Context Protocol (MCP) Server for Antigravity, Cursor and AI CLI tools",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  }
+}

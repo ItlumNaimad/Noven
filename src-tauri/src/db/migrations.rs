@@ -248,5 +248,57 @@ pub fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.execute("INSERT INTO schema_version (version) VALUES (3)", [])?;
     }
 
+    if current_version < 4 {
+        conn.execute_batch(
+            "
+            ALTER TABLE tasks ADD COLUMN short_id TEXT;
+            UPDATE tasks SET short_id = lower(substr(id, 1, 4)) WHERE short_id IS NULL AND id IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_tasks_short_id ON tasks(short_id);
+            "
+        )?;
+        conn.execute("INSERT INTO schema_version (version) VALUES (4)", [])?;
+    }
+
+    if current_version < 5 {
+        conn.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS team_members (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                role TEXT NOT NULL,
+                email TEXT,
+                avatar_color TEXT NOT NULL DEFAULT '#6366f1',
+                avatar_url TEXT,
+                created_at TEXT NOT NULL
+            );
+
+            ALTER TABLE tasks ADD COLUMN assignee_id TEXT REFERENCES team_members(id) ON DELETE SET NULL;
+            CREATE INDEX IF NOT EXISTS idx_tasks_assignee ON tasks(assignee_id);
+
+            ALTER TABLE projects ADD COLUMN cover_image TEXT;
+            "
+        )?;
+        conn.execute("INSERT INTO schema_version (version) VALUES (5)", [])?;
+    }
+
+    if current_version < 6 {
+        conn.execute_batch(
+            "
+            ALTER TABLE projects ADD COLUMN project_dir TEXT;
+            "
+        )?;
+        conn.execute("INSERT INTO schema_version (version) VALUES (6)", [])?;
+    }
+
+    if current_version < 7 {
+        conn.execute_batch(
+            "
+            ALTER TABLE notes ADD COLUMN folder TEXT DEFAULT '';
+            CREATE INDEX IF NOT EXISTS idx_notes_folder ON notes(project_id, folder);
+            "
+        )?;
+        conn.execute("INSERT INTO schema_version (version) VALUES (7)", [])?;
+    }
+
     Ok(())
 }

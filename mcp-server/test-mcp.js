@@ -1,0 +1,155 @@
+#!/usr/bin/env node
+
+/**
+ * Automatyczny test walidacyjny Noven MCP Server (JSON-RPC stdio protocol)
+ */
+
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const serverPath = path.resolve(__dirname, 'index.js');
+
+console.log('🧪 Uruchamianie testów walidacyjnych serwera Noven MCP...\n');
+
+const proc = spawn('node', [serverPath], {
+  stdio: ['pipe', 'pipe', 'inherit'],
+});
+
+let testPassed = true;
+let buffer = '';
+
+function send(req) {
+  proc.stdin.write(JSON.stringify(req) + '\n');
+}
+
+const tests = [
+  {
+    name: '1. Inicjalizacja protokołu (initialize)',
+    request: {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2024-11-05',
+        capabilities: {},
+        clientInfo: { name: 'mcp-test-runner', version: '1.0.0' },
+      },
+    },
+    verify: (res) => {
+      if (res.result?.serverInfo?.name === 'noven-mcp' && res.result?.protocolVersion === '2024-11-05') {
+        console.log('  ✅ [PASS] Serwer pomyślnie zainicjalizowany (wersja: ' + res.result.serverInfo.version + ')');
+        return true;
+      }
+      console.error('  ❌ [FAIL] Nieoczekiwana odpowiedź initialize:', res);
+      return false;
+    },
+  },
+  {
+    name: '2. Lista narzędzi (tools/list)',
+    request: {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/list',
+      params: {},
+    },
+    verify: (res) => {
+      const tools = res.result?.tools;
+      if (Array.isArray(tools) && tools.length >= 25) {
+        console.log(`  ✅ [PASS] Załadowano ${tools.length} narzędzi MCP (wymagane min. 25)`);
+        const sampleTools = ['noven_get_status', 'noven_create_task', 'noven_list_sprints', 'noven_vault_sync', 'noven_git_status'];
+        const allPresent = sampleTools.every((t) => tools.some((tool) => tool.name === t));
+        if (allPresent) {
+          console.log('  ✅ [PASS] Wszystkie kluczowe narzędzia (zadania, sprinty, vault, git) są obecne w schemacie');
+          return true;
+        }
+      }
+      console.error('  ❌ [FAIL] Brak wymaganych narzędzi w tools/list:', res);
+      return false;
+    },
+  },
+  {
+    name: '3. Zasoby MCP (resources/list)',
+    request: {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'resources/list',
+      params: {},
+    },
+    verify: (res) => {
+      const resources = res.result?.resources;
+      if (Array.isArray(resources) && resources.some((r) => r.uri === 'noven://projects')) {
+        console.log('  ✅ [PASS] Zasoby MCP poprawnie zdefiniowane (noven://projects)');
+        return true;
+      }
+      console.error('  ❌ [FAIL] Błąd zasobów:', res);
+      return false;
+    },
+  },
+  {
+    name: '4. Wywołanie narzędzia (tools/call: noven_get_status)',
+    request: {
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: {
+        name: 'noven_get_status',
+        arguments: {},
+      },
+    },
+    verify: (res) => {
+      const content = res.result?.content;
+      if (Array.isArray(content) && content.length > 0) {
+        console.log('  ✅ [PASS] Narzędzie noven_get_status zwróciło poprawny blok treści JSON-RPC');
+        return true;
+      }
+      console.error('  ❌ [FAIL] Błąd wywołania narzędzia:', res);
+      return false;
+    },
+  },
+];
+
+let currentTestIdx = 0;
+
+proc.stdout.on('data', (chunk) => {
+  buffer += chunk.toString();
+  const lines = buffer.split('\n');
+  buffer = lines.pop(); // reszta po ostatnim znaku nowej linii
+
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    try {
+      const res = JSON.parse(line.trim());
+      const test = tests[currentTestIdx];
+      if (test && res.id === test.request.id) {
+        console.log(test.name);
+        const ok = test.verify(res);
+        if (!ok) testPassed = false;
+
+        currentTestIdx++;
+        if (currentTestIdx < tests.length) {
+          send(tests[currentTestIdx].request);
+        } else {
+          // Wszystkie testy zakończone
+          proc.stdin.end();
+          proc.kill();
+          console.log('\n========================================');
+          if (testPassed) {
+            console.log('🎉 Wszystkie testy serwera MCP zaliczone pomyślnie!');
+            process.exit(0);
+          } else {
+            console.error('❌ Niektóre testy serwera MCP zakończyły się niepowodzeniem.');
+            process.exit(1);
+          }
+        }
+      }
+    } catch (e) {
+      console.error('Błąd parsowania JSON:', line, e);
+    }
+  }
+});
+
+// Rozpoczęcie pierwszego testu
+send(tests[0].request);

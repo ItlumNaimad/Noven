@@ -1,6 +1,6 @@
 use crate::db::connection::Database;
 use crate::db::sprints;
-use crate::db::models::Sprint;
+use crate::db::models::{Sprint, Task};
 use tauri::State;
 
 #[tauri::command]
@@ -31,4 +31,28 @@ pub fn update_sprint(db: State<'_, Database>, sprint_id: String, name: String, g
 #[tauri::command]
 pub fn delete_sprint(db: State<'_, Database>, sprint_id: String) -> Result<(), String> {
     sprints::delete_sprint(&db, &sprint_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn assign_task_to_sprint(
+    db: State<'_, Database>,
+    task_id: String,
+    sprint_id: Option<String>,
+) -> Result<(), String> {
+    sprints::assign_task_to_sprint(&db, &task_id, sprint_id.as_deref()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_sprint_tasks(db: State<'_, Database>, sprint_id: String) -> Result<Vec<Task>, String> {
+    sprints::get_sprint_tasks(&db, &sprint_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_sprint(db: State<'_, Database>, sprint_id: String) -> Result<Option<Sprint>, String> {
+    sprints::get_sprint(&db, &sprint_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_active_sprint(db: State<'_, Database>, project_id: Option<String>) -> Result<Option<Sprint>, String> {
+    sprints::get_active_sprint(&db, project_id.as_deref()).map_err(|e| e.to_string())
 }

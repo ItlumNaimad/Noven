@@ -2,3 +2,8 @@ pub mod db;
 pub mod utils;
 pub mod commands;
 pub mod nvt_parser;
+pub mod settings;
+pub mod api_server;
+pub mod ai;
+pub mod sync;
+pub mod git;

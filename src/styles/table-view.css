@@ -1,0 +1,161 @@
+/* Task Table View Styles */
+
+.task-table-container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 16px 20px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.table-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  background: var(--bg-secondary, #0f172a);
+  padding: 12px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #334155);
+}
+
+.filter-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.filter-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--text-muted, #94a3b8);
+  letter-spacing: 0.5px;
+}
+
+.table-filter-input {
+  background: var(--bg-tertiary, #1e293b);
+  border: 1px solid var(--border, #334155);
+  color: var(--text-primary, #f8fafc);
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 12px;
+  outline: none;
+  min-width: 180px;
+  transition: border-color 0.15s ease;
+}
+
+.table-filter-input:focus {
+  border-color: var(--accent, #6366f1);
+}
+
+.table-filter-select {
+  background: var(--bg-tertiary, #1e293b);
+  border: 1px solid var(--border, #334155);
+  color: var(--text-primary, #f8fafc);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.table-filter-select:focus {
+  border-color: var(--accent, #6366f1);
+}
+
+.table-wrapper {
+  flex: 1;
+  overflow: auto;
+  margin-top: 12px;
+  border: 1px solid var(--border, #334155);
+  border-radius: 8px;
+  background: var(--bg-secondary, #0f172a);
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
+}
+
+.task-data-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+}
+
+.task-data-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-tertiary, #1e293b);
+  color: var(--text-muted, #94a3b8);
+  padding: 10px 14px;
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  border-bottom: 1px solid var(--border, #334155);
+  user-select: none;
+  cursor: pointer;
+  white-space: nowrap;
+  z-index: 10;
+}
+
+.task-data-table th:hover {
+  color: var(--text-primary, #ffffff);
+}
+
+.task-data-table td {
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  color: var(--text-primary, #f8fafc);
+  vertical-align: middle;
+}
+
+.task-data-table tr:hover td {
+  background: rgba(99, 102, 241, 0.05);
+}
+
+.task-data-table tr.completed td {
+  opacity: 0.65;
+}
+
+.table-project-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(99, 102, 241, 0.15);
+  color: var(--accent, #6366f1);
+  border: 1px solid rgba(99, 102, 241, 0.25);
+  white-space: nowrap;
+}
+
+.table-status-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--bg-tertiary, #1e293b);
+  border: 1px solid var(--border, #334155);
+  white-space: nowrap;
+}
+
+.table-due-date {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.table-due-date.overdue {
+  color: #ef4444;
+  font-weight: 600;
+}
+
+.table-footer-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 14px;
+  font-size: 12px;
+  color: var(--text-muted, #94a3b8);
+  background: var(--bg-secondary, #0f172a);
+  border-top: 1px solid var(--border, #334155);
+}

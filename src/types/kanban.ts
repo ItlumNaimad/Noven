@@ -3,6 +3,8 @@ export interface Project {
   name: string;
   short_desc: string;
   color: string;
+  cover_image?: string | null;
+  project_dir?: string | null;
 }
 
 export interface KanbanColumn {
@@ -30,4 +32,23 @@ export interface Task {
   due_date: string | null;
   estimated_hours: number | null;
   actual_hours: number | null;
+  sprint_id?: string | null;
+  short_id?: string | null;
+  assignee_id?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  source?: string;
+  sync_status?: string;
+  nvt_source_id?: string | null;
 }
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  role: string;
+  email?: string | null;
+  avatar_color: string;
+  avatar_url?: string | null;
+  created_at: string;
+}
+

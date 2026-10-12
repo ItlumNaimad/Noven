@@ -31,3 +31,8 @@ chrono = { version = "0.4", features = ["serde"] }
 dirs = "5"
 tokio = { version = "1", features = ["full"] }
 md5 = "0.8.1"
+axum = { version = "0.7", features = ["ws"] }
+tower-http = { version = "0.5", features = ["cors"] }
+reqwest = { version = "0.12", features = ["json"] }
+rfd = "0.15"
+pdf-extract = "0.12.1"

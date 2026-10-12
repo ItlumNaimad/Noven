@@ -1,0 +1,11 @@
+- W widoku Kanban powinna być możliwość przesuwania kursorem zadań między kolumnami
+- dodać zarządzanie zespołem (tworzenie członków, edytowanie ich profili, przydzielanie ich do zadań)
+- w panelu głównym (dashboard) dodać tabelę z listą wszystkich zadań, z możliwością filtrowania po projekcie, statusie, priorytecie i przydzielonym członku zespołu
+- w widoku harmonogramu (timeline) dodać możliwość filtrowania po projekcie, statusie, priorytecie i przydzielonym członku zespołu
+- Widget wewnętrzny płynny widget z czasomierzem dla sprintów oraz możliwosć uruchomienia widgetu osobno (osobne okno na desktopie)
+- dodatkowy widget "pomodoro" skupienia na zadaniu z możliwością wyboru zadania do skupienia wewnątrz aplikacji i jako zewnętrzny widget (tak samo jak od sprintu)
+- skórcić ID zadania z kanbana który się pokazuje w novumtext na 4 znaki np. [8b35] i mieć możliwość uzyskania ID z istniejącego zadania
+- Zdjęcia jako podglad projektu (dodawanie i edytowanie istniejącego projektu)
+- dodanie zakładki "Novus" czyli agent AI ogólny zarządzający całym panelem Novum wszystkich projektów, tworzenie ich i edytowanie
+- przy custom boxów dodać możliwość wyboru znaczków emoji i koloru czcionki wewnątrz
+- dodanie lini pionowej w edytorze novumtext tak jak jest już dodana linia pozioma z parametrami gdzie ma być, jaki margines z różnych stron

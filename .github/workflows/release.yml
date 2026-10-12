@@ -1,0 +1,69 @@
+name: 'Release Noven Desktop'
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: 'windows-latest'
+            args: ''
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Build Tauri Application & Create GitHub Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Noven Beta ${{ github.ref_name }}'
+          releaseBody: |
+            ### ✨ Noven Beta Release ${{ github.ref_name }}
+            
+            Oficjalne wydanie instalatora desktopowego Noven dla systemu Windows.
+            
+            #### Co nowego:
+            - 📂 **Hybrid Vault Directory:** Zapis projektów w czytelnych plikach `.json` i dokumentach `.nvt` na dysku (wsparcie dla Git, GitHub Desktop, Dropbox, Google Drive).
+            - 🔄 **Natywny File Watcher:** Cicha synchronizacja zmian w tle w czasie rzeczywistym.
+            - 📁 **Natywny Directory Picker:** Wygodny wybór folderu projektu przez systemowe okno dialogowe.
+            - 🤖 **Model Context Protocol (MCP Server v2.0):** 25 narzędzi umożliwiających sterowanie aplikacją przez agentów AI (Cursor, Claude Desktop, Antigravity).
+            - ⏱️ **Pulpitowy Widget Pomodoro & Sprint Timer:** Wypinane mini-okno always-on-top.
+            
+            *Pobierz poniższy instalator `.msi` lub `.exe` i zainstaluj aplikację na swoim komputerze.*
+          releaseDraft: false
+          prerelease: true
+          args: ${{ matrix.args }}

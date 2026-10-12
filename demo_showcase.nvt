@@ -1,0 +1,93 @@
+# Przewodnik po Architekturze Noven @id{architektura-glowne}
+
+Noven to aktywny system zarządzania projektami łączący tablicę Kanban, system notatek w formacie NovumText (.nvt) oraz wizualizację grafu powiązań.
+
+## 1. Formatowanie Tekstu i Wyróżnienia @id{formatowanie-tekstu}
+
+NovumText wspiera bogate reguły formatowania inline:
+- *{Tekst mocno pogrubiony}* dla podkreślenia wagi informacji.
+- _{Pochylony tekst (kursywa)}_ do cytatów lub terminologii.
+- ~{Tekst przekreślony}~ dla rzeczy zdezaktualizowanych.
+- __{Tekst z podkreśleniem}__ dla dodatkowego zaznaczenia.
+- +{Większy tekst bazowy}+ oraz -{nieco mniejszy tekst przypisu}-.
+- Zwykły kod w linii: `cargo test --lib nvt_parser` oraz ucieczki specjalne np. \{nawiasy\}.
+
+---
+
+## 2. Zadania Kanban i Checkboxy @id{zadania-kanban}
+
+Poniższe elementy są synchronizowane na żywo z bazą danych SQLite projektu:
+
++[x] Przygotować strukturę bazy danych SQLite i migracje @task{column="Done", priority="high"}
++[x] Zaimplementować parser tabel NVT ze scalaniem komórek @task{column="Done", priority="critical"}
++[/] Opracować silnik grafu powiązań wiedzy d3-force @task{column="In Progress", priority="high"}
++[] Stworzyć interaktywne okno ściągawki NovumText @task{column="To Do", priority="medium"}
++[~] Opcjonalna integracja z chmurą (anulowane - offline first)
+
+Można też tworzyć zwykłe listy kontrolne:
++[] Niezależny checkbox 1 (lokalny dla notatki)
++[x] Zaznaczony checkbox 2
+
+---
+
+## 3. Zaawansowane Tabele z Colspan i Rowspan @id{tabele-ze-scalaniem}
+
+table{border=1}
+[! Moduł !|! Odpowiedzialność !|! Technologie !|! Status !]
+[ Core Backend | Architektura, API, SQLite | Rust, Tauri v2 | Gotowe ]
+[ Parser NVT v | Lexer, Tokenizer, AST |> |> ]
+[|^            | Generator HTML, Live Bindings | Rust, Regex | Gotowe ]
+[ Frontend UI v| Tablica Kanban, Edytor | SolidJS |> ]
+[|^            | Wykresy i Burndown | Chart.js | Gotowe ]
+[ Graph Canvas | Graf powiązań 60 FPS | Canvas, d3-force | W trakcie ]
+
+---
+
+## 4. Bloki Wyróżnione (Callouts & Boxes) @id{bloki-wyroznione}
+
+note{
+To jest blok informacyjny note{}. Służy do przekazywania istotnych uwag projektowych i kontekstu.
+}
+
+warn{
+Uwaga: Pamiętaj, aby nie destrukturyzować props w komponentach SolidJS, gdyż niszczy to reaktywność!
+}
+
+error{
+Błąd krytyczny: SQLite nie wspiera wielu równoległych zapisów — stosuj model Mutex<Connection>.
+}
+
+tip{
+Wskazówka: Używaj skrótu Ctrl+S w edytorze notatek, aby błyskawicznie zapisać treść i zsynchronizować zadania.
+}
+
+box{label="Architektura Noven", border=#6366f1, bg=#1e1b4b, icon="⚡"}
+Customowy box z własnymi stylami kolorystycznymi, etykietą i ikoną. Pozwala wyróżnić kluczowe decyzje architektoniczne.
+box{}
+
+---
+
+## 5. Powiązania Wiedzy i Graf @id{powiazania-grafu}
+
+W formacie NovumText każda notatka może łączyć się z innymi pojęciami za pomocą powiązań:
+- Link do węzła grafu: p{architektura-glowne}
+- Powiązanie z modułem backendu: p{parser-nvt}
+- Referencja do dokumentu zewnętrznego: ref{README.md, Przejdź do pełnej dokumentacji}
+
+code{rust}
+// Przykład definicji węzła grafu w Rust
+pub struct GraphNode {
+    pub id: String,
+    pub label: String,
+    pub heading_level: u8,
+}
+code{}
+
+---
+
+## 6. Osadzanie Obrazków i Skalowanie Grafiki @id{obrazki-i-skalowanie}
+
+NovumText umożliwia osadzanie grafiki z elastycznym skalowaniem, marginesami i podpisami:
+
+image{src="https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800", width=460, margin="18px auto", align="center", radius=10, shadow=true, alt="Geometria Noven", caption="Wizualizacja struktury atomowej Noven"}
+
