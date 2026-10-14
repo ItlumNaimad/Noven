@@ -1,5 +1,6 @@
-import { type Component, createSignal, createEffect, Show, For } from 'solid-js';
+import { type Component, createSignal, createEffect, onMount, onCleanup, Show, For } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import {
   Code2,
   Columns2,
@@ -38,7 +39,12 @@ import { NvtGuideModal } from './NvtGuideModal';
 import { CustomBoxModal } from './CustomBoxModal';
 import { ChartBuilderModal } from './ChartBuilderModal';
 import { InsertImageModal } from './InsertImageModal';
-import { handleEditorKeyDown } from '../../lib/editorUtils';
+import { CustomSlashCommandsModal } from './CustomSlashCommandsModal';
+import { NvtAutocomplete, type AutocompleteItem } from './NvtAutocomplete';
+import { getAllSlashCommands } from '../../stores/customCommandsStore';
+import { sprints, loadSprints } from '../../stores/sprintStore';
+import { getCaretCoordinates } from '../../lib/caretPosition';
+import { handleEditorKeyDown, extractHeadingsFromText } from '../../lib/editorUtils';
 import { toastStore } from '../../services/toastStore';
 import '../../styles/editor.css';
 
@@ -62,6 +68,7 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
   const [isBoxModalOpen, setIsBoxModalOpen] = createSignal(false);
   const [isChartModalOpen, setIsChartModalOpen] = createSignal(false);
   const [isImageModalOpen, setIsImageModalOpen] = createSignal(false);
+  const [isCustomSlashModalOpen, setIsCustomSlashModalOpen] = createSignal(false);
   const [isDecomposing, setIsDecomposing] = createSignal(false);
   const [isOutlineOpen, setIsOutlineOpen] = createSignal(false);
 
@@ -70,6 +77,229 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
   const [splitRatio, setSplitRatio] = createSignal<number>(50); // % dla edytora kodu
   const [isResizing, setIsResizing] = createSignal(false);
 
+  // IntelliSense & Autocomplete dla linków p{}, wikilinków [[]], atrybutów @task{} i komend /
+  const [projectNotes, setProjectNotes] = createSignal<any[]>([]);
+  const [projectColumns, setProjectColumns] = createSignal<any[]>([]);
+  const [isAutocompleteOpen, setIsAutocompleteOpen] = createSignal(false);
+  const [autocompleteItems, setAutocompleteItems] = createSignal<AutocompleteItem[]>([]);
+  const [autocompleteIndex, setAutocompleteIndex] = createSignal(0);
+  const [autocompletePos, setAutocompletePos] = createSignal<{ top: number; left: number }>({ top: 0, left: 0 });
+  const [autocompleteMode, setAutocompleteMode] = createSignal<'notes' | 'headings' | 'tasks' | 'slash'>('notes');
+  const [autocompleteTrigger, setAutocompleteTrigger] = createSignal<'p' | 'wiki' | 'task' | 'slash'>('p');
+  const [autocompleteQuery, setAutocompleteQuery] = createSignal('');
+  const [autocompleteTargetNoteTitle, setAutocompleteTargetNoteTitle] = createSignal<string>('');
+  const [autocompleteTriggerStart, setAutocompleteTriggerStart] = createSignal<number>(0);
+
+  // Lista zadań w projekcie do weryfikacji i wykrywania zadań-widm
+  const [projectTasks, setProjectTasks] = createSignal<any[]>([]);
+
+  const fetchProjectNotes = async () => {
+    if (!props.projectId) return;
+    try {
+      const list = await invoke<any[]>('list_notes', { projectId: props.projectId });
+      setProjectNotes(list || []);
+    } catch (e) {
+      console.error('Failed to fetch notes for autocomplete:', e);
+    }
+  };
+
+  const fetchProjectColumns = async () => {
+    if (!props.projectId) return;
+    try {
+      const cols = await invoke<any[]>('list_columns', { projectId: props.projectId });
+      setProjectColumns(cols || []);
+    } catch (e) {
+      console.error('Failed to fetch columns for task autocomplete:', e);
+    }
+  };
+
+  const fetchProjectTasks = async () => {
+    if (!props.projectId) return;
+    try {
+      const t = await invoke<any[]>('list_tasks', { projectId: props.projectId });
+      setProjectTasks(t || []);
+    } catch (e) {
+      console.error('Failed to fetch tasks for ghost detection:', e);
+    }
+  };
+
+  createEffect(() => {
+    if (props.projectId) {
+      fetchProjectNotes();
+      fetchProjectColumns();
+      fetchProjectTasks();
+      loadSprints(props.projectId);
+    }
+  });
+
+  // Pomocnik do synchronizacji stanu checkboxa w edytorze po przesunięciu zadania w Kanbanie
+  const syncTaskCheckboxInMemory = (taskId: string, shortId: string | null | undefined, isDone: boolean) => {
+    const currentText = content();
+    const lines = currentText.split('\n');
+    let changed = false;
+
+    const targetId = taskId.toLowerCase();
+    const targetShort = shortId?.toLowerCase() || taskId.substring(0, 4).toLowerCase();
+
+    const newLines = lines.map((line) => {
+      if (!line.includes('@task{')) return line;
+      const lower = line.toLowerCase();
+      const matchesId =
+        lower.includes(`id=${targetId}`) ||
+        lower.includes(`id="${targetId}"`) ||
+        lower.includes(`id='${targetId}'`);
+      const matchesShort =
+        lower.includes(`id=${targetShort}`) ||
+        lower.includes(`id="${targetShort}"`) ||
+        lower.includes(`id='${targetShort}'`);
+
+      if (matchesId || matchesShort) {
+        changed = true;
+        const indentLen = line.length - line.trimStart().length;
+        const indent = line.substring(0, indentLen);
+        const trimmed = line.substring(indentLen);
+
+        let updatedTrimmed = trimmed;
+        if (isDone) {
+          if (trimmed.startsWith('+[]')) {
+            updatedTrimmed = '+[x]' + trimmed.substring(3);
+          } else if (trimmed.startsWith('+[\u0020]')) {
+            updatedTrimmed = '+[x]' + trimmed.substring(4);
+          } else if (trimmed.startsWith('+[/]') || trimmed.startsWith('+[\u007e]')) {
+            updatedTrimmed = '+[x]' + trimmed.substring(4);
+          }
+        } else {
+          if (trimmed.startsWith('+[\u0078]') || trimmed.startsWith('+[\u0058]')) {
+            updatedTrimmed = '+[]' + trimmed.substring(4);
+          }
+        }
+        return indent + updatedTrimmed;
+      }
+      return line;
+    });
+
+    if (changed) {
+      const updated = newLines.join('\n');
+      const wasClean = !hasUnsavedChanges();
+      setContent(updated);
+      if (wasClean) {
+        setLastSavedContent(updated);
+      }
+    }
+  };
+
+  // Rejestracja listenera zdarzeń Live-Sync z tablicy Kanban
+  onMount(async () => {
+    let unlistenMoved: (() => void) | undefined;
+    try {
+      unlistenMoved = await listen('task-moved', (event: any) => {
+        const movedTask: any = event.payload;
+        if (movedTask && movedTask.project_id === props.projectId) {
+          const isDone = !!movedTask.completed_at;
+          syncTaskCheckboxInMemory(movedTask.id, movedTask.short_id, isDone);
+          fetchProjectTasks();
+        }
+      });
+    } catch (err) {
+      console.error('Failed to attach task-moved listener in NoteSplitView:', err);
+    }
+
+    onCleanup(() => {
+      unlistenMoved?.();
+    });
+  });
+
+  // Wykrywanie Zadań-Widm (Ghost Tasks) — referencje @task{id=...} bez rekordu w bazie
+  const ghostTasks = () => {
+    const tList = projectTasks();
+    if (tList.length === 0) return [];
+    const text = content();
+    const lines = text.split('\n');
+    const ghosts: { lineIndex: number; rawTag: string; id: string; title: string }[] = [];
+
+    lines.forEach((line, idx) => {
+      if (line.includes('@task{')) {
+        const match = line.match(/@task\{([^}\n]*)\}/);
+        if (match) {
+          const params = match[1];
+          let foundId: string | null = null;
+          for (const part of params.split(',')) {
+            const [k, v] = part.split('=').map((s) => s.trim());
+            if (k && k.toLowerCase() === 'id' && v) {
+              foundId = v.replace(/["']/g, '');
+              break;
+            }
+          }
+
+          if (foundId) {
+            const exists = tList.some(
+              (t) => t.id === foundId || (t.short_id && t.short_id.toLowerCase() === foundId!.toLowerCase())
+            );
+            if (!exists) {
+              const taskTitle =
+                line
+                  .replace(/@task\{[^}]*\}/, '')
+                  .replace(/^\s*\+\[[ x~/\\]?\]\s*/, '')
+                  .replace(/^\s*[-*]\s*/, '')
+                  .trim() || `Zadanie (${foundId})`;
+              ghosts.push({ lineIndex: idx, rawTag: match[0], id: foundId, title: taskTitle });
+            }
+          }
+        }
+      }
+    });
+
+    return ghosts;
+  };
+
+  const handleRepairGhostTask = async (ghost: { lineIndex: number; rawTag: string; id: string; title: string }) => {
+    if (!props.projectId) return;
+    try {
+      const startCol = projectColumns().find((c) => c.is_start) || projectColumns()[0];
+      if (!startCol) {
+        toastStore.error('Brak kolumn w projekcie Kanban');
+        return;
+      }
+
+      const created: any = await invoke('create_task', {
+        projectId: props.projectId,
+        columnId: startCol.id,
+        title: ghost.title,
+        description: `Zadanie utworzone automatycznie z notatki NVT (naprawa zadania-widma: ${ghost.id})`,
+        priority: 'medium',
+        source: 'nvt_repair',
+        assigneeId: null,
+        dueDate: null,
+        estimatedHours: null,
+        sprintId: null,
+      });
+
+      const shortId = created.short_id || created.id.substring(0, 4);
+      const newTag = `@task{id=${shortId}}`;
+      const lines = content().split('\n');
+      if (lines[ghost.lineIndex]) {
+        lines[ghost.lineIndex] = lines[ghost.lineIndex].replace(ghost.rawTag, newTag);
+        const updated = lines.join('\n');
+        setContent(updated);
+        handleSave(true);
+      }
+
+      await fetchProjectTasks();
+      toastStore.success(`Utworzono zadanie "${ghost.title}" w Kanbanie!`);
+    } catch (err) {
+      console.error('Failed to repair ghost task:', err);
+      toastStore.error('Nie udało się utworzyć zadania w Kanbanie');
+    }
+  };
+
+  const handleRemoveGhostTask = (ghost: { lineIndex: number; rawTag: string; id: string; title: string }) => {
+    const lines = content().split('\n');
+    if (lines[ghost.lineIndex]) {
+      lines[ghost.lineIndex] = lines[ghost.lineIndex].replace(ghost.rawTag, '').trimEnd();
+      setContent(lines.join('\n'));
+      toastStore.info('Usunięto odnośnik do zadania-widma');
+    }
+  };
 
   let textareaRef: HTMLTextAreaElement | undefined;
   let containerRef: HTMLDivElement | undefined;
@@ -188,6 +418,499 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
       headingEl.classList.add('nvt-heading-highlight');
       setTimeout(() => headingEl.classList.remove('nvt-heading-highlight'), 1800);
     }
+  };
+
+  // Logika wykrywania i obsługi autouzupełniania IntelliSense dla p{}, [[...]], @task{} oraz /
+  const checkAutocomplete = () => {
+    if (!textareaRef) return;
+    const cursorPos = textareaRef.selectionStart;
+    const text = content();
+    const textBefore = text.substring(0, cursorPos);
+
+    const lastNewline = textBefore.lastIndexOf('\n');
+    const currentLineBefore = lastNewline === -1 ? textBefore : textBefore.substring(lastNewline + 1);
+
+    // 1. Sprawdzamy atrybuty zadania @task{...} na bieżącej linii
+    const taskMatch = currentLineBefore.match(/(?:^|[^\w_])@task\{([^}\n]*)$/);
+    if (taskMatch) {
+      const innerRaw = taskMatch[1];
+      const triggerLen = 6; // "@task{"
+      const tagStart = cursorPos - innerRaw.length - triggerLen;
+
+      setAutocompleteTrigger('task');
+      setAutocompleteMode('tasks');
+      setAutocompleteTriggerStart(tagStart);
+      setAutocompleteTargetNoteTitle('');
+
+      const parts = innerRaw.split(',');
+      const activeAttrRaw = parts[parts.length - 1].trim();
+      const activeAttr = activeAttrRaw.toLowerCase();
+      setAutocompleteQuery(activeAttr);
+
+      // Kolumny Kanban
+      const colItems: AutocompleteItem[] = projectColumns().map((col) => ({
+        id: `col-${col.id}`,
+        type: 'task',
+        title: `column="${col.name}"`,
+        subtitle: `Kolumna Kanban: ${col.name} ${col.is_done ? '(Zakończone)' : '(W toku)'}`,
+        badge: col.name,
+        badgeColor: col.color ? undefined : '56, 189, 248',
+        iconType: 'column',
+        insertTarget: `column="${col.name}"`,
+      }));
+
+      // Priorytety
+      const prioItems: AutocompleteItem[] = [
+        {
+          id: 'prio-critical',
+          type: 'task',
+          title: 'priority=critical',
+          subtitle: 'P0 — Krytyczny / Blokujący',
+          badge: 'Critical',
+          badgeColor: '244, 63, 94',
+          iconType: 'priority',
+          insertTarget: 'priority=critical',
+        },
+        {
+          id: 'prio-high',
+          type: 'task',
+          title: 'priority=high',
+          subtitle: 'P1 — Wysoki priorytet',
+          badge: 'High',
+          badgeColor: '249, 115, 22',
+          iconType: 'priority',
+          insertTarget: 'priority=high',
+        },
+        {
+          id: 'prio-medium',
+          type: 'task',
+          title: 'priority=medium',
+          subtitle: 'P2 — Standardowy / Średni',
+          badge: 'Medium',
+          badgeColor: '234, 179, 8',
+          iconType: 'priority',
+          insertTarget: 'priority=medium',
+        },
+        {
+          id: 'prio-low',
+          type: 'task',
+          title: 'priority=low',
+          subtitle: 'P3 — Niski priorytet',
+          badge: 'Low',
+          badgeColor: '59, 130, 246',
+          iconType: 'priority',
+          insertTarget: 'priority=low',
+        },
+      ];
+
+      // Sprinty
+      const sprintItems: AutocompleteItem[] = [
+        {
+          id: 'sprint-active',
+          type: 'task',
+          title: 'sprint="active"',
+          subtitle: 'Przypisz do bieżącego aktywnego sprintu',
+          badge: 'Active Sprint',
+          badgeColor: '245, 158, 11',
+          iconType: 'sprint',
+          insertTarget: 'sprint="active"',
+        },
+        ...sprints().map((s) => ({
+          id: `sprint-${s.id}`,
+          type: 'task' as const,
+          title: `sprint="${s.name}"`,
+          subtitle: s.goal || 'Sprint projektu',
+          badge: s.is_active ? 'Aktywny' : 'Sprint',
+          badgeColor: '245, 158, 11',
+          iconType: 'sprint' as const,
+          insertTarget: `sprint="${s.name}"`,
+        })),
+      ];
+
+      // Estymacja godzinowa
+      const hourItems: AutocompleteItem[] = [
+        {
+          id: 'hours-1',
+          type: 'task',
+          title: 'estimated_hours=1',
+          subtitle: 'Szacowany nakład pracy: 1 godzina',
+          badge: '1h',
+          badgeColor: '129, 140, 248',
+          iconType: 'atom',
+          insertTarget: 'estimated_hours=1',
+        },
+        {
+          id: 'hours-2',
+          type: 'task',
+          title: 'estimated_hours=2',
+          subtitle: 'Szacowany nakład pracy: 2 godziny',
+          badge: '2h',
+          badgeColor: '129, 140, 248',
+          iconType: 'atom',
+          insertTarget: 'estimated_hours=2',
+        },
+        {
+          id: 'hours-4',
+          type: 'task',
+          title: 'estimated_hours=4',
+          subtitle: 'Szacowany nakład pracy: 4 godziny',
+          badge: '4h',
+          badgeColor: '129, 140, 248',
+          iconType: 'atom',
+          insertTarget: 'estimated_hours=4',
+        },
+        {
+          id: 'hours-8',
+          type: 'task',
+          title: 'estimated_hours=8',
+          subtitle: 'Szacowany nakład pracy: 1 dzień (8h)',
+          badge: '8h',
+          badgeColor: '129, 140, 248',
+          iconType: 'atom',
+          insertTarget: 'estimated_hours=8',
+        },
+      ];
+
+      const allTaskItems = [...colItems, ...prioItems, ...sprintItems, ...hourItems];
+      const filtered = activeAttr
+        ? allTaskItems.filter(
+            (it) =>
+              it.insertTarget.toLowerCase().includes(activeAttr) ||
+              it.title.toLowerCase().includes(activeAttr) ||
+              (it.badge && it.badge.toLowerCase().includes(activeAttr))
+          )
+        : allTaskItems;
+
+      setAutocompleteItems(filtered);
+      setAutocompleteIndex(0);
+      positionAutocompletePopup(cursorPos);
+      setIsAutocompleteOpen(true);
+      return;
+    }
+
+    // 2. Sprawdzamy szybkie komendy Slash / na początku linii lub po białym znaku
+    const slashMatch = currentLineBefore.match(/(?:^|\s)\/([a-zA-Z0-9_-]*)$/);
+    if (slashMatch) {
+      const q = slashMatch[1].toLowerCase();
+      const triggerLen = q.length + 1; // "/" + query
+      const tagStart = cursorPos - triggerLen;
+
+      setAutocompleteTrigger('slash');
+      setAutocompleteMode('slash');
+      setAutocompleteTriggerStart(tagStart);
+      setAutocompleteQuery(q);
+      setAutocompleteTargetNoteTitle('');
+
+      const cmds = getAllSlashCommands();
+      const filteredCmds: AutocompleteItem[] = cmds
+        .filter((c) => !q || c.trigger.toLowerCase().includes(q) || c.title.toLowerCase().includes(q))
+        .map((c) => ({
+          id: c.id,
+          type: 'slash',
+          title: `/${c.trigger} — ${c.title}`,
+          subtitle: c.subtitle,
+          badge: c.badge,
+          badgeColor: c.badgeColor,
+          iconType: c.iconType,
+          insertTarget: c.template,
+        }));
+
+      const actionItems: AutocompleteItem[] = [
+        {
+          id: 'act-custom-slash',
+          type: 'slash',
+          title: '/custom — Dostosuj komendy Slash (/)',
+          subtitle: 'Zarządzaj szablonami i twórz własne snippet-y NVT',
+          badge: 'Settings',
+          badgeColor: '245, 158, 11',
+          iconType: 'tip',
+          insertTarget: '',
+          action: () => setIsCustomSlashModalOpen(true),
+        },
+        {
+          id: 'act-box-modal',
+          type: 'slash',
+          title: '/box-creator — Kreator zaawansowanego Boxa',
+          subtitle: 'Otwórz wizualny kreator wyróżnionego panelu z ikoną Lucide',
+          badge: 'Modal',
+          badgeColor: '192, 132, 252',
+          iconType: 'box',
+          insertTarget: '',
+          action: () => setIsBoxModalOpen(true),
+        },
+        {
+          id: 'act-chart-modal',
+          type: 'slash',
+          title: '/chart-creator — Kreator Wykresów',
+          subtitle: 'Wizualne konfigurowanie metryk i sprintu ze SQLite',
+          badge: 'Modal',
+          badgeColor: '168, 85, 247',
+          iconType: 'chart',
+          insertTarget: '',
+          action: () => setIsChartModalOpen(true),
+        },
+      ];
+
+      const matchingActions = actionItems.filter(
+        (a) => !q || a.title.toLowerCase().includes(q) || a.subtitle?.toLowerCase().includes(q)
+      );
+
+      setAutocompleteItems([...filteredCmds, ...matchingActions]);
+      setAutocompleteIndex(0);
+      positionAutocompletePopup(cursorPos);
+      setIsAutocompleteOpen(true);
+      return;
+    }
+
+    // 3. Sprawdzamy otwarte p{ lub [[ na bieżącej linii
+    const pMatch = currentLineBefore.match(/(?:^|[^\w_])p\{([^}\n]*)$/);
+    const wikiMatch = currentLineBefore.match(/(?:^|[^\w_])\[\[([^\]\n]*)$/);
+
+    if (pMatch || wikiMatch) {
+      const isP = !!pMatch;
+      const match = isP ? pMatch! : wikiMatch!;
+      const innerRaw = match[1];
+      const triggerLen = 2; // "p{" lub "[["
+      const tagStart = cursorPos - innerRaw.length - triggerLen;
+
+      setAutocompleteTrigger(isP ? 'p' : 'wiki');
+      setAutocompleteTriggerStart(tagStart);
+
+      if (innerRaw.includes('#')) {
+        const parts = innerRaw.split('#');
+        const notePart = parts[0].trim();
+        const headingPart = parts.slice(1).join('#').trim().toLowerCase();
+
+        setAutocompleteMode('headings');
+        setAutocompleteQuery(headingPart);
+
+        if (!notePart) {
+          // p{#...} - nagłówki bieżącego dokumentu
+          setAutocompleteTargetNoteTitle(title() || 'Bieżący dokument');
+          const hList = headings();
+          const filtered: AutocompleteItem[] = hList
+            .filter((h) => !headingPart || h.text.toLowerCase().includes(headingPart) || h.slug.includes(headingPart))
+            .map((h) => ({
+              id: `h-${h.slug}`,
+              type: 'heading' as const,
+              title: h.text,
+              subtitle: `#heading-${h.slug}`,
+              badge: `H${h.level}`,
+              level: h.level,
+              insertTarget: `#${h.text}`,
+            }));
+          setAutocompleteItems(filtered);
+        } else {
+          // p{InnaNotatka#...} - nagłówki innej notatki
+          const targetNote = projectNotes().find(
+            (n) =>
+              n.title.toLowerCase() === notePart.toLowerCase() ||
+              n.title.toLowerCase().replace(/\s+/g, '-') === notePart.toLowerCase().replace(/\s+/g, '-')
+          );
+          if (targetNote) {
+            setAutocompleteTargetNoteTitle(targetNote.title);
+            const hList = extractHeadingsFromText(targetNote.content || '');
+            const filtered: AutocompleteItem[] = hList
+              .filter((h) => !headingPart || h.text.toLowerCase().includes(headingPart) || h.slug.includes(headingPart))
+              .map((h) => ({
+                id: `h-${h.slug}`,
+                type: 'heading' as const,
+                title: h.text,
+                subtitle: `#heading-${h.slug}`,
+                badge: `H${h.level}`,
+                level: h.level,
+                insertTarget: `${targetNote.title}#${h.text}`,
+              }));
+            setAutocompleteItems(filtered);
+          } else {
+            setAutocompleteItems([]);
+          }
+        }
+      } else {
+        // Wybór notatki
+        const q = innerRaw.trim().toLowerCase();
+        setAutocompleteMode('notes');
+        setAutocompleteQuery(q);
+        setAutocompleteTargetNoteTitle('');
+
+        const filteredNotes: AutocompleteItem[] = projectNotes()
+          .filter((n) => {
+            if (!q) return true;
+            const t = n.title.toLowerCase();
+            const f = (n.folder || '').toLowerCase();
+            return t.includes(q) || f.includes(q);
+          })
+          .map((n) => ({
+            id: n.id,
+            type: 'note' as const,
+            title: n.title,
+            subtitle: n.folder ? `Folder: ${n.folder}` : (n.file_path || 'Notatka projektu'),
+            badge: n.file_path?.endsWith('.md') ? '.md' : n.file_path?.endsWith('.txt') ? '.txt' : '.nvt',
+            insertTarget: n.title,
+          }));
+
+        setAutocompleteItems(filteredNotes);
+      }
+
+      setAutocompleteIndex(0);
+      positionAutocompletePopup(cursorPos);
+      setIsAutocompleteOpen(true);
+      return;
+    }
+
+    setIsAutocompleteOpen(false);
+  };
+
+  const positionAutocompletePopup = (cursorPos: number) => {
+    if (!textareaRef) return;
+    const coords = getCaretCoordinates(textareaRef, cursorPos);
+    const rect = textareaRef.getBoundingClientRect();
+
+    let top = rect.top + coords.top - textareaRef.scrollTop + coords.height + 4;
+    let left = rect.left + coords.left - textareaRef.scrollLeft;
+
+    if (left + 385 > window.innerWidth) {
+      left = window.innerWidth - 395;
+    }
+    if (left < 10) left = 10;
+    if (top + 300 > window.innerHeight) {
+      top = Math.max(10, rect.top + coords.top - textareaRef.scrollTop - 310);
+    }
+
+    setAutocompletePos({ top, left });
+  };
+
+  const handleAutocompleteSelect = (item: AutocompleteItem) => {
+    if (!textareaRef) return;
+    const cursorPos = textareaRef.selectionStart;
+    const start = autocompleteTriggerStart();
+    const trigger = autocompleteTrigger();
+
+    const text = content();
+    const afterCursor = text.substring(cursorPos);
+
+    if (trigger === 'slash') {
+      setIsAutocompleteOpen(false);
+      if (item.action) {
+        // Usunięcie wpisanego /query przed wywołaniem akcji modala
+        const updated = text.substring(0, start) + text.substring(cursorPos);
+        setContent(updated);
+        item.action();
+        return;
+      }
+
+      const replacement = item.insertTarget;
+      const updated = text.substring(0, start) + replacement + text.substring(cursorPos);
+      setContent(updated);
+
+      setTimeout(() => {
+        if (textareaRef) {
+          textareaRef.focus();
+          const newPos = start + replacement.length;
+          textareaRef.selectionStart = newPos;
+          textareaRef.selectionEnd = newPos;
+        }
+      }, 0);
+      return;
+    }
+
+    if (trigger === 'task') {
+      // Wyciągamy to, co było wpisane wewnątrz @task{ do pozycji kursora
+      const insideTask = text.substring(start + 6, cursorPos);
+      const lastComma = insideTask.lastIndexOf(',');
+      const prefixInside = lastComma !== -1 ? insideTask.substring(0, lastComma + 1).trimEnd() + ', ' : '';
+      const hasClosingBrace = afterCursor.trimStart().startsWith('}');
+
+      const insertedAttribute = item.insertTarget;
+      const suffix = hasClosingBrace ? '' : '}';
+      const replacement = `@task{${prefixInside}${insertedAttribute}${suffix}`;
+
+      let end = cursorPos;
+      if (hasClosingBrace) {
+        const braceOffset = afterCursor.indexOf('}');
+        end = cursorPos + braceOffset + 1;
+      }
+
+      const updated = text.substring(0, start) + replacement + text.substring(end);
+      setContent(updated);
+      setIsAutocompleteOpen(false);
+
+      setTimeout(() => {
+        if (textareaRef) {
+          textareaRef.focus();
+          const newPos = start + replacement.length;
+          textareaRef.selectionStart = newPos;
+          textareaRef.selectionEnd = newPos;
+        }
+      }, 0);
+      return;
+    }
+
+    // Dla p{} oraz [[...]]
+    const hasClosingP = trigger === 'p' && afterCursor.startsWith('}');
+    const hasClosingWiki = trigger === 'wiki' && afterCursor.startsWith(']]');
+
+    let replacement = '';
+    if (trigger === 'p') {
+      replacement = `p{${item.insertTarget}}`;
+    } else {
+      replacement = `[[${item.insertTarget}]]`;
+    }
+
+    const end = cursorPos + (hasClosingP ? 1 : hasClosingWiki ? 2 : 0);
+    const updated = text.substring(0, start) + replacement + text.substring(end);
+    setContent(updated);
+
+    setIsAutocompleteOpen(false);
+
+    setTimeout(() => {
+      if (textareaRef) {
+        textareaRef.focus();
+        const newPos = start + replacement.length;
+        textareaRef.selectionStart = newPos;
+        textareaRef.selectionEnd = newPos;
+      }
+    }, 0);
+  };
+
+  const handleAutocompleteKeyDown = (e: KeyboardEvent): boolean => {
+    if (!isAutocompleteOpen()) return false;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const len = autocompleteItems().length;
+      if (len > 0) {
+        setAutocompleteIndex((prev) => (prev + 1) % len);
+      }
+      return true;
+    }
+
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const len = autocompleteItems().length;
+      if (len > 0) {
+        setAutocompleteIndex((prev) => (prev - 1 + len) % len);
+      }
+      return true;
+    }
+
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      const items = autocompleteItems();
+      if (items.length > 0) {
+        e.preventDefault();
+        const selected = items[autocompleteIndex()] || items[0];
+        handleAutocompleteSelect(selected);
+        return true;
+      }
+    }
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setIsAutocompleteOpen(false);
+      return true;
+    }
+
+    return false;
   };
 
 
@@ -696,6 +1419,14 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
         >
           <LinkIcon size={13} color="#38bdf8" /> p&#123;&#125; Odnośnik
         </button>
+        <button
+          class="toolbar-btn"
+          onClick={() => setIsCustomSlashModalOpen(true)}
+          title="Dostosuj szablony i komendy ukośnika (/)"
+          style={{ color: '#fbbf24' }}
+        >
+          <Sparkles size={13} color="#fbbf24" /> Komendy /
+        </button>
       </div>
 
       <NvtGuideModal
@@ -721,6 +1452,25 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
         isOpen={isImageModalOpen()}
         onClose={() => setIsImageModalOpen(false)}
         onInsert={(snippet) => insertSnippet(snippet)}
+      />
+
+      <CustomSlashCommandsModal
+        isOpen={isCustomSlashModalOpen()}
+        onClose={() => setIsCustomSlashModalOpen(false)}
+      />
+
+      {/* Pływające menu IntelliSense & Autouzupełnianie (p{} oraz [[...]]) */}
+      <NvtAutocomplete
+        isOpen={isAutocompleteOpen()}
+        items={autocompleteItems()}
+        selectedIndex={autocompleteIndex()}
+        position={autocompletePos()}
+        query={autocompleteQuery()}
+        mode={autocompleteMode()}
+        triggerType={autocompleteTrigger()}
+        targetNoteTitle={autocompleteTargetNoteTitle()}
+        onSelect={handleAutocompleteSelect}
+        onClose={() => setIsAutocompleteOpen(false)}
       />
 
       {/* 3. Edytor i Podgląd z regulowanym suwakiem podziału (Splitter) */}
@@ -809,13 +1559,89 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
             onDragLeave={handleEditorDragLeave}
             onDrop={handleEditorDrop}
           >
+            {/* Ostrzeżenie i naprawa zadań-widm (Ghost Tasks) */}
+            <Show when={ghostTasks().length > 0}>
+              <div
+                style={{
+                  margin: '8px 12px 4px 12px',
+                  padding: '8px 12px',
+                  background: 'rgba(234, 179, 8, 0.12)',
+                  border: '1px solid rgba(234, 179, 8, 0.35)',
+                  'border-radius': '8px',
+                  display: 'flex',
+                  'align-items': 'center',
+                  'justify-content': 'space-between',
+                  gap: '8px',
+                  'font-size': '11.5px',
+                  color: '#fef08a',
+                  'flex-shrink': 0,
+                }}
+              >
+                <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'min-width': 0 }}>
+                  <AlertTriangle size={15} color="#eab308" style={{ 'flex-shrink': 0 }} />
+                  <span style={{ overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+                    Wykryto <strong>{ghostTasks().length}</strong> zadanie-widmo (znacznik <code>@task&#123;id=...&#125;</code> bez wpisu w Kanbanie)
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: '6px', 'flex-shrink': 0 }}>
+                  <button
+                    onClick={() => handleRepairGhostTask(ghostTasks()[0])}
+                    style={{
+                      background: 'linear-gradient(135deg, #d97706, #b45309)',
+                      border: 'none',
+                      color: '#ffffff',
+                      padding: '4px 9px',
+                      'border-radius': '4px',
+                      cursor: 'pointer',
+                      'font-size': '11px',
+                      'font-weight': 600,
+                    }}
+                  >
+                    Utwórz w Kanbanie
+                  </button>
+                  <button
+                    onClick={() => handleRemoveGhostTask(ghostTasks()[0])}
+                    style={{
+                      background: 'rgba(255, 255, 255, 0.08)',
+                      border: 'none',
+                      color: '#cbd5e1',
+                      padding: '4px 9px',
+                      'border-radius': '4px',
+                      cursor: 'pointer',
+                      'font-size': '11px',
+                    }}
+                  >
+                    Usuń znacznik
+                  </button>
+                </div>
+              </div>
+            </Show>
+
             <Show when={!loading()} fallback={<div style="color: var(--text-muted); padding: 16px;">Ładowanie notatki...</div>}>
               <textarea
                 ref={textareaRef}
                 class={`nvt-textarea ${isDragOverEditor() ? 'drag-over-active' : ''}`}
                 value={content()}
-                onInput={(e) => setContent(e.currentTarget.value)}
-                onKeyDown={(e) => handleEditorKeyDown(e, content, setContent, { onSave: handleSave })}
+                onInput={(e) => {
+                  setContent(e.currentTarget.value);
+                  checkAutocomplete();
+                }}
+                onKeyUp={(e) => {
+                  if (
+                    e.key === 'ArrowLeft' ||
+                    e.key === 'ArrowRight' ||
+                    e.key === 'Home' ||
+                    e.key === 'End' ||
+                    e.key === 'Backspace'
+                  ) {
+                    checkAutocomplete();
+                  }
+                }}
+                onClick={() => checkAutocomplete()}
+                onKeyDown={(e) => {
+                  if (handleAutocompleteKeyDown(e)) return;
+                  handleEditorKeyDown(e, content, setContent, { onSave: handleSave });
+                }}
                 onDragOver={handleEditorDragOver}
                 onDragLeave={handleEditorDragLeave}
                 onDrop={handleEditorDrop}

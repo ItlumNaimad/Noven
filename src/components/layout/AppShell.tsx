@@ -19,9 +19,12 @@ import { SettingsModal } from '../settings/SettingsModal';
 import { NvtGuideModal } from '../notes/NvtGuideModal';
 import { QuickTaskModal } from '../kanban/QuickTaskModal';
 import { NovenLiteModal } from '../novenlite/NovenLiteModal';
+import { ShortcutSettingsModal } from '../common/ShortcutSettingsModal';
+import { CustomSlashCommandsModal } from '../notes/CustomSlashCommandsModal';
 import { ToastContainer } from '../common/ToastContainer';
 import { themeManager } from '../../services/themeManager';
 import { toastStore } from '../../services/toastStore';
+import { matchesShortcut } from '../../stores/shortcutStore';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import '../../styles/layout.css';
@@ -39,6 +42,8 @@ export const AppShell: Component = () => {
   const [isNovenLiteOpen, setIsNovenLiteOpen] = createSignal(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = createSignal(false);
   const [isQuickTaskOpen, setIsQuickTaskOpen] = createSignal(false);
+  const [isShortcutsModalOpen, setIsShortcutsModalOpen] = createSignal(false);
+  const [isSlashCommandsModalOpen, setIsSlashCommandsModalOpen] = createSignal(false);
   const [editingProject, setEditingProject] = createSignal<any | null>(null);
   const [selectedNoteId, setSelectedNoteId] = createSignal<string | null>(null);
 
@@ -55,22 +60,19 @@ export const AppShell: Component = () => {
   };
 
   const handleGlobalKeyDown = (e: KeyboardEvent) => {
-    // Nie przechwytuj skrótów jeśli użytkownik pisze w polach formularzy (poza Ctrl+K, Ctrl+Shift+N itp.)
-    const isCtrl = e.ctrlKey || e.metaKey;
-
-    if (isCtrl && e.key.toLowerCase() === 'k') {
+    if (matchesShortcut(e, 'open_command_palette')) {
       e.preventDefault();
       setIsCommandPaletteOpen((prev) => !prev);
       return;
     }
 
-    if (isCtrl && e.key === ',') {
+    if (matchesShortcut(e, 'open_settings')) {
       e.preventDefault();
       setIsSettingsOpen((prev) => !prev);
       return;
     }
 
-    if (isCtrl && e.shiftKey && e.key.toLowerCase() === 'a') {
+    if (matchesShortcut(e, 'open_novus')) {
       e.preventDefault();
       if (activeProjectId()) {
         setActiveTab('novus');
@@ -80,44 +82,61 @@ export const AppShell: Component = () => {
       return;
     }
 
-    if (isCtrl && e.shiftKey && e.key.toLowerCase() === 'l') {
+    if (matchesShortcut(e, 'open_noven_lite')) {
       e.preventDefault();
       setIsNovenLiteOpen((prev) => !prev);
       return;
     }
 
-    if (isCtrl && e.shiftKey && e.key.toLowerCase() === 'n') {
+    if (matchesShortcut(e, 'open_quick_task')) {
       e.preventDefault();
       setIsQuickTaskOpen(true);
       return;
     }
 
-    if (isCtrl && !e.shiftKey && e.key.toLowerCase() === 'n') {
+    if (matchesShortcut(e, 'new_project')) {
       e.preventDefault();
       setIsCreateModalOpen(true);
       return;
     }
 
-    // Nawigacja widoków w projekcie (Alt+1..6)
-    if (e.altKey && activeProjectId()) {
-      if (e.key === '1') {
+    if (matchesShortcut(e, 'nav_home')) {
+      e.preventDefault();
+      setActiveProjectId(null);
+      return;
+    }
+
+    // Nawigacja widoków wewnątrz aktywnego projektu
+    if (activeProjectId()) {
+      if (matchesShortcut(e, 'nav_kanban')) {
         e.preventDefault();
         setActiveTab(taskSubView());
-      } else if (e.key === '2') {
+        return;
+      }
+      if (matchesShortcut(e, 'nav_sprints')) {
         e.preventDefault();
         setActiveTab('sprints');
-      } else if (e.key === '3') {
+        return;
+      }
+      if (matchesShortcut(e, 'nav_notes')) {
         e.preventDefault();
         setActiveTab('notes');
-      } else if (e.key === '4') {
+        return;
+      }
+      if (matchesShortcut(e, 'nav_charts')) {
         e.preventDefault();
         setActiveTab('charts');
-      } else if (e.key === '5') {
+        return;
+      }
+      if (matchesShortcut(e, 'nav_graph')) {
         e.preventDefault();
         setActiveTab('graph');
-      } else if (e.key === '6') {
+        return;
+      }
+      if (matchesShortcut(e, 'nav_table')) {
         e.preventDefault();
-        setActiveTab('novus');
+        setActiveTab('table');
+        return;
       }
     }
   };
@@ -276,6 +295,18 @@ export const AppShell: Component = () => {
                 setIsGlobalNovus(false);
                 setActiveProjectId(id);
               }}
+              onOpenTab={(projectId, tab) => {
+                setIsGlobalNovus(false);
+                setActiveProjectId(projectId);
+                setActiveTab(tab);
+              }}
+              onOpenNote={(projectId, noteId) => {
+                setIsGlobalNovus(false);
+                setActiveProjectId(projectId);
+                setSelectedNoteId(noteId);
+                setActiveTab('notes');
+              }}
+              onQuickTask={() => setIsQuickTaskOpen(true)}
               onEditProject={(p) => setEditingProject(p)}
               onProjectsChange={() => fetchProjects()}
               onOpenSettings={() => setIsSettingsOpen(true)}
@@ -345,6 +376,20 @@ export const AppShell: Component = () => {
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenNvtGuide={() => setIsNvtGuideOpen(true)}
         onOpenNovenLite={() => setIsNovenLiteOpen(true)}
+        onOpenShortcuts={() => setIsShortcutsModalOpen(true)}
+        onOpenSlashCommands={() => setIsSlashCommandsModalOpen(true)}
+      />
+
+      {/* Modal konfiguracji skrótów klawiszowych */}
+      <ShortcutSettingsModal
+        isOpen={isShortcutsModalOpen()}
+        onClose={() => setIsShortcutsModalOpen(false)}
+      />
+
+      {/* Modal konfiguracji komend slash (/) */}
+      <CustomSlashCommandsModal
+        isOpen={isSlashCommandsModalOpen()}
+        onClose={() => setIsSlashCommandsModalOpen(false)}
       />
 
       {/* Kontener powiadomień Toast */}

@@ -1,11 +1,15 @@
 use crate::api_server::auth;
 use crate::api_server::routes::{self, AppState};
+use crate::api_server::ws::NovenEvent;
 use crate::db::connection::Database;
 use std::net::SocketAddr;
 use tokio::net::TcpListener;
 use tower_http::cors::CorsLayer;
 
-pub async fn start_api_server(db: Database) -> Result<u16, Box<dyn std::error::Error + Send + Sync>> {
+pub async fn start_api_server(
+    db: Database,
+    app_handle: Option<tauri::AppHandle>,
+) -> Result<u16, Box<dyn std::error::Error + Send + Sync>> {
     let token = auth::get_or_create_api_token();
 
     // Próbujemy port 48901 (zgodnie z AGENTS.md), jeśli zajęty wybieramy dynamiczny port 0
@@ -17,10 +21,18 @@ pub async fn start_api_server(db: Database) -> Result<u16, Box<dyn std::error::E
     let local_addr = listener.local_addr()?;
     let port = local_addr.port();
     auth::save_api_port(port);
+    auth::start_heartbeat_loop();
 
     log::info!("Noven API Server uruchomiony na porcie: {}", port);
 
-    let state = AppState { db, token };
+    let (event_tx, _) = tokio::sync::broadcast::channel::<NovenEvent>(200);
+
+    let state = AppState {
+        db,
+        token,
+        app_handle,
+        event_tx,
+    };
     let app = routes::create_router(state).layer(CorsLayer::permissive());
 
     tokio::spawn(async move {

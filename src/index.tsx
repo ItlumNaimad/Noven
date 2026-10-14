@@ -2,6 +2,7 @@
 import { render } from 'solid-js/web';
 
 import './styles/global.css';
+import './styles/bento-cockpit.css';
 import App from './App';
 
 const root = document.getElementById('root');

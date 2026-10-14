@@ -1,20 +1,60 @@
+use crate::api_server::locks;
+use crate::api_server::ws::{ws_handler, NovenEvent};
 use crate::db::connection::Database;
-use crate::db::models::{Priority, Project, Task, Sprint};
+use crate::db::models::{Priority, Project, Sprint, Task};
 use crate::nvt_parser::{lexer::Lexer, parser::Parser, renderer::Renderer};
 use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
-    routing::{get, post, put},
+    routing::{delete, get, post},
     Json, Router,
 };
 use serde::Deserialize;
 use std::path::Path as FsPath;
+use tokio::sync::broadcast;
 
 #[derive(Clone)]
 pub struct AppState {
     pub db: Database,
     pub token: String,
+    pub app_handle: Option<tauri::AppHandle>,
+    pub event_tx: broadcast::Sender<NovenEvent>,
+}
+
+impl AppState {
+    pub fn emit_event(&self, event: NovenEvent) {
+        // 1. Nadawanie do wszystkich klientów WebSocket (CLI subagenci: Freebuff, Kimi, Qodex itp.)
+        let _ = self.event_tx.send(event.clone());
+
+        // 2. Emisja zdarzeń reaktywnych do desktopowego UI Tauri
+        if let Some(ref handle) = self.app_handle {
+            use tauri::Emitter;
+            let _ = handle.emit("noven-event", &event);
+            let _ = handle.emit(&format!("noven:{}", event.event_type), &event);
+
+            match event.event_type.as_str() {
+                "task.created" => {
+                    let _ = handle.emit("task-created", ());
+                }
+                "task.moved" => {
+                    let _ = handle.emit("task-moved", &event.payload);
+                }
+                "task.updated" => {
+                    let _ = handle.emit("task-updated", &event.payload);
+                }
+                "task.deleted" => {
+                    let _ = handle.emit("task-updated", &event.payload);
+                }
+                "note.created" | "note.updated" | "note.deleted" => {
+                    if let Some(nid) = event.payload.get("id").and_then(|v| v.as_str()) {
+                        let _ = handle.emit("note-updated", nid);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 fn check_auth(headers: &HeaderMap, expected_token: &str) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
@@ -39,16 +79,18 @@ fn check_auth(headers: &HeaderMap, expected_token: &str) -> Result<(), (StatusCo
 
 pub fn create_router(state: AppState) -> Router {
     Router::new()
+        // WebSocket Event Bus (AGENTS.md Section 5.6)
+        .route("/ws", get(ws_handler))
         // Status & Projects
         .route("/api/health", get(health_check))
         .route("/api/status", get(get_status))
         .route("/api/projects", get(list_projects).post(create_project))
-        .route("/api/projects/:pid", get(get_project))
+        .route("/api/projects/:pid", get(get_project).put(update_project).delete(delete_project))
         // Columns
         .route("/api/projects/:pid/columns", get(list_columns))
         // Tasks
         .route("/api/projects/:pid/tasks", get(list_tasks).post(create_task))
-        .route("/api/projects/:pid/tasks/:tid", put(update_task).delete(delete_task))
+        .route("/api/projects/:pid/tasks/:tid", get(get_task).put(update_task).delete(delete_task))
         .route("/api/projects/:pid/tasks/:tid/move", post(move_task))
         // Sprints
         .route("/api/projects/:pid/sprints", get(list_sprints).post(create_sprint))
@@ -65,6 +107,11 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/projects/:pid/notes/:nid", get(get_note).put(update_note).delete(delete_note))
         // Knowledge Graph
         .route("/api/projects/:pid/graph", get(get_graph))
+        .route("/api/graph", get(get_global_graph_handler))
+        // Multi-Agent Resource Locks (AGENTS.md Section 4.3)
+        .route("/api/locks", get(list_locks).post(acquire_lock_handler))
+        .route("/api/locks/*resource", delete(release_lock_path))
+        .route("/api/locks/release", post(release_lock_body))
         // Vault & Git Sync
         .route("/api/projects/:pid/vault/sync", post(sync_vault))
         .route("/api/git/status", get(git_status_handler))
@@ -143,6 +190,86 @@ async fn get_project(
 }
 
 #[derive(Deserialize)]
+struct UpdateProjectPayload {
+    name: Option<String>,
+    short_desc: Option<String>,
+    color: Option<String>,
+    cover_image: Option<String>,
+    project_dir: Option<String>,
+}
+
+async fn update_project(
+    State(state): State<AppState>,
+    Path(pid): Path<String>,
+    headers: HeaderMap,
+    Json(payload): Json<UpdateProjectPayload>,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    check_auth(&headers, &state.token)?;
+
+    let mut project = crate::db::projects::get_project(&state.db, &pid).map_err(|e| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+
+    if let Some(name) = payload.name {
+        project.name = name;
+    }
+    if let Some(desc) = payload.short_desc {
+        project.short_desc = desc;
+    }
+    if let Some(col) = payload.color {
+        project.color = col;
+    }
+    if payload.cover_image.is_some() {
+        project.cover_image = payload.cover_image;
+    }
+    if payload.project_dir.is_some() {
+        project.project_dir = payload.project_dir;
+    }
+    project.updated_at = chrono::Utc::now().to_rfc3339();
+
+    crate::db::projects::update_project(&state.db, project.clone()).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+
+    state.emit_event(NovenEvent::new(
+        "project.updated",
+        serde_json::to_value(&project).unwrap_or_default(),
+        "api",
+    ));
+
+    Ok(Json(project))
+}
+
+async fn delete_project(
+    State(state): State<AppState>,
+    Path(pid): Path<String>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    check_auth(&headers, &state.token)?;
+
+    crate::db::projects::delete_project(&state.db, &pid).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+
+    state.emit_event(NovenEvent::new(
+        "project.deleted",
+        serde_json::json!({ "project_id": pid }),
+        "api",
+    ));
+
+    Ok(Json(serde_json::json!({ "deleted": true, "project_id": pid })))
+}
+
+#[derive(Deserialize)]
 struct CreateProjectPayload {
     name: String,
     short_desc: Option<String>,
@@ -183,6 +310,12 @@ async fn create_project(
         )
     })?;
     let _ = crate::db::columns::create_default_columns(&state.db, &project.id);
+
+    state.emit_event(NovenEvent::new(
+        "project.created",
+        serde_json::to_value(&project).unwrap_or_default(),
+        "api",
+    ));
 
     Ok((StatusCode::CREATED, Json(project)))
 }
@@ -272,6 +405,7 @@ async fn create_task(
         assignee_id: None,
     };
 
+    let source = task.source.clone();
     let created = crate::db::tasks::create_task(&state.db, task).map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -279,7 +413,30 @@ async fn create_task(
         )
     })?;
 
+    state.emit_event(NovenEvent::new(
+        "task.created",
+        serde_json::to_value(&created).unwrap_or_default(),
+        &source,
+    ));
+
     Ok((StatusCode::CREATED, Json(created)))
+}
+
+async fn get_task(
+    State(state): State<AppState>,
+    Path((_pid, tid)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    check_auth(&headers, &state.token)?;
+
+    let task = crate::db::tasks::get_task(&state.db, &tid).map_err(|e| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+
+    Ok(Json(task))
 }
 
 #[derive(Deserialize)]
@@ -291,6 +448,7 @@ struct UpdateTaskPayload {
     due_date: Option<String>,
     column_id: Option<String>,
     sprint_id: Option<String>,
+    source: Option<String>,
 }
 
 async fn update_task(
@@ -344,12 +502,19 @@ async fn update_task(
         )
     })?;
 
+    let source = payload.source.unwrap_or_else(|| "api".to_string());
+    state.emit_event(NovenEvent::new(
+        "task.updated",
+        serde_json::to_value(&task).unwrap_or_default(),
+        &source,
+    ));
+
     Ok(Json(task))
 }
 
 async fn delete_task(
     State(state): State<AppState>,
-    Path((_pid, tid)): Path<(String, String)>,
+    Path((pid, tid)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
     check_auth(&headers, &state.token)?;
@@ -360,6 +525,12 @@ async fn delete_task(
             Json(serde_json::json!({ "error": e.to_string() })),
         )
     })?;
+
+    state.emit_event(NovenEvent::new(
+        "task.deleted",
+        serde_json::json!({ "id": tid, "project_id": pid }),
+        "api",
+    ));
 
     Ok(Json(serde_json::json!({ "deleted": true, "task_id": tid })))
 }
@@ -392,6 +563,12 @@ async fn move_task(
             Json(serde_json::json!({ "error": e.to_string() })),
         )
     })?;
+
+    state.emit_event(NovenEvent::new(
+        "task.moved",
+        serde_json::to_value(&moved).unwrap_or_default(),
+        &source,
+    ));
 
     Ok(Json(moved))
 }
@@ -450,6 +627,12 @@ async fn create_sprint(
         )
     })?;
 
+    state.emit_event(NovenEvent::new(
+        "sprint.created",
+        serde_json::to_value(&sprint).unwrap_or_default(),
+        "api",
+    ));
+
     Ok((StatusCode::CREATED, Json(sprint)))
 }
 
@@ -484,6 +667,12 @@ async fn start_sprint(
         )
     })?;
 
+    state.emit_event(NovenEvent::new(
+        "sprint.started",
+        serde_json::json!({ "sprint_id": sid, "project_id": pid }),
+        "api",
+    ));
+
     Ok(Json(serde_json::json!({ "started": true, "sprint_id": sid })))
 }
 
@@ -501,12 +690,18 @@ async fn end_sprint(
         )
     })?;
 
+    state.emit_event(NovenEvent::new(
+        "sprint.ended",
+        serde_json::json!({ "sprint_id": sid, "project_id": pid }),
+        "api",
+    ));
+
     Ok(Json(serde_json::json!({ "ended": true, "sprint_id": sid })))
 }
 
 async fn assign_task_to_sprint(
     State(state): State<AppState>,
-    Path((_pid, sid, tid)): Path<(String, String, String)>,
+    Path((pid, sid, tid)): Path<(String, String, String)>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
     check_auth(&headers, &state.token)?;
@@ -518,6 +713,12 @@ async fn assign_task_to_sprint(
             Json(serde_json::json!({ "error": e.to_string() })),
         )
     })?;
+
+    state.emit_event(NovenEvent::new(
+        "task.updated",
+        serde_json::json!({ "task_id": tid, "sprint_id": sid, "project_id": pid }),
+        "api",
+    ));
 
     Ok(Json(serde_json::json!({ "assigned": true, "task_id": tid, "sprint_id": sid })))
 }
@@ -633,6 +834,13 @@ async fn create_note(
             Json(serde_json::json!({ "error": e.to_string() })),
         )
     })?;
+    drop(conn);
+
+    state.emit_event(NovenEvent::new(
+        "note.created",
+        serde_json::to_value(&note).unwrap_or_default(),
+        "api",
+    ));
 
     Ok((StatusCode::CREATED, Json(note)))
 }
@@ -663,13 +871,20 @@ async fn update_note(
             Json(serde_json::json!({ "error": e.to_string() })),
         )
     })?;
+    drop(conn);
+
+    state.emit_event(NovenEvent::new(
+        "note.updated",
+        serde_json::to_value(&updated).unwrap_or_default(),
+        "api",
+    ));
 
     Ok(Json(updated))
 }
 
 async fn delete_note(
     State(state): State<AppState>,
-    Path((_pid, nid)): Path<(String, String)>,
+    Path((pid, nid)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
     check_auth(&headers, &state.token)?;
@@ -681,6 +896,13 @@ async fn delete_note(
             Json(serde_json::json!({ "error": e.to_string() })),
         )
     })?;
+    drop(conn);
+
+    state.emit_event(NovenEvent::new(
+        "note.deleted",
+        serde_json::json!({ "id": nid, "project_id": pid }),
+        "api",
+    ));
 
     Ok(Json(serde_json::json!({ "deleted": true, "note_id": nid })))
 }
@@ -785,4 +1007,132 @@ async fn parse_nvt(
         "html": html,
         "ast": ast
     }))
+}
+
+// Global Knowledge Graph (AGENTS.md Section 5.2)
+async fn get_global_graph_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    check_auth(&headers, &state.token)?;
+
+    let graph = crate::db::graph::get_global_graph(&state.db).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+
+    Ok(Json(graph))
+}
+
+// Multi-Agent Resource Locks (AGENTS.md Section 4.3)
+async fn list_locks(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    check_auth(&headers, &state.token)?;
+    let active = locks::list_active_locks();
+    Ok(Json(active))
+}
+
+#[derive(Deserialize)]
+struct AcquireLockPayload {
+    resource: String,
+    locked_by: String,
+    ttl_seconds: Option<u64>,
+    #[serde(default)]
+    force: bool,
+}
+
+async fn acquire_lock_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<AcquireLockPayload>,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    check_auth(&headers, &state.token)?;
+
+    match locks::acquire_lock(&payload.resource, &payload.locked_by, payload.ttl_seconds, payload.force) {
+        Ok(entry) => {
+            state.emit_event(NovenEvent::new(
+                "lock.acquired",
+                serde_json::to_value(&entry).unwrap_or_default(),
+                &payload.locked_by,
+            ));
+            Ok((StatusCode::CREATED, Json(serde_json::to_value(&entry).unwrap_or_default())))
+        }
+        Err(err) => Err((
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": "Conflict",
+                "message": err
+            })),
+        )),
+    }
+}
+
+#[derive(Deserialize)]
+struct ReleaseLockPayload {
+    resource: String,
+    locked_by: Option<String>,
+    #[serde(default)]
+    force: bool,
+}
+
+async fn release_lock_body(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<ReleaseLockPayload>,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    check_auth(&headers, &state.token)?;
+
+    match locks::release_lock(&payload.resource, payload.locked_by.as_deref(), payload.force) {
+        Ok(released) => {
+            state.emit_event(NovenEvent::new(
+                "lock.released",
+                serde_json::json!({
+                    "resource": payload.resource,
+                    "released": released,
+                }),
+                payload.locked_by.as_deref().unwrap_or("api"),
+            ));
+            Ok(Json(serde_json::json!({ "success": true, "released": released })))
+        }
+        Err(err) => Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "error": "Forbidden",
+                "message": err
+            })),
+        )),
+    }
+}
+
+async fn release_lock_path(
+    State(state): State<AppState>,
+    Path(resource): Path<String>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    check_auth(&headers, &state.token)?;
+
+    match locks::release_lock(&resource, None, true) {
+        Ok(released) => {
+            state.emit_event(NovenEvent::new(
+                "lock.released",
+                serde_json::json!({
+                    "resource": resource,
+                    "released": released,
+                }),
+                "api",
+            ));
+            Ok(Json(serde_json::json!({ "success": true, "released": released })))
+        }
+        Err(err) => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({
+                "error": "InternalServerError",
+                "message": err
+            })),
+        )),
+    }
 }

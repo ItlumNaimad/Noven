@@ -23,6 +23,12 @@ pub fn list_notes(db: State<'_, Database>, project_id: String) -> Result<Vec<Not
 }
 
 #[tauri::command]
+pub fn list_all_notes(db: State<'_, Database>, limit: Option<u32>) -> Result<Vec<Note>, String> {
+    let conn = db.writer.lock().map_err(|e| e.to_string())?;
+    notes::list_all_notes(&conn, limit.unwrap_or(20)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn get_note(db: State<'_, Database>, note_id: String) -> Result<Note, String> {
     let conn = db.writer.lock().map_err(|e| e.to_string())?;
     notes::get_note(&conn, &note_id).map_err(|e| e.to_string())

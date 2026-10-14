@@ -1,0 +1,1227 @@
+/* ==========================================================================
+   NOVEN — QUANTUM BENTO COCKPIT & CANVAS COMPLETE VANILLA CSS
+   ========================================================================== */
+
+/* Podstawowy kontener ekranu głównego */
+.home-cockpit-container {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #09090d;
+  color: #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+}
+
+/* Winieta brzegowa z promieniowym gradientem (z-index 2 - zawsze ZA zawartością kokpitu) */
+.screen-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at center, transparent 65%, rgba(9, 9, 13, 0.35) 100%);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Cyber siatka linii pomocniczych w tle (z-index 3 - zawsze ZA zawartością kokpitu) */
+.cyber-grid-overlay {
+  position: absolute;
+  inset: 0;
+  background-size: 40px 40px;
+  background-image: 
+    linear-gradient(to right, rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* Płynny pulsujący punkt indykatora statusu */
+@keyframes bento-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.9); }
+}
+
+.pulse-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: #10b981;
+  box-shadow: 0 0 10px #10b981;
+  animation: bento-pulse 2.2s infinite ease-in-out;
+}
+
+/* ==========================================================================
+   GÓRNY SZKLANY DOK / NAWIGACJA
+   ========================================================================== */
+
+.bento-top-dock-container {
+  position: relative;
+  z-index: 40;
+  padding: 14px 24px 8px 24px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.bento-dock-bar {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 18px;
+  background: rgba(15, 15, 25, 0.88);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  box-shadow: 0 10px 35px rgba(0, 0, 0, 0.7), 0 0 25px rgba(99, 102, 241, 0.18);
+  gap: 6px;
+}
+
+.bento-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 500;
+  font-family: 'Inter', sans-serif;
+  color: #94a3b8;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  white-space: nowrap;
+}
+
+.bento-dock-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.bento-dock-btn.active {
+  color: #ffffff;
+  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
+  border-color: rgba(129, 140, 248, 0.5);
+  box-shadow: 0 4px 16px rgba(79, 70, 229, 0.4);
+}
+
+.bento-dock-btn.active .dot-indicator {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 8px #38bdf8;
+}
+
+.bento-badge-count {
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-family: 'JetBrains Mono', monospace;
+  background: rgba(99, 102, 241, 0.25);
+  color: #c0c1ff;
+  border: 1px solid rgba(99, 102, 241, 0.3);
+}
+
+.bento-dock-select {
+  background: #141424;
+  color: #38bdf8;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  padding: 7px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.bento-dock-select:hover,
+.bento-dock-select:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.3);
+}
+
+.bento-dock-divider {
+  width: 1px;
+  height: 22px;
+  background: rgba(255, 255, 255, 0.12);
+  margin: 0 4px;
+}
+
+/* ==========================================================================
+   DROPDOWN DODAWANIA PANELI (ADD PANEL DRAWER)
+   ========================================================================== */
+
+.bento-add-drawer {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  width: 480px;
+  background: rgba(15, 15, 26, 0.96);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  border: 1px solid rgba(99, 102, 241, 0.45);
+  border-radius: 18px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.9), 0 0 35px rgba(99, 102, 241, 0.25);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: bento-pop 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes bento-pop {
+  from { opacity: 0; transform: translate(-50%, -8px) scale(0.97); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+.bento-add-drawer-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.bento-add-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  transition: all 0.2s;
+  cursor: pointer;
+}
+
+.bento-add-item:hover {
+  background: rgba(99, 102, 241, 0.12);
+  border-color: rgba(99, 102, 241, 0.4);
+}
+
+.bento-add-btn {
+  padding: 5px 12px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all 0.2s;
+}
+
+.bento-add-btn.enabled {
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+.bento-add-btn.disabled {
+  background: rgba(99, 102, 241, 0.2);
+  color: #c0c1ff;
+  border-color: rgba(99, 102, 241, 0.4);
+}
+
+.bento-add-btn.disabled:hover {
+  background: #4f46e5;
+  color: #ffffff;
+}
+
+/* ==========================================================================
+   RESPONSYWNA SIATKA BENTO (12 KOLUMN)
+   ========================================================================== */
+
+.bento-main-viewport {
+  position: relative;
+  z-index: 10;
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 24px 32px 24px;
+}
+
+.bento-grid {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 18px;
+  max-width: 1600px;
+  margin: 0 auto;
+  align-items: start;
+}
+
+@media (max-width: 1200px) {
+  .bento-grid {
+    grid-template-columns: repeat(6, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .bento-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Kolumny */
+.col-span-12 { grid-column: span 12 / span 12; }
+.col-span-8  { grid-column: span 8 / span 8; }
+.col-span-6  { grid-column: span 6 / span 6; }
+.col-span-4  { grid-column: span 4 / span 4; }
+.col-span-3  { grid-column: span 3 / span 3; }
+
+@media (max-width: 1200px) {
+  .col-span-4, .col-span-3 { grid-column: span 3 / span 3; }
+  .col-span-8, .col-span-6 { grid-column: span 6 / span 6; }
+}
+
+@media (max-width: 768px) {
+  .col-span-12, .col-span-8, .col-span-6, .col-span-4, .col-span-3 {
+    grid-column: span 1 / span 1 !important;
+  }
+}
+
+/* ==========================================================================
+   KARTY BENTO (SZKLANY MODERNIZM)
+   ========================================================================== */
+
+.bento-card {
+  background: rgba(14, 14, 24, 0.86);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  transition: border-color 0.25s, box-shadow 0.25s, transform 0.25s;
+  min-height: 240px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55);
+}
+
+.bento-card:hover {
+  transform: translateY(-2px);
+}
+
+.bento-card.collapsed {
+  min-height: auto !important;
+}
+
+/* Motywy kart */
+.bento-card.theme-amber {
+  border-top: 2px solid rgba(245, 158, 11, 0.5);
+}
+.bento-card.theme-amber:hover {
+  border-color: rgba(245, 158, 11, 0.5);
+  box-shadow: 0 16px 45px rgba(0, 0, 0, 0.75), 0 0 25px rgba(245, 158, 11, 0.22);
+}
+
+.bento-card.theme-indigo {
+  border-top: 2px solid rgba(99, 102, 241, 0.5);
+}
+.bento-card.theme-indigo:hover {
+  border-color: rgba(99, 102, 241, 0.5);
+  box-shadow: 0 16px 45px rgba(0, 0, 0, 0.75), 0 0 25px rgba(99, 102, 241, 0.22);
+}
+
+.bento-card.theme-cyan {
+  border-top: 2px solid rgba(56, 189, 248, 0.5);
+}
+.bento-card.theme-cyan:hover {
+  border-color: rgba(56, 189, 248, 0.5);
+  box-shadow: 0 16px 45px rgba(0, 0, 0, 0.75), 0 0 25px rgba(56, 189, 248, 0.22);
+}
+
+.bento-card.theme-emerald {
+  border-top: 2px solid rgba(16, 185, 129, 0.5);
+}
+.bento-card.theme-emerald:hover {
+  border-color: rgba(16, 185, 129, 0.5);
+  box-shadow: 0 16px 45px rgba(0, 0, 0, 0.75), 0 0 25px rgba(16, 185, 129, 0.22);
+}
+
+.bento-card.theme-purple {
+  border-top: 2px solid rgba(168, 85, 247, 0.5);
+}
+.bento-card.theme-purple:hover {
+  border-color: rgba(168, 85, 247, 0.5);
+  box-shadow: 0 16px 45px rgba(0, 0, 0, 0.75), 0 0 25px rgba(168, 85, 247, 0.22);
+}
+
+/* Nagłówek karty */
+.bento-card-header {
+  padding: 14px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: grab;
+  user-select: none;
+}
+
+.bento-card-wrapper.canvas-mode.is-dragging .bento-card-header {
+  cursor: grabbing !important;
+}
+
+.bento-header-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.bento-header-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.bento-header-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.bento-header-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.bento-header-subtitle {
+  font-size: 11px;
+  font-family: 'JetBrains Mono', monospace;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Kontrolki okna w prawym górnym rogu */
+.bento-card-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.bento-control-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748b;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.bento-control-btn:hover {
+  color: #e2e8f0;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.bento-control-btn.close:hover {
+  color: #f87171;
+  background: rgba(239, 68, 68, 0.18);
+}
+
+/* Ciało i stopka karty */
+.bento-card-body {
+  padding: 16px 18px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.bento-card-footer {
+  padding: 10px 18px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-family: 'JetBrains Mono', monospace;
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   WIDŻET: ISKRA (SPRINT HUB)
+   ========================================================================== */
+
+.bento-countdown-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 12px;
+  padding: 12px 16px;
+}
+
+.bento-countdown-digits {
+  font-size: 20px;
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  color: #fcd34d;
+  letter-spacing: -0.02em;
+}
+
+/* Animacja pulsującego płomienia Iskry */
+@keyframes iskra-flame-breathe {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 10px rgba(245, 158, 11, 0.35), inset 0 0 6px rgba(245, 158, 11, 0.2);
+    filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.6));
+  }
+  50% {
+    transform: scale(1.1);
+    box-shadow: 0 0 24px rgba(245, 158, 11, 0.8), inset 0 0 12px rgba(245, 158, 11, 0.45);
+    filter: drop-shadow(0 0 12px rgba(251, 191, 36, 0.95));
+  }
+}
+
+.iskra-flame-icon {
+  animation: iskra-flame-breathe 2.6s infinite ease-in-out;
+}
+
+/* Animacja przelatującej smugi światła na pasku postępu */
+@keyframes iskra-shimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(250%); }
+}
+
+.bento-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.8);
+  overflow: hidden;
+  padding: 1px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.bento-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #d97706 0%, #f59e0b 55%, #fef08a 100%);
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.6);
+  transition: width 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+  position: relative;
+  overflow: hidden;
+}
+
+.bento-progress-fill::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 50%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.5), transparent);
+  animation: iskra-shimmer 2.2s infinite ease-in-out;
+}
+
+/* Animacja radaru dla aktualnego punktu spalania */
+@keyframes iskra-radar-ping {
+  0% { r: 4px; opacity: 0.95; stroke-width: 1.5; }
+  100% { r: 16px; opacity: 0; stroke-width: 0.5; }
+}
+
+.iskra-radar-pulse {
+  animation: iskra-radar-ping 2.2s cubic-bezier(0, 0, 0.2, 1) infinite;
+  transform-origin: center;
+}
+
+.bento-burndown-box {
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  border-radius: 12px;
+  padding: 10px 14px;
+}
+
+/* ==========================================================================
+   WIDŻET: ATOMY ZADAŃ
+   ========================================================================== */
+
+.bento-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.bento-task-row {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bento-task-row:hover {
+  background: rgba(20, 20, 36, 0.95);
+  border-color: rgba(99, 102, 241, 0.4);
+  transform: translateX(2px);
+}
+
+.bento-task-checkbox {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  accent-color: #6366f1;
+  cursor: pointer;
+  margin-top: 2px;
+}
+
+.bento-task-title {
+  font-size: 12px;
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 500;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bento-task-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 10px;
+  font-family: 'JetBrains Mono', monospace;
+  color: #94a3b8;
+}
+
+/* ==========================================================================
+   WIDŻET: KRYSTALIZACJA (.NVT)
+   ========================================================================== */
+
+.bento-note-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  transition: all 0.2s;
+  cursor: pointer;
+}
+
+.bento-note-row:hover {
+  background: rgba(18, 27, 38, 0.95);
+  border-color: rgba(56, 189, 248, 0.4);
+}
+
+/* ==========================================================================
+   WIDŻET: KATALIZATOR (PROJEKTY)
+   ========================================================================== */
+
+.bento-projects-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.bento-project-tile {
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bento-project-tile:hover {
+  background: rgba(20, 20, 36, 0.95);
+  border-color: rgba(56, 189, 248, 0.4);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.7);
+}
+
+/* ==========================================================================
+   WIDŻET: PRYZMAT (TELEMETRIA)
+   ========================================================================== */
+
+.bento-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.bento-metric-tile {
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bento-metric-tile .label {
+  font-size: 9px;
+  font-family: 'JetBrains Mono', monospace;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.bento-metric-tile .value {
+  font-size: 15px;
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.bento-metric-tile .sub {
+  font-size: 9px;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+/* ==========================================================================
+   PRZYCISKI AKCJI I BADGE
+   ========================================================================== */
+
+.bento-action-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.bento-badge {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  text-transform: uppercase;
+  border: 1px solid transparent;
+}
+
+.bento-badge.critical {
+  background: rgba(244, 63, 94, 0.15);
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.3);
+}
+
+.bento-badge.high {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.bento-badge.normal {
+  background: rgba(99, 102, 241, 0.15);
+  color: #c0c1ff;
+  border-color: rgba(99, 102, 241, 0.3);
+}
+
+.bento-badge.amber {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.bento-badge.cyan {
+  background: rgba(56, 189, 248, 0.15);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.3);
+}
+
+.bento-badge.emerald {
+  background: rgba(16, 185, 129, 0.15);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+.bento-badge.purple {
+  background: rgba(168, 85, 247, 0.15);
+  color: #d8b4fe;
+  border-color: rgba(168, 85, 247, 0.3);
+}
+
+/* Warianty przycisków akcji */
+.bento-action-btn.amber {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+.bento-action-btn.amber:hover {
+  background: rgba(245, 158, 11, 0.28);
+  color: #ffffff;
+  border-color: rgba(245, 158, 11, 0.65);
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.35);
+}
+
+.bento-action-btn.indigo {
+  background: rgba(99, 102, 241, 0.18);
+  color: #c0c1ff;
+  border-color: rgba(99, 102, 241, 0.35);
+}
+.bento-action-btn.indigo:hover {
+  background: rgba(99, 102, 241, 0.32);
+  color: #ffffff;
+  border-color: rgba(99, 102, 241, 0.7);
+  box-shadow: 0 0 16px rgba(99, 102, 241, 0.35);
+}
+
+.bento-action-btn.cyan {
+  background: rgba(56, 189, 248, 0.15);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.35);
+}
+.bento-action-btn.cyan:hover {
+  background: rgba(56, 189, 248, 0.28);
+  color: #ffffff;
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);
+}
+
+.bento-action-btn.emerald {
+  background: rgba(16, 185, 129, 0.15);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+.bento-action-btn.emerald:hover {
+  background: rgba(16, 185, 129, 0.28);
+  color: #ffffff;
+  border-color: rgba(16, 185, 129, 0.65);
+  box-shadow: 0 0 16px rgba(16, 185, 129, 0.35);
+}
+
+.bento-action-btn.purple {
+  background: rgba(168, 85, 247, 0.15);
+  color: #d8b4fe;
+  border-color: rgba(168, 85, 247, 0.35);
+}
+.bento-action-btn.purple:hover {
+  background: rgba(168, 85, 247, 0.28);
+  color: #ffffff;
+  border-color: rgba(168, 85, 247, 0.65);
+  box-shadow: 0 0 16px rgba(168, 85, 247, 0.35);
+}
+
+/* Formatki, inputy i przyciski uniwersalne */
+.bento-input {
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-family: 'JetBrains Mono', monospace;
+  color: #f1f5f9;
+  outline: none;
+  transition: all 0.2s;
+  box-sizing: border-box;
+}
+
+.bento-input:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.25);
+  background: rgba(10, 10, 20, 0.8);
+}
+
+.bento-select {
+  background: #141424;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-family: 'JetBrains Mono', monospace;
+  color: #38bdf8;
+  outline: none;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.bento-select:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.3);
+}
+
+.bento-primary-btn {
+  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
+  color: #ffffff;
+  border: 1px solid rgba(99, 102, 241, 0.5);
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: 'Inter', sans-serif;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.bento-primary-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 18px rgba(99, 102, 241, 0.45);
+}
+
+.bento-secondary-btn {
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 12px;
+  font-family: 'Inter', sans-serif;
+  cursor: pointer;
+  transition: all 0.2s;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.bento-secondary-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+/* ==========================================================================
+   MODAL DOSTOSOWYWANIA BENTO COCKPIT
+   ========================================================================== */
+
+.bento-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 5, 10, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  animation: bento-fade-in 0.2s ease;
+}
+
+@keyframes bento-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.bento-modal-window {
+  background: #0d0d18;
+  border: 1px solid rgba(99, 102, 241, 0.45);
+  border-radius: 20px;
+  box-shadow: 0 25px 70px rgba(0, 0, 0, 0.9), 0 0 45px rgba(99, 102, 241, 0.25);
+  width: 100%;
+  max-width: 680px;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: bento-scale-in 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes bento-scale-in {
+  from { opacity: 0; transform: scale(0.96) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.bento-modal-header {
+  padding: 16px 22px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.bento-modal-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 0 22px;
+  background: rgba(0, 0, 0, 0.4);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.bento-modal-tab-btn {
+  padding: 10px 14px;
+  font-size: 12px;
+  font-family: 'JetBrains Mono', monospace;
+  color: #94a3b8;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  transition: all 0.2s;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bento-modal-tab-btn.active {
+  color: #38bdf8;
+  border-bottom-color: #38bdf8;
+  font-weight: 600;
+}
+
+.bento-modal-body {
+  padding: 22px;
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.bento-modal-footer {
+  padding: 14px 22px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+/* ==========================================================================
+   KLASY POMOCNICZE UKŁADU (BEZ TAILWINDA)
+   ========================================================================== */
+
+.bento-flex-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.bento-flex-col {
+  display: flex;
+  flex-direction: column;
+}
+
+.bento-flex-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.bento-flex-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bento-gap-1 { gap: 4px; }
+.bento-gap-2 { gap: 8px; }
+.bento-gap-3 { gap: 12px; }
+.bento-gap-4 { gap: 16px; }
+
+.bento-text-muted {
+  color: #94a3b8;
+  font-size: 11px;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.bento-text-title {
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: 'Inter', sans-serif;
+}
+
+/* ==========================================================================
+   DOLNY PASEK STATUSU TELEMETRII
+   ========================================================================== */
+
+.bento-status-bar {
+  height: 32px;
+  background: rgba(9, 9, 13, 0.94);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-family: 'JetBrains Mono', monospace;
+  color: #94a3b8;
+  flex-shrink: 0;
+  z-index: 30;
+}
+
+/* ==========================================================================
+   CANVAS SYSTEM: SWOBODNE ROZMIESZCZANIE I SKALOWANIE OKIEN
+   ========================================================================== */
+
+.bento-canvas-viewport {
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  overflow: auto;
+  box-sizing: border-box;
+}
+
+.bento-canvas-artboard {
+  position: relative;
+  min-width: 1780px;
+  min-height: 1280px;
+  width: max-content;
+  height: max-content;
+  padding: 24px 32px 64px 32px;
+  box-sizing: border-box;
+}
+
+.bento-card-wrapper {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.bento-card-wrapper.canvas-mode {
+  position: absolute;
+  box-sizing: border-box;
+  touch-action: none;
+  will-change: transform, left, top;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.bento-card-wrapper.canvas-mode > .bento-card {
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  transform: none !important; /* Wyłączamy podskakiwanie translateY w trybie kanwy */
+}
+
+/* Kiedy trwa przeciąganie lub skalowanie - absolutny zakaz transition i blokada zaznaczania tekstu */
+.bento-card-wrapper.canvas-mode.is-dragging,
+.bento-card-wrapper.canvas-mode.is-resizing,
+.bento-card-wrapper.canvas-mode.is-dragging *,
+.bento-card-wrapper.canvas-mode.is-resizing * {
+  transition: none !important;
+  user-select: none !important;
+}
+
+.bento-card-wrapper.canvas-mode.is-dragging {
+  cursor: grabbing !important;
+  z-index: 1000 !important;
+}
+
+.bento-card-wrapper.canvas-mode.is-dragging > .bento-card {
+  cursor: grabbing !important;
+  box-shadow: 0 32px 85px rgba(0, 0, 0, 0.95), 0 0 50px rgba(99, 102, 241, 0.65) !important;
+  border-color: rgba(99, 102, 241, 0.95) !important;
+  opacity: 0.98;
+}
+
+.bento-card-wrapper.canvas-mode.is-resizing > .bento-card {
+  box-shadow: 0 24px 65px rgba(0, 0, 0, 0.88), 0 0 35px rgba(56, 189, 248, 0.6) !important;
+  border-color: rgba(56, 189, 248, 0.9) !important;
+}
+
+/* Uchwyty zmiany rozmiaru */
+.bento-resize-corner {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 20px;
+  height: 20px;
+  cursor: nwse-resize;
+  z-index: 25;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 4px;
+  color: #64748b;
+  transition: color 0.15s, transform 0.15s;
+  user-select: none;
+}
+
+.bento-resize-corner:hover {
+  color: #38bdf8;
+  transform: scale(1.15);
+}
+
+.bento-resize-edge-r {
+  position: absolute;
+  right: -3px;
+  top: 8px;
+  bottom: 16px;
+  width: 8px;
+  cursor: ew-resize;
+  z-index: 20;
+}
+
+.bento-resize-edge-b {
+  position: absolute;
+  bottom: -3px;
+  left: 8px;
+  right: 16px;
+  height: 8px;
+  cursor: ns-resize;
+  z-index: 20;
+}
+
+/* Pływający wskaźnik pozycji/rozmiaru */
+.bento-geometry-hud {
+  position: absolute;
+  top: -28px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(15, 15, 25, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.7), 0 0 12px rgba(56, 189, 248, 0.25);
+  color: #38bdf8;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 6px;
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 35;
+  animation: bento-fade-in 0.15s ease;
+}

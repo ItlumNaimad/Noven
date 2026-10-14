@@ -180,29 +180,58 @@ pub fn move_task(db: &Database, task_id: &str, new_column_id: &str, new_sort_ord
         params![new_column_id, new_sort_order, source, updated_at, completed_at, task_id],
     )?;
 
-    // Synchronizacja NVT: Jeśli zadanie jest powiązane z notatką, aktualizujemy checkbox w notatce
+    // Synchronizacja NVT: Pobieramy projekt tego zadania
+    let project_id_res: Result<String, _> = conn.query_row(
+        "SELECT project_id FROM tasks WHERE id = ?1 OR short_id = ?1",
+        [task_id],
+        |row| row.get(0)
+    );
+
     let nvt_link: Result<(Option<String>, Option<String>), _> = conn.query_row(
         "SELECT nvt_source_id, nvt_checkbox_id FROM tasks WHERE id = ?1 OR short_id = ?1",
         [task_id],
         |row| Ok((row.get(0)?, row.get(1)?))
     );
 
-    if let Ok((Some(note_id), _)) = nvt_link {
-        let note_content_res: Result<String, _> = conn.query_row(
-            "SELECT content FROM notes WHERE id = ?1",
-            [&note_id],
-            |row| row.get(0)
-        );
+    let mut notes_to_check: Vec<(String, String)> = Vec::new();
 
-        if let Ok(content) = note_content_res {
-            let updated_content = sync_checkbox_in_note_text(&content, task_id, is_done);
-            if updated_content != content {
-                let hash = format!("{:x}", md5::compute(&updated_content));
-                let _ = conn.execute(
-                    "UPDATE notes SET content = ?1, content_hash = ?2, updated_at = datetime('now') WHERE id = ?3",
-                    params![updated_content, hash, note_id],
-                );
+    if let Ok((Some(ref note_id), _)) = nvt_link {
+        if let Ok(content) = conn.query_row(
+            "SELECT content FROM notes WHERE id = ?1",
+            [note_id],
+            |row| row.get::<_, String>(0)
+        ) {
+            notes_to_check.push((note_id.clone(), content));
+        }
+    }
+
+    if let Ok(ref proj_id) = project_id_res {
+        let short_id = if task_id.len() >= 4 { &task_id[0..4] } else { task_id };
+        let pattern1 = format!("%id={task_id}%");
+        let pattern2 = format!("%id={short_id}%");
+        if let Ok(mut note_stmt) = conn.prepare(
+            "SELECT id, content FROM notes WHERE project_id = ?1 AND (content LIKE ?2 OR content LIKE ?3)"
+        ) {
+            if let Ok(rows) = note_stmt.query_map(params![proj_id, pattern1, pattern2], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            }) {
+                for r in rows.flatten() {
+                    if !notes_to_check.iter().any(|(nid, _)| nid == &r.0) {
+                        notes_to_check.push(r);
+                    }
+                }
             }
+        }
+    }
+
+    for (note_id, content) in notes_to_check {
+        let updated_content = sync_checkbox_in_note_text(&content, task_id, is_done);
+        if updated_content != content {
+            let hash = format!("{:x}", md5::compute(&updated_content));
+            let _ = conn.execute(
+                "UPDATE notes SET content = ?1, content_hash = ?2, updated_at = datetime('now') WHERE id = ?3",
+                params![updated_content, hash, note_id],
+            );
         }
     }
 
@@ -273,21 +302,25 @@ fn sync_checkbox_in_note_text(content: &str, task_id: &str, is_done: bool) -> St
         );
 
         if is_match {
-            let mut updated_line = line.to_string();
+            let indent_len = line.len() - line.trim_start().len();
+            let indent = &line[..indent_len];
+            let trimmed = &line[indent_len..];
+
+            let mut updated_trimmed = trimmed.to_string();
             if is_done {
-                if updated_line.starts_with("+[]") {
-                    updated_line = format!("+[x]{}", &updated_line[3..]);
-                } else if updated_line.starts_with("+[ ]") {
-                    updated_line = format!("+[x]{}", &updated_line[4..]);
-                } else if updated_line.starts_with("+[~]") {
-                    updated_line = format!("+[x]{}", &updated_line[3..]);
+                if trimmed.starts_with("+[]") {
+                    updated_trimmed = format!("+[x]{}", &trimmed[3..]);
+                } else if trimmed.starts_with("+[ ]") {
+                    updated_trimmed = format!("+[x]{}", &trimmed[4..]);
+                } else if trimmed.starts_with("+[~]") || trimmed.starts_with("+[/]") {
+                    updated_trimmed = format!("+[x]{}", &trimmed[4..]);
                 }
             } else {
-                if updated_line.starts_with("+[x]") || updated_line.starts_with("+[X]") {
-                    updated_line = format!("+[]{}", &updated_line[4..]);
+                if trimmed.starts_with("+[x]") || trimmed.starts_with("+[X]") {
+                    updated_trimmed = format!("+[]{}", &trimmed[4..]);
                 }
             }
-            lines.push(updated_line);
+            lines.push(format!("{}{}", indent, updated_trimmed));
         } else {
             lines.push(line.to_string());
         }

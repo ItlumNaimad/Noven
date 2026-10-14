@@ -1,5 +1,6 @@
-import { type Component, createSignal, createEffect, onMount, For } from 'solid-js';
+import { type Component, createSignal, createEffect, onMount, onCleanup, For } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import type { Task, KanbanColumn } from '../../types/kanban';
 import { KanbanColumnView } from './KanbanColumn';
 import { KanbanHeader } from './KanbanHeader';
@@ -41,8 +42,51 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
     }
   });
 
-  onMount(() => {
+  onMount(async () => {
     loadTeamMembers();
+
+    let unlistenMoved: (() => void) | undefined;
+    let unlistenUpdated: (() => void) | undefined;
+
+    try {
+      unlistenMoved = await listen('task-moved', (event: any) => {
+        const movedTask: any = event.payload;
+        if (movedTask && movedTask.project_id === props.projectId) {
+          setTasks((prev) => {
+            const idx = prev.findIndex((t) => t.id === movedTask.id || (movedTask.short_id && t.short_id === movedTask.short_id));
+            if (idx !== -1) {
+              const next = [...prev];
+              next[idx] = { ...next[idx], ...movedTask };
+              return next;
+            } else {
+              return [...prev, movedTask];
+            }
+          });
+        }
+      });
+
+      unlistenUpdated = await listen('task-updated', (event: any) => {
+        const updatedTask: any = event.payload;
+        if (updatedTask && updatedTask.project_id === props.projectId) {
+          setTasks((prev) => {
+            const idx = prev.findIndex((t) => t.id === updatedTask.id || (updatedTask.short_id && t.short_id === updatedTask.short_id));
+            if (idx !== -1) {
+              const next = [...prev];
+              next[idx] = { ...next[idx], ...updatedTask };
+              return next;
+            }
+            return prev;
+          });
+        }
+      });
+    } catch (err) {
+      console.error('Failed to attach Kanban live sync listeners:', err);
+    }
+
+    onCleanup(() => {
+      unlistenMoved?.();
+      unlistenUpdated?.();
+    });
   });
 
   const handleDragStart = (taskId: string) => {

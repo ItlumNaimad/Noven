@@ -1,6 +1,7 @@
 import { type Component, createSignal, createEffect, For, Show, onCleanup } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import { Search } from 'lucide-solid';
+import { getShortcutKey } from '../../stores/shortcutStore';
 import '../../styles/command-palette.css';
 
 export interface CommandItem {
@@ -25,6 +26,8 @@ interface CommandPaletteProps {
   onOpenSettings: () => void;
   onOpenNvtGuide?: () => void;
   onOpenNovenLite?: () => void;
+  onOpenShortcuts?: () => void;
+  onOpenSlashCommands?: () => void;
   onSelectNote?: (noteId: string) => void;
 }
 
@@ -71,10 +74,33 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         title: 'Nowe zadanie',
         subtitle: 'Szybkie dodanie taska',
         icon: '⚡',
-        shortcut: 'Ctrl+Shift+N',
+        shortcut: getShortcutKey('open_quick_task') || 'Ctrl+Shift+N',
         action: () => {
           props.onClose();
           props.onOpenQuickTask();
+        },
+      },
+      {
+        id: 'cmd-shortcuts',
+        category: 'KOMENDY',
+        title: 'Konfiguracja skrótów klawiszowych',
+        subtitle: 'Dostosuj przypisania klawiszy i paletę komend',
+        icon: '⌨',
+        shortcut: getShortcutKey('open_command_palette') || 'Ctrl+K',
+        action: () => {
+          props.onClose();
+          props.onOpenShortcuts?.();
+        },
+      },
+      {
+        id: 'cmd-slash-commands',
+        category: 'KOMENDY',
+        title: 'Dostosuj komendy Slash (/) w edytorze',
+        subtitle: 'Zarządzaj szablonami wyróżnień, wykresów i bloków NVT',
+        icon: '⚡',
+        action: () => {
+          props.onClose();
+          props.onOpenSlashCommands?.();
         },
       },
       {
@@ -94,7 +120,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         title: 'Noven Lite — Czytnik & Edytor Zen',
         subtitle: 'Błyskawiczny czytnik i edytor notatek Markdown & NVT',
         icon: '⚡',
-        shortcut: 'Ctrl+Shift+L',
+        shortcut: getShortcutKey('open_noven_lite') || 'Ctrl+Shift+L',
         action: () => {
           props.onClose();
           props.onOpenNovenLite?.();
@@ -106,7 +132,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         title: 'Nowy projekt',
         subtitle: 'Utwórz nowy projekt',
         icon: '⊕',
-        shortcut: 'Ctrl+N',
+        shortcut: getShortcutKey('new_project') || 'Ctrl+N',
         action: () => {
           props.onClose();
           props.onOpenNewProject();
@@ -118,7 +144,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         title: 'Ustawienia aplikacji & AI Matrix',
         subtitle: 'Motywy, modele LLM, parametry',
         icon: '⚙',
-        shortcut: 'Ctrl+,',
+        shortcut: getShortcutKey('open_settings') || 'Ctrl+,',
         action: () => {
           props.onClose();
           props.onOpenSettings();
@@ -129,7 +155,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         category: 'KOMENDY',
         title: 'Przejdź do: Tablica Kanban',
         icon: '📋',
-        shortcut: 'Alt+1',
+        shortcut: getShortcutKey('nav_kanban') || 'Alt+1',
         action: () => {
           props.onClose();
           props.onNavigateTab('kanban');
