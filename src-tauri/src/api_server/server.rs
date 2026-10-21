@@ -27,13 +27,36 @@ pub async fn start_api_server(
 
     let (event_tx, _) = tokio::sync::broadcast::channel::<NovenEvent>(200);
 
+    use axum::http::{header::{AUTHORIZATION, CONTENT_TYPE}, HeaderValue, Method};
+
+    let allowed_origins = [
+        HeaderValue::from_static("tauri://localhost"),
+        HeaderValue::from_static("http://tauri.localhost"),
+        HeaderValue::from_static("https://tauri.localhost"),
+        HeaderValue::from_static("http://localhost:1420"),
+        HeaderValue::from_static("http://127.0.0.1:1420"),
+    ];
+
+    let cors = CorsLayer::new()
+        .allow_origin(allowed_origins)
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::PATCH,
+            Method::OPTIONS,
+        ])
+        .allow_headers([AUTHORIZATION, CONTENT_TYPE]);
+
     let state = AppState {
         db,
         token,
         app_handle,
         event_tx,
     };
-    let app = routes::create_router(state).layer(CorsLayer::permissive());
+
+    let app = routes::create_router(state).layer(cors);
 
     tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await {

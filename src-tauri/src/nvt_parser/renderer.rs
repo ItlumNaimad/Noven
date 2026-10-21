@@ -525,10 +525,33 @@ fn render_inlines_with_db(nodes: &[AstNode], db: Option<&Database>, project_id: 
     nodes.iter().map(|n| Renderer::render_with_db(n, db, project_id)).collect::<String>()
 }
 
-fn html_escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+pub fn html_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+pub fn safe_url(u: &str) -> String {
+    let trimmed = u.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("javascript:")
+        || lower.starts_with("vbscript:")
+        || lower.starts_with("data:text/html")
+        || lower.starts_with("data:application/javascript")
+    {
+        "#".to_string()
+    } else {
+        html_escape(trimmed)
+    }
 }
 
 fn generate_slug(text: &str) -> String {
@@ -1512,7 +1535,7 @@ pub fn render_image(p_map: &HashMap<String, String>, raw_params: &str) -> String
     };
 
     let alt_escaped = html_escape(&alt);
-    let src_escaped = html_escape(&src);
+    let src_escaped = safe_url(&src);
 
     format!(
         "<figure class=\"nvt-image-wrapper {}\"{}>\
@@ -1540,6 +1563,12 @@ pub fn resolve_nvt_color(c: &str) -> String {
         "slate" | "gray" | "grey" => "#94a3b8".to_string(),
         "zinc" | "white" => "#f8fafc".to_string(),
         other => {
+            let is_safe = other
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || "#(),.% -".contains(ch));
+            if !is_safe {
+                return "inherit".to_string();
+            }
             if other.starts_with('#') || other.starts_with("rgb") || other.starts_with("hsl") || other.starts_with("var(") {
                 other.to_string()
             } else {
@@ -1548,3 +1577,49 @@ pub fn resolve_nvt_color(c: &str) -> String {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_html_escape_quotes_and_entities() {
+        let input = r#"Hello <world> & "friends" and 'colleagues'"#;
+        let escaped = html_escape(input);
+        assert_eq!(
+            escaped,
+            "Hello &lt;world&gt; &amp; &quot;friends&quot; and &#39;colleagues&#39;"
+        );
+    }
+
+    #[test]
+    fn test_safe_url_blocks_javascript() {
+        assert_eq!(safe_url("javascript:alert(1)"), "#");
+        assert_eq!(safe_url("JAVASCRIPT:alert(document.cookie)"), "#");
+        assert_eq!(safe_url("vbscript:msgbox(1)"), "#");
+        assert_eq!(safe_url("data:text/html,<script>alert(1)</script>"), "#");
+        assert_eq!(safe_url("https://example.com/pic.png"), "https://example.com/pic.png");
+        assert_eq!(safe_url("assets/icons/logo.svg"), "assets/icons/logo.svg");
+    }
+
+    #[test]
+    fn test_safe_css_color() {
+        assert_eq!(resolve_nvt_color("blue"), "#60a5fa");
+        assert_eq!(resolve_nvt_color("#ff0000"), "#ff0000");
+        assert_eq!(resolve_nvt_color("rgb(10, 20, 30)"), "rgb(10, 20, 30)");
+        assert_eq!(resolve_nvt_color("red; background: url(javascript:evil())"), "inherit");
+        assert_eq!(resolve_nvt_color(r#"red"><script>alert(1)</script>"#), "inherit");
+    }
+
+    #[test]
+    fn test_image_xss_protection() {
+        let mut p_map = HashMap::new();
+        p_map.insert("src".to_string(), "javascript:alert(1)".to_string());
+        p_map.insert("alt".to_string(), r#"x" onerror="alert(1)"#.to_string());
+        let output = render_image(&p_map, "");
+        assert!(!output.contains("onerror=\"alert(1)\""));
+        assert!(output.contains("alt=\"x&quot; onerror=&quot;alert(1)\""));
+        assert!(output.contains("src=\"#\""));
+    }
+}
+

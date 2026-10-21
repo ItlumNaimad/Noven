@@ -35,17 +35,43 @@ pub struct WsAuthQuery {
     pub token: Option<String>,
 }
 
+use crate::api_server::routes::constant_time_eq;
+
+fn is_allowed_origin(origin: &str) -> bool {
+    let lower = origin.trim().to_ascii_lowercase();
+    lower == "tauri://localhost"
+        || lower == "http://tauri.localhost"
+        || lower == "https://tauri.localhost"
+        || lower == "http://localhost:1420"
+        || lower == "http://127.0.0.1:1420"
+}
+
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
     Query(query): Query<WsAuthQuery>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    // 0. Sprawdź nagłówek Origin (ochrona przed cross-site WebSocket hijacking z obcych stron WWW)
+    if let Some(origin_header) = headers.get("origin") {
+        if let Ok(origin_str) = origin_header.to_str() {
+            if !is_allowed_origin(origin_str) {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "error": "Forbidden",
+                        "message": "Niedozwolony Origin dla połączenia WebSocket."
+                    })),
+                ));
+            }
+        }
+    }
+
     let mut authorized = false;
 
     // 1. Sprawdź parametr URL ?token=...
     if let Some(t) = query.token {
-        if t == state.token {
+        if constant_time_eq(t.as_bytes(), state.token.as_bytes()) {
             authorized = true;
         }
     }
@@ -54,7 +80,9 @@ pub async fn ws_handler(
     if !authorized {
         if let Some(auth_header) = headers.get("authorization") {
             if let Ok(auth_str) = auth_header.to_str() {
-                if auth_str.starts_with("Bearer ") && &auth_str[7..] == state.token {
+                if auth_str.starts_with("Bearer ")
+                    && constant_time_eq(auth_str[7..].as_bytes(), state.token.as_bytes())
+                {
                     authorized = true;
                 }
             }

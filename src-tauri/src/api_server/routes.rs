@@ -57,12 +57,23 @@ impl AppState {
     }
 }
 
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut res = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        res |= x ^ y;
+    }
+    res == 0
+}
+
 fn check_auth(headers: &HeaderMap, expected_token: &str) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
     if let Some(auth_header) = headers.get("authorization") {
         if let Ok(auth_str) = auth_header.to_str() {
             if auth_str.starts_with("Bearer ") {
                 let token = &auth_str[7..];
-                if token == expected_token {
+                if constant_time_eq(token.as_bytes(), expected_token.as_bytes()) {
                     return Ok(());
                 }
             }
@@ -995,18 +1006,21 @@ struct ParseNvtPayload {
 }
 
 async fn parse_nvt(
-    axum::extract::State(state): axum::extract::State<AppState>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<ParseNvtPayload>,
-) -> impl IntoResponse {
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    check_auth(&headers, &state.token)?;
+
     let mut lexer = Lexer::new(&payload.content);
     let tokens = lexer.tokenize();
     let ast = Parser::parse(tokens);
     let html = Renderer::render_with_db(&ast, Some(&state.db), payload.project_id.as_deref());
 
-    Json(serde_json::json!({
+    Ok(Json(serde_json::json!({
         "html": html,
         "ast": ast
-    }))
+    })))
 }
 
 // Global Knowledge Graph (AGENTS.md Section 5.2)
@@ -1136,3 +1150,40 @@ async fn release_lock_path(
         )),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn test_constant_time_eq() {
+        assert!(constant_time_eq(b"token123", b"token123"));
+        assert!(!constant_time_eq(b"token123", b"token124"));
+        assert!(!constant_time_eq(b"token123", b"token12"));
+        assert!(!constant_time_eq(b"", b"a"));
+        assert!(constant_time_eq(b"", b""));
+    }
+
+    #[test]
+    fn test_check_auth_valid_and_invalid() {
+        let expected = "secret_noven_token_12345";
+        let mut headers = HeaderMap::new();
+
+        // 1. Missing header
+        assert!(check_auth(&headers, expected).is_err());
+
+        // 2. Malformed header
+        headers.insert("authorization", HeaderValue::from_static("Basic xyz"));
+        assert!(check_auth(&headers, expected).is_err());
+
+        // 3. Invalid Bearer token
+        headers.insert("authorization", HeaderValue::from_static("Bearer wrong_token"));
+        assert!(check_auth(&headers, expected).is_err());
+
+        // 4. Valid Bearer token
+        headers.insert("authorization", HeaderValue::from_static("Bearer secret_noven_token_12345"));
+        assert!(check_auth(&headers, expected).is_ok());
+    }
+}
+
