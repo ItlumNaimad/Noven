@@ -15,7 +15,13 @@ impl Database {
         
         data_dir.push("data.db");
         
-        let conn = Connection::open(&data_dir)?;
+        // Utwórz kopię zapasową data.db.bak przed wykonaniem migracji, jeśli baza już istnieje
+        if data_dir.exists() {
+            let backup_path = data_dir.with_extension("db.bak");
+            let _ = std::fs::copy(&data_dir, &backup_path);
+        }
+
+        let mut conn = Connection::open(&data_dir)?;
         
         // Optimizations
         conn.execute_batch(
@@ -24,7 +30,7 @@ impl Database {
              PRAGMA foreign_keys = ON;",
         )?;
         
-        super::migrations::run_migrations(&conn)?;
+        super::migrations::run_migrations(&mut conn)?;
 
         Ok(Self {
             writer: Arc::new(Mutex::new(conn)),
@@ -32,9 +38,9 @@ impl Database {
     }
 
     pub fn new_in_memory() -> Result<Self, rusqlite::Error> {
-        let conn = Connection::open_in_memory()?;
+        let mut conn = Connection::open_in_memory()?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
-        super::migrations::run_migrations(&conn)?;
+        super::migrations::run_migrations(&mut conn)?;
         Ok(Self {
             writer: Arc::new(Mutex::new(conn)),
         })

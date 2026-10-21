@@ -117,10 +117,6 @@ pub fn set_project_dir(db: &Database, project_id: &str, project_dir: Option<&str
 
 pub fn delete_project(db: &Database, project_id: &str) -> Result<(), rusqlite::Error> {
     let conn = db.writer.lock().unwrap();
-    let _ = conn.execute("DELETE FROM tasks WHERE project_id = ?1", [project_id]);
-    let _ = conn.execute("DELETE FROM columns WHERE project_id = ?1", [project_id]);
-    let _ = conn.execute("DELETE FROM sprints WHERE project_id = ?1", [project_id]);
-    let _ = conn.execute("DELETE FROM notes WHERE project_id = ?1", [project_id]);
     conn.execute("DELETE FROM projects WHERE id = ?1", [project_id])?;
     Ok(())
 }

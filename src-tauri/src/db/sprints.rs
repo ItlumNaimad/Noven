@@ -98,7 +98,7 @@ pub fn update_sprint(db: &Database, sprint_id: &str, name: &str, goal: &str, end
 pub fn delete_sprint(db: &Database, sprint_id: &str) -> Result<(), rusqlite::Error> {
     let conn = db.writer.lock().unwrap();
     // Odłącz zadania od usuwanego sprintu
-    let _ = conn.execute("UPDATE tasks SET sprint_id = NULL WHERE sprint_id = ?1", params![sprint_id]);
+    conn.execute("UPDATE tasks SET sprint_id = NULL WHERE sprint_id = ?1", params![sprint_id])?;
     conn.execute(
         "DELETE FROM sprints WHERE id = ?1",
         params![sprint_id],

@@ -1,6 +1,14 @@
 use rusqlite::Connection;
 
-pub fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
+fn apply_migration(conn: &mut Connection, version: i32, sql: &str) -> Result<(), rusqlite::Error> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(sql)?;
+    tx.execute("INSERT INTO schema_version (version) VALUES (?1)", [version])?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
     conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_version (
             version INTEGER PRIMARY KEY,
@@ -18,7 +26,9 @@ pub fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
         .unwrap_or(0);
 
     if current_version < 1 {
-        conn.execute_batch(
+        apply_migration(
+            conn,
+            1,
             "
             CREATE TABLE projects (
                 id TEXT PRIMARY KEY,
@@ -105,11 +115,12 @@ pub fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
             );
             "
         )?;
-        conn.execute("INSERT INTO schema_version (version) VALUES (1)", [])?;
     }
 
     if current_version < 2 {
-        conn.execute_batch(
+        apply_migration(
+            conn,
+            2,
             "
             CREATE TABLE sprints (
                 id TEXT PRIMARY KEY,
@@ -216,11 +227,12 @@ pub fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
             END;
             "
         )?;
-        conn.execute("INSERT INTO schema_version (version) VALUES (2)", [])?;
     }
 
     if current_version < 3 {
-        conn.execute_batch(
+        apply_migration(
+            conn,
+            3,
             "
             CREATE TABLE notes (
                 id TEXT PRIMARY KEY,
@@ -245,22 +257,24 @@ pub fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
             CREATE INDEX idx_note_links_to ON note_links(to_note_id);
             "
         )?;
-        conn.execute("INSERT INTO schema_version (version) VALUES (3)", [])?;
     }
 
     if current_version < 4 {
-        conn.execute_batch(
+        apply_migration(
+            conn,
+            4,
             "
             ALTER TABLE tasks ADD COLUMN short_id TEXT;
             UPDATE tasks SET short_id = lower(substr(id, 1, 4)) WHERE short_id IS NULL AND id IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_tasks_short_id ON tasks(short_id);
             "
         )?;
-        conn.execute("INSERT INTO schema_version (version) VALUES (4)", [])?;
     }
 
     if current_version < 5 {
-        conn.execute_batch(
+        apply_migration(
+            conn,
+            5,
             "
             CREATE TABLE IF NOT EXISTS team_members (
                 id TEXT PRIMARY KEY,
@@ -278,27 +292,87 @@ pub fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
             ALTER TABLE projects ADD COLUMN cover_image TEXT;
             "
         )?;
-        conn.execute("INSERT INTO schema_version (version) VALUES (5)", [])?;
     }
 
     if current_version < 6 {
-        conn.execute_batch(
+        apply_migration(
+            conn,
+            6,
             "
             ALTER TABLE projects ADD COLUMN project_dir TEXT;
             "
         )?;
-        conn.execute("INSERT INTO schema_version (version) VALUES (6)", [])?;
     }
 
     if current_version < 7 {
-        conn.execute_batch(
+        apply_migration(
+            conn,
+            7,
             "
             ALTER TABLE notes ADD COLUMN folder TEXT DEFAULT '';
             CREATE INDEX IF NOT EXISTS idx_notes_folder ON notes(project_id, folder);
             "
         )?;
-        conn.execute("INSERT INTO schema_version (version) VALUES (7)", [])?;
     }
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_migrations_apply_successfully() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run_migrations(&mut conn).unwrap();
+
+        let version: i32 = conn
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM schema_version",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        assert_eq!(version, 7);
+    }
+
+    #[test]
+    fn test_failed_migration_rolls_back_atomically() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run_migrations(&mut conn).unwrap();
+
+        // Próba migracji z błędem w SQL
+        let res = apply_migration(
+            &mut conn,
+            8,
+            "
+            CREATE TABLE test_partial (id TEXT PRIMARY KEY);
+            THIS_IS_INVALID_SQL_THAT_FAILS;
+            ",
+        );
+        assert!(res.is_err());
+
+        // Wersja 8 nie powinna zostać zarejestrowana
+        let version: i32 = conn
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM schema_version",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(version, 7);
+
+        // Tabela test_partial nie powinna istnieć w bazie (wycofana przez rollback transakcji)
+        let table_exists: bool = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='test_partial'",
+                [],
+                |row| Ok(row.get::<_, i64>(0)? > 0),
+            )
+            .unwrap();
+        assert!(!table_exists);
+    }
+}
+
