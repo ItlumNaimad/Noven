@@ -153,12 +153,12 @@ export const TelemetryPrismWidget: Component<TelemetryPrismWidgetProps> = (props
           <div class="bento-metric-tile">
             <span class="label">Cycle Time</span>
             <span class="value">
-              {kpi()?.cycle_time_days != null ? `${kpi()!.cycle_time_days.toFixed(1)}d` : '—'}
+              {kpi()?.cycle_time_days != null ? `${Number(kpi()?.cycle_time_days).toFixed(1)}d` : '—'}
             </span>
             <span class="sub" style={{ color: '#34d399' }}>
               {kpi()?.cycle_time_delta_days != null
-                ? `${kpi()!.cycle_time_delta_days <= 0 ? '▼ ' : '▲ +'}${Math.abs(
-                    kpi()!.cycle_time_delta_days!
+                ? `${Number(kpi()?.cycle_time_delta_days) <= 0 ? '▼ ' : '▲ +'}${Math.abs(
+                    Number(kpi()?.cycle_time_delta_days)
                   ).toFixed(1)}d`
                 : 'Optymalny'}
             </span>

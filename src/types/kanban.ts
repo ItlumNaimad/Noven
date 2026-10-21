@@ -5,6 +5,7 @@ export interface Project {
   color: string;
   cover_image?: string | null;
   project_dir?: string | null;
+  has_sprints?: boolean;
 }
 
 export interface KanbanColumn {

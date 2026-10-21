@@ -19,9 +19,10 @@ export const [isInAppTimerOpen, setIsInAppTimerOpenState] = createSignal<boolean
   localStorage.getItem('noven_inapp_timer_open') === 'true'
 );
 
-export function setIsInAppTimerOpen(open: boolean) {
-  setIsInAppTimerOpenState(open);
-  localStorage.setItem('noven_inapp_timer_open', String(open));
+export function setIsInAppTimerOpen(open: boolean | ((prev: boolean) => boolean)) {
+  const next = typeof open === 'function' ? open(isInAppTimerOpen()) : open;
+  setIsInAppTimerOpenState(next);
+  localStorage.setItem('noven_inapp_timer_open', String(next));
 }
 export const [selectedTaskId, setSelectedTaskId] = createSignal<string>('');
 export const [selectedTaskTitle, setSelectedTaskTitle] = createSignal<string>('');

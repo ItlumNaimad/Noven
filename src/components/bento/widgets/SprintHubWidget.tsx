@@ -1,6 +1,6 @@
-import { type Component, createResource, createSignal, onMount, onCleanup, Show } from 'solid-js';
+import { type Component, createResource, createSignal, onMount, onCleanup } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
-import { Flame, Columns3, ChevronUp, ChevronDown, X, Rocket } from 'lucide-solid';
+import { Flame, Columns3, ChevronUp, ChevronDown, X } from 'lucide-solid';
 import type { Project, Task } from '../../../types/kanban';
 import type { Sprint } from '../../../types/sprint';
 import type { BurndownPoint } from '../../../types/chart';

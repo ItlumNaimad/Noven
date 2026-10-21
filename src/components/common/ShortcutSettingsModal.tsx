@@ -3,8 +3,6 @@ import {
   X,
   Keyboard,
   RotateCcw,
-  Sparkles,
-  Check,
   Search,
 } from 'lucide-solid';
 import {

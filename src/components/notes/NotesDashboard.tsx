@@ -27,6 +27,7 @@ export interface Note {
   created_at: string;
   updated_at: string;
   folder?: string | null;
+  file_path?: string | null;
 }
 
 interface NotesDashboardProps {

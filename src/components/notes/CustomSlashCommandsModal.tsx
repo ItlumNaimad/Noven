@@ -4,15 +4,6 @@ import {
   Plus,
   Trash2,
   Sparkles,
-  Command as CommandIcon,
-  Code,
-  Table2,
-  TrendingDown,
-  Lightbulb,
-  Info,
-  AlertTriangle,
-  AlertCircle,
-  Package,
   Check,
 } from 'lucide-solid';
 import {

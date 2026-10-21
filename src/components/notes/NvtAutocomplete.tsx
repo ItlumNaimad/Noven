@@ -19,8 +19,6 @@ import {
   Code,
   Image as ImageIcon,
   Package,
-  Layers,
-  Clock,
 } from 'lucide-solid';
 
 export interface AutocompleteItem {

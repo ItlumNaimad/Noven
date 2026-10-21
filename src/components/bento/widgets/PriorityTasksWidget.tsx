@@ -39,7 +39,7 @@ export const PriorityTasksWidget: Component<PriorityTasksWidgetProps> = (props) 
     try {
       const updatedTask: Task = {
         ...task,
-        completed_at: task.completed_at ? undefined : new Date().toISOString(),
+        completed_at: task.completed_at ? null : new Date().toISOString(),
       };
       await invoke('update_task', { task: updatedTask });
       refetch();
