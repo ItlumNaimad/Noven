@@ -5,6 +5,7 @@ use std::path::PathBuf;
 #[derive(Clone)]
 pub struct Database {
     pub writer: Arc<Mutex<Connection>>,
+    pub reader: Arc<Mutex<Connection>>,
 }
 
 impl Database {
@@ -27,23 +28,75 @@ impl Database {
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
-             PRAGMA foreign_keys = ON;",
+             PRAGMA foreign_keys = ON;
+             PRAGMA busy_timeout = 5000;",
         )?;
         
         super::migrations::run_migrations(&mut conn)?;
 
+        let reader_conn = Connection::open_with_flags(
+            &data_dir,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        reader_conn.execute_batch(
+            "PRAGMA query_only = ON;
+             PRAGMA busy_timeout = 5000;",
+        )?;
+
         Ok(Self {
             writer: Arc::new(Mutex::new(conn)),
+            reader: Arc::new(Mutex::new(reader_conn)),
         })
     }
 
     pub fn new_in_memory() -> Result<Self, rusqlite::Error> {
         let mut conn = Connection::open_in_memory()?;
-        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA busy_timeout = 5000;",
+        )?;
         super::migrations::run_migrations(&mut conn)?;
+        let writer = Arc::new(Mutex::new(conn));
+        let reader = writer.clone();
         Ok(Self {
-            writer: Arc::new(Mutex::new(conn)),
+            writer,
+            reader,
         })
+    }
+
+    pub fn writer_conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.writer.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn reader_conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.reader.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn read<F, R>(&self, f: F) -> Result<R, rusqlite::Error>
+    where
+        F: FnOnce(&Connection) -> Result<R, rusqlite::Error>,
+    {
+        let conn = self.reader_conn();
+        f(&conn)
+    }
+
+    pub fn write<F, R>(&self, f: F) -> Result<R, rusqlite::Error>
+    where
+        F: FnOnce(&mut Connection) -> Result<R, rusqlite::Error>,
+    {
+        let mut conn = self.writer_conn();
+        f(&mut conn)
+    }
+
+    pub fn transaction<F, R>(&self, f: F) -> Result<R, rusqlite::Error>
+    where
+        F: FnOnce(&rusqlite::Transaction) -> Result<R, rusqlite::Error>,
+    {
+        let mut conn = self.writer_conn();
+        let tx = conn.transaction()?;
+        let res = f(&tx)?;
+        tx.commit()?;
+        Ok(res)
     }
 }
 
@@ -189,5 +242,62 @@ mod tests {
                 .collect();
             assert!(foreign_keys_valid.is_empty(), "Foreign key violations detected!");
         }
+    }
+
+    #[test]
+    fn test_database_read_write_transaction_and_poison_recovery() {
+        let db = Database::new_in_memory().expect("In-memory database should initialize");
+
+        // 1. Write via db.write
+        db.write(|conn| {
+            conn.execute(
+                "CREATE TABLE test_table (id INTEGER PRIMARY KEY, val TEXT);",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO test_table (id, val) VALUES (1, 'initial');",
+                [],
+            )?;
+            Ok(())
+        }).unwrap();
+
+        // 2. Read via db.read
+        let val: String = db.read(|conn| {
+            conn.query_row("SELECT val FROM test_table WHERE id = 1;", [], |r| r.get(0))
+        }).unwrap();
+        assert_eq!(val, "initial");
+
+        // 3. Transaction rollback on error
+        let tx_err = db.transaction(|tx| {
+            tx.execute("INSERT INTO test_table (id, val) VALUES (2, 'tx_val');", [])?;
+            Err::<(), rusqlite::Error>(rusqlite::Error::ExecuteReturnedResults)
+        });
+        assert!(tx_err.is_err());
+
+        // Verify id 2 was NOT committed
+        let count: i64 = db.read(|conn| {
+            conn.query_row("SELECT count(*) FROM test_table WHERE id = 2;", [], |r| r.get(0))
+        }).unwrap();
+        assert_eq!(count, 0);
+
+        // 4. Poison recovery test
+        let db_clone = db.clone();
+        let handle = std::thread::spawn(move || {
+            let _lock = db_clone.writer.lock().unwrap();
+            panic!("Intentional thread panic while holding lock");
+        });
+        let _ = handle.join(); // Expect thread panic
+
+        // Mutex is now poisoned, but writer_conn and write must recover cleanly
+        let recovered = db.write(|conn| {
+            conn.execute("INSERT INTO test_table (id, val) VALUES (3, 'recovered');", [])?;
+            Ok(true)
+        }).unwrap();
+        assert!(recovered);
+
+        let rec_val: String = db.read(|conn| {
+            conn.query_row("SELECT val FROM test_table WHERE id = 3;", [], |r| r.get(0))
+        }).unwrap();
+        assert_eq!(rec_val, "recovered");
     }
 }
