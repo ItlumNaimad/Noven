@@ -44,17 +44,17 @@ impl TableParser {
 
                 let text_after_colspan = if is_standalone_colspan {
                     ""
-                } else if text_after_header.ends_with("|>") {
+                } else if let Some(stripped) = text_after_header.strip_suffix("|>") {
                     initial_colspan += 1;
-                    text_after_header[..text_after_header.len() - 2].trim()
+                    stripped.trim()
                 } else {
                     text_after_header
                 };
 
-                let (starts_rowspan, clean_text) = if is_rowspan_cont {
+                let (_starts_rowspan, clean_text) = if is_rowspan_cont {
                     (false, "")
-                } else if text_after_colspan.ends_with(" v") {
-                    (true, text_after_colspan[..text_after_colspan.len() - 2].trim())
+                } else if let Some(stripped) = text_after_colspan.strip_suffix(" v") {
+                    (true, stripped.trim())
                 } else if text_after_colspan == "v" {
                     (true, "")
                 } else {
@@ -65,7 +65,7 @@ impl TableParser {
                     raw_text: clean_text.to_string(),
                     is_header,
                     colspan: initial_colspan,
-                    rowspan: if starts_rowspan { 1 } else { 1 },
+                    rowspan: 1,
                     is_colspan_cont: is_standalone_colspan,
                     is_rowspan_cont,
                     origin_row: r,
@@ -76,15 +76,15 @@ impl TableParser {
         }
 
         // Faza 2: Obsługa Colspan (|>) w poziomie
-        for r in 0..num_rows {
-            let num_cols = grid[r].len();
+        for row in &mut grid {
+            let num_cols = row.len();
             for c in 0..num_cols {
-                if grid[r][c].is_colspan_cont && c > 0 {
+                if row[c].is_colspan_cont && c > 0 {
                     let mut prev_idx = c - 1;
-                    while prev_idx > 0 && (grid[r][prev_idx].is_colspan_cont || grid[r][prev_idx].is_rowspan_cont) {
+                    while prev_idx > 0 && (row[prev_idx].is_colspan_cont || row[prev_idx].is_rowspan_cont) {
                         prev_idx -= 1;
                     }
-                    grid[r][prev_idx].colspan += 1;
+                    row[prev_idx].colspan += 1;
                 }
             }
         }
@@ -105,10 +105,9 @@ impl TableParser {
 
         // Faza 4: Konwersja na finalne TableCell z parsowaniem inline
         let mut final_rows = Vec::new();
-        for r in 0..num_rows {
+        for row in &grid {
             let mut final_row = Vec::new();
-            for c in 0..grid[r].len() {
-                let cell = &grid[r][c];
+            for cell in row {
                 let is_cont = cell.is_colspan_cont || cell.is_rowspan_cont;
                 let content = if is_cont {
                     Vec::new()

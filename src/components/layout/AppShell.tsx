@@ -141,29 +141,23 @@ export const AppShell: Component = () => {
     }
   };
 
-  let unlistenVault: (() => void) | undefined;
-
   onMount(() => {
     themeManager.initTheme();
     fetchProjects();
     window.addEventListener('keydown', handleGlobalKeyDown);
 
-    listen('vault-changed', (event: any) => {
+    const vaultPromise = listen('vault-changed', (event: { payload?: { projectId?: string; tasksSynced?: number; notesSynced?: number } }) => {
       const payload = event.payload;
       if (payload?.projectId === activeProjectId()) {
         toastStore.info(`Zaktualizowano projekt w tle z plików dysku (${payload.tasksSynced || 0} zadań, ${payload.notesSynced || 0} notatek)`);
         fetchProjects();
       }
-    }).then((unlisten) => {
-      unlistenVault = unlisten;
-    }).catch((err) => {
-      console.warn('Nie można zasubskrybować eventu vault-changed:', err);
     });
-  });
 
-  onCleanup(() => {
-    window.removeEventListener('keydown', handleGlobalKeyDown);
-    if (unlistenVault) unlistenVault();
+    onCleanup(() => {
+      window.removeEventListener('keydown', handleGlobalKeyDown);
+      vaultPromise.then((u) => u()).catch(() => {});
+    });
   });
 
   const handleAddProject = () => {

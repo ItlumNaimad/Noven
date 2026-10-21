@@ -1,0 +1,53 @@
+name: 'CI: Lint, Test & Build'
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    name: 'Validate Frontend & Rust Backend'
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy, rustfmt
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck & Build Frontend
+        run: npm run build
+
+      - name: Run Frontend Unit Tests
+        run: npm test
+
+      - name: Run MCP Server Validation Tests
+        run: node mcp-server/test-mcp.js
+
+      - name: Run Backend Unit Tests
+        run: cargo test --lib
+        working-directory: ./src-tauri
+
+      - name: Run Rust Clippy
+        run: cargo clippy -- -D warnings
+        working-directory: ./src-tauri

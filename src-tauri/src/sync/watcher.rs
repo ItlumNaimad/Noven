@@ -21,6 +21,12 @@ impl VaultWatcherState {
     }
 }
 
+impl Default for VaultWatcherState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Skanuje pliki w katalogu Vault i zwraca mapę ich ścieżek oraz czasów ostatniej modyfikacji
 fn scan_vault_mtimes(vault_dir: &Path) -> HashMap<PathBuf, SystemTime> {
     let mut mtimes = HashMap::new();

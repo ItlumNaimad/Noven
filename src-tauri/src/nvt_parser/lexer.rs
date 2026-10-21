@@ -335,8 +335,8 @@ impl<'a> Lexer<'a> {
 
                         let is_closing = line_trimmed == "}"
                             || line_trimmed == "@end"
-                            || line_trimmed == &closing_tag1
-                            || line_trimmed == &closing_tag2
+                            || line_trimmed == closing_tag1
+                            || line_trimmed == closing_tag2
                             || line_trimmed == "note{}"
                             || line_trimmed == "warn{}"
                             || line_trimmed == "error{}"
@@ -819,9 +819,9 @@ impl<'a> Lexer<'a> {
                     continue;
                 }
             }
-            if current_slice.starts_with("[[") {
-                if let Some(end) = current_slice[2..].find("]]") {
-                    let inner = current_slice[2..2 + end].trim().to_string();
+            if let Some(stripped) = current_slice.strip_prefix("[[") {
+                if let Some(end) = stripped.find("]]") {
+                    let inner = stripped[..end].trim().to_string();
                     self.pos += 2 + end + 2;
                     tokens.push(Token::PointLink(inner));
                     continue;

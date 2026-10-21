@@ -112,97 +112,76 @@ export const HomeScreen: Component<HomeScreenProps> = (props) => {
 
   const isCanvasMode = () => activePreset().layoutType !== 'grid';
 
+  const commonWidgetProps = (widget: BentoWidgetConfig) => ({
+    colSpan: widget.colSpan,
+    rowSpan: widget.rowSpan,
+    collapsed: widget.collapsed,
+    onResize: () => cycleWidgetWidth(widget.id),
+    onToggleCollapse: () => toggleWidgetCollapsed(widget.id),
+    onClose: () => {
+      hideWidget(widget.id);
+      toastStore.info(`Ukryto "${widget.title}". Możesz przywrócić z "+ Dodaj Panel"`);
+    },
+  });
+
   const renderWidgetComponent = (widget: BentoWidgetConfig) => {
+    const common = commonWidgetProps(widget);
     switch (widget.id) {
       case 'sprint_hub':
         return (
           <SprintHubWidget
             projects={projectList()}
-            colSpan={widget.colSpan}
-            rowSpan={widget.rowSpan}
-            collapsed={widget.collapsed}
+            {...common}
             onOpenSprint={(pid) =>
               props.onOpenTab
                 ? props.onOpenTab(pid, 'sprints')
                 : props.onSelectProject?.(pid)
             }
-            onResize={() => cycleWidgetWidth(widget.id)}
-            onToggleCollapse={() => toggleWidgetCollapsed(widget.id)}
-            onClose={() => {
-              hideWidget(widget.id);
-              toastStore.info(`Ukryto "${widget.title}". Możesz przywrócić z "+ Dodaj Panel"`);
-            }}
           />
         );
       case 'priority_atoms':
         return (
           <PriorityTasksWidget
             projects={projectList()}
-            colSpan={widget.colSpan}
-            rowSpan={widget.rowSpan}
-            collapsed={widget.collapsed}
+            {...common}
             onOpenKanban={(pid) =>
               props.onOpenTab
                 ? props.onOpenTab(pid, 'kanban')
                 : props.onSelectProject?.(pid)
             }
             onNewTask={props.onQuickTask || props.onNewProject}
-            onResize={() => cycleWidgetWidth(widget.id)}
-            onToggleCollapse={() => toggleWidgetCollapsed(widget.id)}
-            onClose={() => {
-              hideWidget(widget.id);
-              toastStore.info(`Ukryto "${widget.title}". Możesz przywrócić z "+ Dodaj Panel"`);
-            }}
           />
         );
       case 'notes_crystallization':
         return (
           <NotesCrystallizationWidget
             projects={projectList()}
-            colSpan={widget.colSpan}
-            rowSpan={widget.rowSpan}
-            collapsed={widget.collapsed}
+            {...common}
             onOpenNote={(pid, nid) =>
               props.onOpenNote
                 ? props.onOpenNote(pid, nid)
                 : props.onSelectProject?.(pid)
             }
             onNewNote={props.onQuickTask || props.onNewProject}
-            onResize={() => cycleWidgetWidth(widget.id)}
-            onToggleCollapse={() => toggleWidgetCollapsed(widget.id)}
-            onClose={() => {
-              hideWidget(widget.id);
-              toastStore.info(`Ukryto "${widget.title}". Możesz przywrócić z "+ Dodaj Panel"`);
-            }}
           />
         );
       case 'telemetry_prism':
         return (
           <TelemetryPrismWidget
             projects={projectList()}
-            colSpan={widget.colSpan}
-            rowSpan={widget.rowSpan}
-            collapsed={widget.collapsed}
+            {...common}
             onOpenCharts={(pid) =>
               props.onOpenTab
                 ? props.onOpenTab(pid, 'charts')
                 : props.onSelectProject?.(pid)
             }
-            onResize={() => cycleWidgetWidth(widget.id)}
-            onToggleCollapse={() => toggleWidgetCollapsed(widget.id)}
-            onClose={() => {
-              hideWidget(widget.id);
-              toastStore.info(`Ukryto "${widget.title}". Możesz przywrócić z "+ Dodaj Panel"`);
-            }}
           />
         );
       case 'projects_launcher':
         return (
           <ProjectsLauncherWidget
             projects={projectList()}
-            colSpan={widget.colSpan}
-            rowSpan={widget.rowSpan}
-            collapsed={widget.collapsed}
+            {...common}
             onSelectProject={(pid) =>
               props.onSelectProject
                 ? props.onSelectProject(pid)
@@ -211,41 +190,15 @@ export const HomeScreen: Component<HomeScreenProps> = (props) => {
             onNewProject={props.onNewProject}
             onEditProject={props.onEditProject}
             onDeleteProject={handleDeleteProject}
-            onResize={() => cycleWidgetWidth(widget.id)}
-            onToggleCollapse={() => toggleWidgetCollapsed(widget.id)}
-            onClose={() => {
-              hideWidget(widget.id);
-              toastStore.info(`Ukryto "${widget.title}". Możesz przywrócić z "+ Dodaj Panel"`);
-            }}
           />
         );
       case 'zen_clock':
-        return (
-          <ZenClockWidget
-            colSpan={widget.colSpan}
-            rowSpan={widget.rowSpan}
-            collapsed={widget.collapsed}
-            onResize={() => cycleWidgetWidth(widget.id)}
-            onToggleCollapse={() => toggleWidgetCollapsed(widget.id)}
-            onClose={() => {
-              hideWidget(widget.id);
-              toastStore.info(`Ukryto "${widget.title}". Możesz przywrócić z "+ Dodaj Panel"`);
-            }}
-          />
-        );
+        return <ZenClockWidget {...common} />;
       case 'mini_graph':
         return (
           <MiniGraphWidget
-            colSpan={widget.colSpan}
-            rowSpan={widget.rowSpan}
-            collapsed={widget.collapsed}
+            {...common}
             onSelectProject={props.onSelectProject}
-            onResize={() => cycleWidgetWidth(widget.id)}
-            onToggleCollapse={() => toggleWidgetCollapsed(widget.id)}
-            onClose={() => {
-              hideWidget(widget.id);
-              toastStore.info(`Ukryto "${widget.title}". Możesz przywrócić z "+ Dodaj Panel"`);
-            }}
           />
         );
       default:

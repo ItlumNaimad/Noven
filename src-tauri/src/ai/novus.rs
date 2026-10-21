@@ -68,10 +68,8 @@ pub async fn run_novus_analysis(
             .query_map([], crate::db::tasks::parse_task_row)
             .map_err(|e| e.to_string())?;
         let mut tasks = Vec::new();
-        for t in tasks_iter {
-            if let Ok(task) = t {
-                tasks.push(task);
-            }
+        for task in tasks_iter.flatten() {
+            tasks.push(task);
         }
 
         let mut stmt_n = conn
@@ -338,7 +336,7 @@ pub fn extract_suggested_tasks(message: &str, identified_problems: &[String]) ->
             Some(stripped)
         } else if let Some(stripped) = trimmed.strip_prefix("• ") {
             Some(stripped)
-        } else if trimmed.chars().next().map_or(false, |c| c.is_ascii_digit()) && trimmed.contains(". ") {
+        } else if trimmed.chars().next().is_some_and(|c| c.is_ascii_digit()) && trimmed.contains(". ") {
             trimmed.split_once(". ").map(|(_, rest)| rest)
         } else {
             None

@@ -153,7 +153,7 @@ pub fn get_burndown_data(
             "SELECT id, start_date, end_date FROM sprints WHERE id = ?1 AND project_id = ?2",
             params![sid, project_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        ).map_err(|e| e)?
+        )?
     } else {
         // Spróbuj pobrać aktywny sprint
         let active_opt = conn.query_row(
