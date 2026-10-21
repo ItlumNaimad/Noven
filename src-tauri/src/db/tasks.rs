@@ -137,27 +137,50 @@ pub fn update_task(db: &Database, task: Task) -> Result<(), rusqlite::Error> {
     Ok(())
 }
 
+pub fn resolve_task_id(
+    conn: &rusqlite::Connection,
+    any_id: &str,
+    project_id: Option<&str>,
+) -> Result<String, rusqlite::Error> {
+    if let Some(pid) = project_id {
+        conn.query_row(
+            "SELECT id FROM tasks WHERE project_id = ?1 AND (id = ?2 OR short_id = ?2) LIMIT 1",
+            params![pid, any_id],
+            |r| r.get(0),
+        )
+    } else {
+        conn.query_row(
+            "SELECT id FROM tasks WHERE id = ?1 OR short_id = ?1 LIMIT 1",
+            params![any_id],
+            |r| r.get(0),
+        )
+    }
+}
+
 pub fn delete_task(db: &Database, task_id: &str) -> Result<(), rusqlite::Error> {
     let conn = db.writer.lock().unwrap();
-    conn.execute("DELETE FROM tasks WHERE id = ?1 OR short_id = ?1", [task_id])?;
+    let real_id = resolve_task_id(&conn, task_id, None)?;
+    conn.execute("DELETE FROM tasks WHERE id = ?1", [&real_id])?;
     Ok(())
 }
 
 pub fn get_task(db: &Database, task_id: &str) -> Result<Task, rusqlite::Error> {
     let conn = db.writer.lock().unwrap();
+    let real_id = resolve_task_id(&conn, task_id, None)?;
     conn.query_row(
         "SELECT id, project_id, column_id, sprint_id, title, description, priority, 
                 sort_order, created_at, updated_at, completed_at, due_date, 
                 estimated_hours, actual_hours, is_active, nvt_source_id, nvt_checkbox_id, 
                 source, sync_status, short_id, assignee_id 
-         FROM tasks WHERE id = ?1 OR short_id = ?1",
-        [task_id],
+         FROM tasks WHERE id = ?1",
+        [&real_id],
         parse_task_row,
     )
 }
 
 pub fn move_task(db: &Database, task_id: &str, new_column_id: &str, new_sort_order: i32, source: &str) -> Result<Task, rusqlite::Error> {
     let conn = db.writer.lock().unwrap();
+    let real_id = resolve_task_id(&conn, task_id, None)?;
     
     let is_done: bool = conn.query_row(
         "SELECT is_done FROM kanban_columns WHERE id = ?1",
@@ -176,20 +199,20 @@ pub fn move_task(db: &Database, task_id: &str, new_column_id: &str, new_sort_ord
     conn.execute(
         "UPDATE tasks 
          SET column_id = ?1, sort_order = ?2, source = ?3, updated_at = ?4, completed_at = ?5
-         WHERE id = ?6 OR short_id = ?6",
-        params![new_column_id, new_sort_order, source, updated_at, completed_at, task_id],
+         WHERE id = ?6",
+        params![new_column_id, new_sort_order, source, updated_at, completed_at, &real_id],
     )?;
 
     // Synchronizacja NVT: Pobieramy projekt tego zadania
     let project_id_res: Result<String, _> = conn.query_row(
-        "SELECT project_id FROM tasks WHERE id = ?1 OR short_id = ?1",
-        [task_id],
+        "SELECT project_id FROM tasks WHERE id = ?1",
+        [&real_id],
         |row| row.get(0)
     );
 
     let nvt_link: Result<(Option<String>, Option<String>), _> = conn.query_row(
-        "SELECT nvt_source_id, nvt_checkbox_id FROM tasks WHERE id = ?1 OR short_id = ?1",
-        [task_id],
+        "SELECT nvt_source_id, nvt_checkbox_id FROM tasks WHERE id = ?1",
+        [&real_id],
         |row| Ok((row.get(0)?, row.get(1)?))
     );
 
@@ -206,8 +229,8 @@ pub fn move_task(db: &Database, task_id: &str, new_column_id: &str, new_sort_ord
     }
 
     if let Ok(ref proj_id) = project_id_res {
-        let short_id = if task_id.len() >= 4 { &task_id[0..4] } else { task_id };
-        let pattern1 = format!("%id={task_id}%");
+        let short_id = if real_id.len() >= 4 { &real_id[0..4] } else { &real_id };
+        let pattern1 = format!("%id={real_id}%");
         let pattern2 = format!("%id={short_id}%");
         if let Ok(mut note_stmt) = conn.prepare(
             "SELECT id, content FROM notes WHERE project_id = ?1 AND (content LIKE ?2 OR content LIKE ?3)"
@@ -225,7 +248,7 @@ pub fn move_task(db: &Database, task_id: &str, new_column_id: &str, new_sort_ord
     }
 
     for (note_id, content) in notes_to_check {
-        let updated_content = sync_checkbox_in_note_text(&content, task_id, is_done);
+        let updated_content = sync_checkbox_in_note_text(&content, &real_id, is_done);
         if updated_content != content {
             let hash = format!("{:x}", md5::compute(&updated_content));
             let _ = conn.execute(
@@ -236,20 +259,27 @@ pub fn move_task(db: &Database, task_id: &str, new_column_id: &str, new_sort_ord
     }
 
     // Pobierz zaktualizowany task
-    let mut stmt = conn.prepare("SELECT * FROM tasks WHERE id = ?1 OR short_id = ?1")?;
-    let task = stmt.query_row([task_id], parse_task_row)?;
+    let mut stmt = conn.prepare(
+        "SELECT id, project_id, column_id, sprint_id, title, description, priority, 
+                sort_order, created_at, updated_at, completed_at, due_date, 
+                estimated_hours, actual_hours, is_active, nvt_source_id, nvt_checkbox_id, 
+                source, sync_status, short_id, assignee_id 
+         FROM tasks WHERE id = ?1"
+    )?;
+    let task = stmt.query_row([&real_id], parse_task_row)?;
 
     Ok(task)
 }
 
 pub fn toggle_nvt_task(db: &Database, task_id: &str, _note_id: &str) -> Result<Task, rusqlite::Error> {
     let conn = db.writer.lock().unwrap();
+    let real_id = resolve_task_id(&conn, task_id, None)?;
 
     // Pobierz projekt i obecną kolumnę
-    let (project_id, current_column_id, real_id): (String, String, String) = conn.query_row(
-        "SELECT project_id, column_id, id FROM tasks WHERE id = ?1 OR short_id = ?1",
-        [task_id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    let (project_id, current_column_id): (String, String) = conn.query_row(
+        "SELECT project_id, column_id FROM tasks WHERE id = ?1",
+        [&real_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
 
     let is_currently_done: bool = conn.query_row(
@@ -353,4 +383,102 @@ pub fn quick_complete_task(db: &Database, task_id: &str) -> Result<Task, rusqlit
         Ok(task)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::models::{Priority, Project, Task};
+
+    #[test]
+    fn test_short_id_collision_delete_safety() {
+        let db = Database::new_in_memory().unwrap();
+
+        let proj = Project {
+            id: "proj-1".to_string(),
+            name: "Project 1".to_string(),
+            short_desc: "".to_string(),
+            icon_path: None,
+            color: "#6366f1".to_string(),
+            detailed_doc: None,
+            has_sprints: false,
+            created_at: "2026-10-21T00:00:00Z".to_string(),
+            updated_at: "2026-10-21T00:00:00Z".to_string(),
+            last_opened_at: None,
+            sort_order: 0,
+            is_archived: false,
+            cover_image: None,
+            project_dir: None,
+        };
+        crate::db::projects::create_project(&db, proj).unwrap();
+
+        {
+            let conn = db.writer.lock().unwrap();
+            conn.execute(
+                "INSERT INTO kanban_columns (id, project_id, name, sort_order, created_at) VALUES ('col-todo', 'proj-1', 'To Do', 0, '2026-10-21')",
+                [],
+            ).unwrap();
+        }
+
+        let t1 = Task {
+            id: "uuid-task-aaa-1".to_string(),
+            short_id: Some("coll".to_string()),
+            project_id: "proj-1".to_string(),
+            column_id: "col-todo".to_string(),
+            sprint_id: None,
+            title: "Task 1".to_string(),
+            description: "".to_string(),
+            priority: Priority::None,
+            sort_order: 0,
+            created_at: "2026-10-21T00:00:00Z".to_string(),
+            updated_at: "2026-10-21T00:00:00Z".to_string(),
+            completed_at: None,
+            due_date: None,
+            estimated_hours: None,
+            actual_hours: None,
+            is_active: false,
+            nvt_source_id: None,
+            nvt_checkbox_id: None,
+            source: "test".to_string(),
+            sync_status: "synced".to_string(),
+            assignee_id: None,
+        };
+
+        let t2 = Task {
+            id: "uuid-task-bbb-2".to_string(),
+            short_id: Some("coll".to_string()),
+            project_id: "proj-1".to_string(),
+            column_id: "col-todo".to_string(),
+            sprint_id: None,
+            title: "Task 2".to_string(),
+            description: "".to_string(),
+            priority: Priority::None,
+            sort_order: 1,
+            created_at: "2026-10-21T00:00:00Z".to_string(),
+            updated_at: "2026-10-21T00:00:00Z".to_string(),
+            completed_at: None,
+            due_date: None,
+            estimated_hours: None,
+            actual_hours: None,
+            is_active: false,
+            nvt_source_id: None,
+            nvt_checkbox_id: None,
+            source: "test".to_string(),
+            sync_status: "synced".to_string(),
+            assignee_id: None,
+        };
+
+        create_task(&db, t1).unwrap();
+        create_task(&db, t2).unwrap();
+
+        assert_eq!(list_tasks(&db, "proj-1").unwrap().len(), 2);
+
+        // Usunięcie po task_id usuwa wyłącznie dokładnie jedno zadanie
+        delete_task(&db, "uuid-task-aaa-1").unwrap();
+
+        let remaining = list_tasks(&db, "proj-1").unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, "uuid-task-bbb-2");
+    }
+}
+
 

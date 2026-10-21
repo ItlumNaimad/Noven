@@ -346,22 +346,22 @@ fn sync_existing_tasks_from_content(
                 }
 
                 if let Some(tid) = target_id {
-                    let task_status: Result<(Option<String>, String), _> = db.query_row(
-                        "SELECT completed_at, column_id FROM tasks WHERE (id = ?1 OR short_id = ?1) AND project_id = ?2",
+                    let task_status: Result<(String, Option<String>, String), _> = db.query_row(
+                        "SELECT id, completed_at, column_id FROM tasks WHERE (id = ?1 OR short_id = ?1) AND project_id = ?2 LIMIT 1",
                         params![tid, project_id],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                     );
 
-                    if let Ok((completed_at, _col_id)) = task_status {
+                    if let Ok((real_id, completed_at, _col_id)) = task_status {
                         if is_done_line && completed_at.is_none() {
                             let _ = db.execute(
-                                "UPDATE tasks SET column_id = ?1, completed_at = ?2, updated_at = ?2, source = 'nvt_editor' WHERE (id = ?3 OR short_id = ?3)",
-                                params![done_col, now, tid],
+                                "UPDATE tasks SET column_id = ?1, completed_at = ?2, updated_at = ?2, source = 'nvt_editor' WHERE id = ?3",
+                                params![done_col, now, real_id],
                             );
                         } else if is_todo_line && completed_at.is_some() {
                             let _ = db.execute(
-                                "UPDATE tasks SET column_id = ?1, completed_at = NULL, updated_at = ?2, source = 'nvt_editor' WHERE (id = ?3 OR short_id = ?3)",
-                                params![start_col, now, tid],
+                                "UPDATE tasks SET column_id = ?1, completed_at = NULL, updated_at = ?2, source = 'nvt_editor' WHERE id = ?3",
+                                params![start_col, now, real_id],
                             );
                         }
                     }
