@@ -80,10 +80,10 @@ pub async fn ws_handler(
     if !authorized {
         if let Some(auth_header) = headers.get("authorization") {
             if let Ok(auth_str) = auth_header.to_str() {
-                if auth_str.starts_with("Bearer ")
-                    && constant_time_eq(auth_str[7..].as_bytes(), state.token.as_bytes())
-                {
-                    authorized = true;
+                if let Some(token) = auth_str.strip_prefix("Bearer ") {
+                    if constant_time_eq(token.as_bytes(), state.token.as_bytes()) {
+                        authorized = true;
+                    }
                 }
             }
         }

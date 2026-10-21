@@ -2,7 +2,7 @@ use crate::api_server::auth::get_noven_dirs;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct LockEntry {
@@ -26,7 +26,7 @@ fn resource_to_filename(resource: &str) -> String {
     }
 }
 
-fn ensure_locks_dir(dir: &PathBuf) -> PathBuf {
+fn ensure_locks_dir(dir: &Path) -> PathBuf {
     let locks_dir = dir.join("locks");
     let _ = fs::create_dir_all(&locks_dir);
     locks_dir
@@ -166,10 +166,8 @@ pub fn release_lock(
     let mut removed = false;
     for noven_dir in &dirs {
         let lock_path = noven_dir.join("locks").join(&fname);
-        if lock_path.exists() {
-            if fs::remove_file(&lock_path).is_ok() {
-                removed = true;
-            }
+        if lock_path.exists() && fs::remove_file(&lock_path).is_ok() {
+            removed = true;
         }
     }
 

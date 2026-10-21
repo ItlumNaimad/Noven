@@ -368,10 +368,10 @@ pub fn sync_checkbox_in_note_text(content: &str, task_id: &str, is_done: bool) -
     let short_id = if task_id.len() >= 4 { &task_id[0..4] } else { task_id };
 
     for line in content.split_inclusive('\n') {
-        let (line_without_newline, newline) = if line.ends_with("\r\n") {
-            (&line[..line.len() - 2], "\r\n")
-        } else if line.ends_with('\n') {
-            (&line[..line.len() - 1], "\n")
+        let (line_without_newline, newline) = if let Some(stripped) = line.strip_suffix("\r\n") {
+            (stripped, "\r\n")
+        } else if let Some(stripped) = line.strip_suffix('\n') {
+            (stripped, "\n")
         } else {
             (line, "")
         };
@@ -383,17 +383,15 @@ pub fn sync_checkbox_in_note_text(content: &str, task_id: &str, is_done: bool) -
 
             let mut updated_trimmed = trimmed.to_string();
             if is_done {
-                if trimmed.starts_with("+[]") {
-                    updated_trimmed = format!("+[x]{}", &trimmed[3..]);
-                } else if trimmed.starts_with("+[ ]") {
-                    updated_trimmed = format!("+[x]{}", &trimmed[4..]);
-                } else if trimmed.starts_with("+[~]") || trimmed.starts_with("+[/]") {
-                    updated_trimmed = format!("+[x]{}", &trimmed[4..]);
+                if let Some(rest) = trimmed.strip_prefix("+[]") {
+                    updated_trimmed = format!("+[x]{rest}");
+                } else if let Some(rest) = trimmed.strip_prefix("+[ ]") {
+                    updated_trimmed = format!("+[x]{rest}");
+                } else if let Some(rest) = trimmed.strip_prefix("+[~]").or_else(|| trimmed.strip_prefix("+[/]")) {
+                    updated_trimmed = format!("+[x]{rest}");
                 }
-            } else {
-                if trimmed.starts_with("+[x]") || trimmed.starts_with("+[X]") {
-                    updated_trimmed = format!("+[]{}", &trimmed[4..]);
-                }
+            } else if let Some(rest) = trimmed.strip_prefix("+[x]").or_else(|| trimmed.strip_prefix("+[X]")) {
+                updated_trimmed = format!("+[]{rest}");
             }
             result.push_str(indent);
             result.push_str(&updated_trimmed);

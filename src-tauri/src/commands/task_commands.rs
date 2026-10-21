@@ -6,6 +6,7 @@ use tauri::{AppHandle, Emitter, State};
 use std::str::FromStr;
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn create_task(
     db: State<'_, Database>,
     event_bus: State<'_, EventBus>,

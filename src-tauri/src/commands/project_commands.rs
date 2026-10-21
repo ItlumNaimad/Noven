@@ -44,6 +44,7 @@ pub fn list_projects(db: State<'_, Database>) -> Result<Vec<Project>, String> {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn update_project(
     db: State<'_, Database>,
     event_bus: State<'_, EventBus>,

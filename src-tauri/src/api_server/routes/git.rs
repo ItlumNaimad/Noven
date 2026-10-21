@@ -53,7 +53,7 @@ async fn sync_vault(
     Path(pid): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
     let result = crate::sync::vault::sync_project_vault(&state.db, &pid)
-        .map_err(|e| ApiError::Internal(e))?;
+        .map_err(ApiError::Internal)?;
     Ok(Json(result))
 }
 
@@ -67,7 +67,7 @@ async fn git_status_handler(
     Query(query): Query<GitQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     let safe_path = validate_git_path(&state.db, &query.path)?;
-    let status = crate::git::git_status(&safe_path).map_err(|e| ApiError::Internal(e))?;
+    let status = crate::git::git_status(&safe_path).map_err(ApiError::Internal)?;
     Ok(Json(status))
 }
 
@@ -83,6 +83,6 @@ async fn git_commit_handler(
 ) -> Result<impl IntoResponse, ApiError> {
     let safe_path = validate_git_path(&state.db, &payload.path)?;
     let res = crate::git::git_commit(&safe_path, &payload.message)
-        .map_err(|e| ApiError::Internal(e))?;
+        .map_err(ApiError::Internal)?;
     Ok(Json(serde_json::json!({ "success": true, "output": res })))
 }

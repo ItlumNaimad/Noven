@@ -48,4 +48,8 @@ export const toastStore = {
   remove(id: string) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   },
+
+  clear() {
+    setToasts([]);
+  },
 };
