@@ -1,6 +1,5 @@
 use crate::api_server::auth;
 use crate::api_server::routes::{self, AppState};
-use crate::api_server::ws::NovenEvent;
 use crate::db::connection::Database;
 use std::net::SocketAddr;
 use tokio::net::TcpListener;
@@ -8,6 +7,7 @@ use tower_http::cors::CorsLayer;
 
 pub async fn start_api_server(
     db: Database,
+    event_bus: crate::events::EventBus,
     app_handle: Option<tauri::AppHandle>,
 ) -> Result<u16, Box<dyn std::error::Error + Send + Sync>> {
     let token = auth::get_or_create_api_token();
@@ -24,8 +24,6 @@ pub async fn start_api_server(
     auth::start_heartbeat_loop();
 
     log::info!("Noven API Server uruchomiony na porcie: {}", port);
-
-    let (event_tx, _) = tokio::sync::broadcast::channel::<NovenEvent>(200);
 
     use axum::http::{header::{AUTHORIZATION, CONTENT_TYPE}, HeaderValue, Method};
 
@@ -53,7 +51,7 @@ pub async fn start_api_server(
         db,
         token,
         app_handle,
-        event_tx,
+        event_bus,
     };
 
     let app = routes::create_router(state).layer(cors);

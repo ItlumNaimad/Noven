@@ -8,3 +8,5 @@ pub mod ai;
 pub mod sync;
 pub mod git;
 pub mod errors;
+pub mod events;
+pub mod services;

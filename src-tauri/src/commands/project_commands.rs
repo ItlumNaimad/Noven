@@ -1,11 +1,14 @@
 use crate::db::connection::Database;
 use crate::db::models::Project;
-use crate::db::{projects, columns};
+use crate::db::{columns, projects};
+use crate::events::{EventBus, Source};
+use crate::services::ProjectService;
 use tauri::State;
 
 #[tauri::command]
 pub fn create_project(
     db: State<'_, Database>,
+    event_bus: State<'_, EventBus>,
     name: String,
     short_desc: String,
     cover_image: Option<String>,
@@ -27,21 +30,23 @@ pub fn create_project(
         cover_image,
         project_dir,
     };
-    
-    projects::create_project(&db, project.clone()).map_err(|e| e.to_string())?;
+
+    ProjectService::create_project(&db, &event_bus, project.clone(), Source::Ui)
+        .map_err(|e| e.to_string())?;
     columns::create_default_columns(&db, &project.id).map_err(|e| e.to_string())?;
-    
+
     Ok(project)
 }
 
 #[tauri::command]
 pub fn list_projects(db: State<'_, Database>) -> Result<Vec<Project>, String> {
-    projects::list_projects(&db).map_err(|e| e.to_string())
+    ProjectService::list_projects(&db).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn update_project(
     db: State<'_, Database>,
+    event_bus: State<'_, EventBus>,
     id: String,
     name: String,
     short_desc: String,
@@ -49,13 +54,15 @@ pub fn update_project(
     cover_image: Option<String>,
     project_dir: Option<String>,
 ) -> Result<(), String> {
-    let mut proj = projects::get_project(&db, &id).map_err(|e| e.to_string())?;
+    let mut proj = ProjectService::get_project(&db, &id).map_err(|e| e.to_string())?;
     proj.name = name;
     proj.short_desc = short_desc;
     proj.color = color;
     proj.cover_image = cover_image;
     proj.project_dir = project_dir;
-    projects::update_project(&db, proj).map_err(|e| e.to_string())
+    ProjectService::update_project(&db, &event_bus, proj, Source::Ui)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -94,8 +101,12 @@ pub fn open_folder_in_explorer(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn delete_project(db: State<'_, Database>, id: String) -> Result<(), String> {
-    projects::delete_project(&db, &id).map_err(|e| e.to_string())
+pub fn delete_project(
+    db: State<'_, Database>,
+    event_bus: State<'_, EventBus>,
+    id: String,
+) -> Result<(), String> {
+    ProjectService::delete_project(&db, &event_bus, &id, Source::Ui).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

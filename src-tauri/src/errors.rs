@@ -12,6 +12,9 @@ pub enum AppError {
     #[error("Błąd walidacji: {0}")]
     Validation(String),
 
+    #[error("Konflikt zasobów: {0}")]
+    Conflict(String),
+
     #[error("Błąd wejścia/wyjścia: {0}")]
     Io(#[from] std::io::Error),
 

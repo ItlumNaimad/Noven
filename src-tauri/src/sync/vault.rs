@@ -48,6 +48,42 @@ fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+pub fn refresh_sync_hashes(base_path: &Path) -> Result<(), String> {
+    let noven_meta_dir = base_path.join(".noven");
+    let notes_dir = base_path.join("notes");
+    let mut sync_hashes: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+
+    let meta_files = ["project.json", "columns.json", "tasks.json", "sprints.json", "notes_index.json"];
+    for mf in meta_files {
+        let p = noven_meta_dir.join(mf);
+        if p.exists() {
+            if let Ok(bytes) = fs::read(&p) {
+                sync_hashes.insert(format!(".noven/{}", mf), format!("{:x}", md5::compute(&bytes)));
+            }
+        }
+    }
+
+    if notes_dir.exists() {
+        if let Ok(entries) = fs::read_dir(&notes_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("nvt") {
+                    if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
+                        if let Ok(bytes) = fs::read(&p) {
+                            sync_hashes.insert(format!("notes/{}", fname), format!("{:x}", md5::compute(&bytes)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let hashes_json = serde_json::to_string_pretty(&sync_hashes).map_err(|e| e.to_string())?;
+    write_atomic(&noven_meta_dir.join("sync_hashes.json"), &hashes_json)
+        .map_err(|e| format!("Błąd zapisu sync_hashes.json: {}", e))?;
+    Ok(())
+}
+
 /// Eksportuje pełny stan projektu (projekt, kolumny, zadania, sprinty, notatki) do czytelnych plików w katalogu Vault.
 pub fn export_project_to_vault(db: &Database, project_id: &str, vault_dir: &str) -> Result<VaultSyncResult, String> {
     let base_path = PathBuf::from(vault_dir);
@@ -85,6 +121,12 @@ pub fn export_project_to_vault(db: &Database, project_id: &str, vault_dir: &str)
     write_atomic(&noven_meta_dir.join("sprints.json"), &sprints_json)
         .map_err(|e| format!("Błąd zapisu sprints.json: {}", e))?;
 
+    let mut sync_hashes: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    sync_hashes.insert(".noven/project.json".to_string(), format!("{:x}", md5::compute(project_json.as_bytes())));
+    sync_hashes.insert(".noven/columns.json".to_string(), format!("{:x}", md5::compute(columns_json.as_bytes())));
+    sync_hashes.insert(".noven/tasks.json".to_string(), format!("{:x}", md5::compute(tasks_json.as_bytes())));
+    sync_hashes.insert(".noven/sprints.json".to_string(), format!("{:x}", md5::compute(sprints_json.as_bytes())));
+
     // 5. Notatki (.nvt)
     let project_notes = {
         let conn = db.writer.lock().map_err(|e| e.to_string())?;
@@ -92,13 +134,23 @@ pub fn export_project_to_vault(db: &Database, project_id: &str, vault_dir: &str)
     };
 
     let mut notes_meta: Vec<NoteFileMeta> = Vec::new();
+    let mut used_filenames: std::collections::HashSet<String> = std::collections::HashSet::new();
+
     for note in &project_notes {
         let safe_name = sanitize_filename(&note.title);
-        let filename = format!("{}.nvt", safe_name);
+        let mut filename = format!("{}.nvt", safe_name);
+        if used_filenames.contains(&filename) {
+            let id8 = if note.id.len() >= 8 { &note.id[..8] } else { &note.id };
+            filename = format!("{}--{}.nvt", safe_name, id8);
+        }
+        used_filenames.insert(filename.clone());
+
         let note_path = notes_dir.join(&filename);
 
         write_atomic(&note_path, &note.content)
             .map_err(|e| format!("Błąd zapisu notatki {}: {}", filename, e))?;
+
+        sync_hashes.insert(format!("notes/{}", filename), format!("{:x}", md5::compute(note.content.as_bytes())));
 
         notes_meta.push(NoteFileMeta {
             id: note.id.clone(),
@@ -111,6 +163,13 @@ pub fn export_project_to_vault(db: &Database, project_id: &str, vault_dir: &str)
     let notes_meta_json = serde_json::to_string_pretty(&notes_meta).map_err(|e| e.to_string())?;
     write_atomic(&noven_meta_dir.join("notes_index.json"), &notes_meta_json)
         .map_err(|e| format!("Błąd zapisu notes_index.json: {}", e))?;
+
+    sync_hashes.insert(".noven/notes_index.json".to_string(), format!("{:x}", md5::compute(notes_meta_json.as_bytes())));
+
+    // Zapisz sumy kontrolne sync_hashes.json dla watchera (zapobiega pętlom echo-import)
+    let sync_hashes_json = serde_json::to_string_pretty(&sync_hashes).map_err(|e| e.to_string())?;
+    write_atomic(&noven_meta_dir.join("sync_hashes.json"), &sync_hashes_json)
+        .map_err(|e| format!("Błąd zapisu sync_hashes.json: {}", e))?;
 
     // 6. Plik README.md jeśli nie istnieje
     let readme_path = base_path.join("README.md");
@@ -192,13 +251,13 @@ pub fn import_vault_to_project(db: &Database, project_id: &str, vault_dir: &str)
     // 3. Sprawdź notatki z katalogu notes/ oraz notes_index.json
     let mut notes_imported = 0;
     let notes_index_file = noven_meta_dir.join("notes_index.json");
-    let mut meta_map: std::collections::HashMap<String, String> = std::collections::HashMap::new(); // filename -> note_id
+    let mut meta_map: std::collections::HashMap<String, NoteFileMeta> = std::collections::HashMap::new();
 
     if notes_index_file.exists() {
         if let Ok(content) = fs::read_to_string(&notes_index_file) {
             if let Ok(meta_list) = serde_json::from_str::<Vec<NoteFileMeta>>(&content) {
                 for m in meta_list {
-                    meta_map.insert(m.filename, m.id);
+                    meta_map.insert(m.filename.clone(), m);
                 }
             }
         }
@@ -212,15 +271,27 @@ pub fn import_vault_to_project(db: &Database, project_id: &str, vault_dir: &str)
                     let filename = path.file_name().and_then(|s| s.to_str()).unwrap_or_default().to_string();
                     let file_stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
                     if let Ok(content) = fs::read_to_string(&path) {
-                        let note_id = meta_map.get(&filename).cloned().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                        
+                        let (note_id, title) = if let Some(meta) = meta_map.get(&filename) {
+                            (meta.id.clone(), meta.title.clone())
+                        } else {
+                            // Jeśli plik ma format slug--id8
+                            let parsed_title = if let Some((slug, _id8)) = file_stem.rsplit_once("--") {
+                                slug.replace('-', " ")
+                            } else {
+                                file_stem.clone()
+                            };
+                            (uuid::Uuid::new_v4().to_string(), parsed_title)
+                        };
+
                         // Zaktualizuj lub utwórz notatkę
                         let conn = db.writer.lock().map_err(|e| e.to_string())?;
                         let existing = notes::get_note(&conn, &note_id);
-                        if existing.is_ok() {
-                            let _ = notes::update_note(&conn, &note_id, Some(&file_stem), Some(&content));
+                        if let Ok(note) = existing {
+                            if note.content != content || note.title != title {
+                                let _ = notes::update_note(&conn, &note_id, Some(&title), Some(&content));
+                            }
                         } else {
-                            let _ = notes::create_note(&conn, project_id, &file_stem, &content);
+                            let _ = notes::create_note(&conn, project_id, &title, &content);
                         }
                         notes_imported += 1;
                     }
@@ -228,6 +299,9 @@ pub fn import_vault_to_project(db: &Database, project_id: &str, vault_dir: &str)
             }
         }
     }
+
+    // Odśwież sumy kontrolne sync_hashes.json po imporcie
+    let _ = refresh_sync_hashes(&base_path);
 
     Ok(VaultSyncResult {
         success: true,

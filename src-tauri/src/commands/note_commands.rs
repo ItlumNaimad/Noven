@@ -1,7 +1,9 @@
 use crate::nvt_parser::{lexer::Lexer, parser::Parser, renderer::Renderer};
 use crate::db::connection::Database;
 use crate::db::models::{Note, Task};
-use crate::db::{notes, tasks};
+use crate::db::tasks;
+use crate::events::{EventBus, Source};
+use crate::services::NoteService;
 use tauri::{AppHandle, Emitter, State};
 
 #[tauri::command]
@@ -18,79 +20,92 @@ pub fn parse_nvt_content(
 
 #[tauri::command]
 pub fn list_notes(db: State<'_, Database>, project_id: String) -> Result<Vec<Note>, String> {
-    let conn = db.writer.lock().map_err(|e| e.to_string())?;
-    notes::list_notes(&conn, &project_id).map_err(|e| e.to_string())
+    NoteService::list_notes(&db, &project_id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn list_all_notes(db: State<'_, Database>, limit: Option<u32>) -> Result<Vec<Note>, String> {
-    let conn = db.writer.lock().map_err(|e| e.to_string())?;
-    notes::list_all_notes(&conn, limit.unwrap_or(20)).map_err(|e| e.to_string())
+    NoteService::list_all_notes(&db, limit.unwrap_or(20)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn get_note(db: State<'_, Database>, note_id: String) -> Result<Note, String> {
-    let conn = db.writer.lock().map_err(|e| e.to_string())?;
-    notes::get_note(&conn, &note_id).map_err(|e| e.to_string())
+    NoteService::get_note(&db, &note_id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn create_note(
-    app: AppHandle,
     db: State<'_, Database>,
+    event_bus: State<'_, EventBus>,
     project_id: String,
     title: String,
     content: String,
     folder: Option<String>,
 ) -> Result<Note, String> {
-    let conn = db.writer.lock().map_err(|e| e.to_string())?;
-    let note = notes::create_note_with_folder(&conn, &project_id, &title, &content, folder.as_deref())
-        .map_err(|e| e.to_string())?;
-    let _ = app.emit("note-updated", &note.id);
-    let _ = app.emit("task-created", ());
-    Ok(note)
+    NoteService::create_note(
+        &db,
+        &event_bus,
+        &project_id,
+        &title,
+        &content,
+        folder.as_deref(),
+        Source::Ui,
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn update_note(
-    app: AppHandle,
     db: State<'_, Database>,
+    event_bus: State<'_, EventBus>,
     note_id: String,
     title: Option<String>,
     content: Option<String>,
     folder: Option<String>,
 ) -> Result<Note, String> {
-    let conn = db.writer.lock().map_err(|e| e.to_string())?;
-    let note = notes::update_note_full(&conn, &note_id, title.as_deref(), content.as_deref(), folder.as_deref())
-        .map_err(|e| e.to_string())?;
-    let _ = app.emit("note-updated", &note.id);
-    let _ = app.emit("task-created", ());
-    Ok(note)
+    NoteService::update_note(
+        &db,
+        &event_bus,
+        &note_id,
+        title.as_deref(),
+        content.as_deref(),
+        folder.as_deref(),
+        Source::Ui,
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn move_note_to_folder(
-    app: AppHandle,
     db: State<'_, Database>,
+    event_bus: State<'_, EventBus>,
     note_id: String,
     folder: Option<String>,
 ) -> Result<Note, String> {
-    let conn = db.writer.lock().map_err(|e| e.to_string())?;
-    let note = notes::update_note_folder(&conn, &note_id, folder.as_deref()).map_err(|e| e.to_string())?;
-    let _ = app.emit("note-updated", &note.id);
-    Ok(note)
+    NoteService::update_note(
+        &db,
+        &event_bus,
+        &note_id,
+        None,
+        None,
+        folder.as_deref(),
+        Source::Ui,
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn list_note_folders(db: State<'_, Database>, project_id: String) -> Result<Vec<String>, String> {
-    let conn = db.writer.lock().map_err(|e| e.to_string())?;
-    notes::list_folders(&conn, &project_id).map_err(|e| e.to_string())
+    NoteService::list_folders(&db, &project_id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn delete_note(db: State<'_, Database>, note_id: String) -> Result<(), String> {
-    let conn = db.writer.lock().map_err(|e| e.to_string())?;
-    notes::delete_note(&conn, &note_id).map_err(|e| e.to_string())
+pub fn delete_note(
+    db: State<'_, Database>,
+    event_bus: State<'_, EventBus>,
+    note_id: String,
+) -> Result<(), String> {
+    NoteService::delete_note(&db, &event_bus, &note_id, Source::Ui).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

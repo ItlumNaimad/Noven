@@ -35,7 +35,7 @@ pub struct WsAuthQuery {
     pub token: Option<String>,
 }
 
-use crate::api_server::routes::constant_time_eq;
+use crate::api_server::middleware::constant_time_eq;
 
 fn is_allowed_origin(origin: &str) -> bool {
     let lower = origin.trim().to_ascii_lowercase();
@@ -103,7 +103,7 @@ pub async fn ws_handler(
 }
 
 async fn handle_socket(mut socket: WebSocket, state: AppState) {
-    let mut rx = state.event_tx.subscribe();
+    let mut rx = state.event_bus.subscribe();
 
     // Wyślij powitalne zdarzenie inicjalizacyjne
     let welcome = NovenEvent::new(

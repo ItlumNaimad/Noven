@@ -1,0 +1,127 @@
+pub mod tasks;
+pub mod projects;
+pub mod notes;
+pub mod sprints;
+pub mod charts;
+pub mod locks;
+pub mod git;
+pub mod graph;
+
+use axum::{
+    extract::State,
+    http::StatusCode,
+    response::IntoResponse,
+    routing::get,
+    Json, Router,
+};
+use crate::api_server::middleware::require_auth;
+use crate::api_server::ws::ws_handler;
+use crate::db::connection::Database;
+use crate::events::{EventBus, NovenEvent};
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: Database,
+    pub token: String,
+    pub app_handle: Option<tauri::AppHandle>,
+    pub event_bus: EventBus,
+}
+
+impl AppState {
+    pub fn emit_event(&self, event: NovenEvent) {
+        let _ = self.event_bus.sender().send(event.clone());
+        if let Some(ref handle) = self.app_handle {
+            use tauri::Emitter;
+            let _ = handle.emit("noven-event", &event);
+            let _ = handle.emit(&format!("noven:{}", event.event_type), &event);
+        }
+    }
+}
+
+pub fn create_router(state: AppState) -> Router {
+    // 1. Trasy chronione automatycznym token middleware (ARCH-03, SEC-01)
+    let protected = Router::new()
+        // Status & Schema
+        .route("/api/status", get(get_status))
+        .route("/api/system/schema", get(inspect_schema))
+        // Projects & Kanban Board
+        .merge(projects::router())
+        // Tasks
+        .merge(tasks::router())
+        // Sprints
+        .merge(sprints::router())
+        // Charts & KPI
+        .merge(charts::router())
+        // Notes & NVT Parser
+        .merge(notes::router())
+        // Knowledge Graph
+        .merge(graph::router())
+        // Resource Locks
+        .merge(locks::router())
+        // Vault & Git
+        .merge(git::router())
+        .route_layer(axum::middleware::from_fn_with_state(state.clone(), require_auth));
+
+    // 2. Trasy publiczne (Health check) + WebSocket
+    Router::new()
+        .route("/api/health", get(health_check))
+        .route("/ws", get(ws_handler))
+        .merge(protected)
+        .with_state(state)
+}
+
+async fn health_check() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "status": "ok",
+            "app": "Noven",
+            "version": "1.0.0"
+        })),
+    )
+}
+
+async fn get_status(
+    State(state): State<AppState>,
+) -> Result<impl IntoResponse, crate::api_server::error::ApiError> {
+    let projects = crate::services::ProjectService::list_projects(&state.db)?;
+
+    Ok(Json(serde_json::json!({
+        "status": "running",
+        "projects_count": projects.len(),
+        "projects": projects.iter().map(|p| serde_json::json!({
+            "id": p.id,
+            "name": p.name,
+            "has_sprints": p.has_sprints
+        })).collect::<Vec<_>>()
+    })))
+}
+
+async fn inspect_schema(
+    State(state): State<AppState>,
+) -> Result<impl IntoResponse, crate::api_server::error::ApiError> {
+    let schema_info = state.db.read(|conn| {
+        let mut tables_stmt = conn.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
+        let table_names: Vec<String> = tables_stmt.query_map([], |row| row.get(0))?.filter_map(|r| r.ok()).collect();
+
+        let mut out = serde_json::Map::new();
+        for tbl in table_names {
+            let pragma_sql = format!("PRAGMA table_info('{}')", tbl);
+            let mut col_stmt = conn.prepare(&pragma_sql)?;
+            let columns: Vec<serde_json::Value> = col_stmt.query_map([], |row| {
+                Ok(serde_json::json!({
+                    "cid": row.get::<_, i64>(0)?,
+                    "name": row.get::<_, String>(1)?,
+                    "type": row.get::<_, String>(2)?,
+                    "notnull": row.get::<_, i64>(3)? == 1,
+                    "dflt_value": row.get::<_, Option<String>>(4)?,
+                    "pk": row.get::<_, i64>(5)? == 1
+                }))
+            })?.filter_map(|r| r.ok()).collect();
+            out.insert(tbl, serde_json::Value::Array(columns));
+        }
+        Ok(serde_json::Value::Object(out))
+    })?;
+
+    Ok(Json(schema_info))
+}

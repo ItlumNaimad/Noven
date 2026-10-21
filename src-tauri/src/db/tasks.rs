@@ -16,8 +16,7 @@ impl FromStr for Priority {
     }
 }
 
-pub fn create_task(db: &Database, mut task: Task) -> Result<Task, rusqlite::Error> {
-    let conn = db.writer.lock().unwrap();
+pub fn create_task_tx(conn: &rusqlite::Connection, mut task: Task) -> Result<Task, rusqlite::Error> {
     if task.id.is_empty() {
         task.id = crate::utils::id::generate_uuid();
     }
@@ -43,6 +42,11 @@ pub fn create_task(db: &Database, mut task: Task) -> Result<Task, rusqlite::Erro
         ],
     )?;
     Ok(task)
+}
+
+pub fn create_task(db: &Database, task: Task) -> Result<Task, rusqlite::Error> {
+    let conn = db.writer.lock().unwrap();
+    create_task_tx(&conn, task)
 }
 
 pub fn parse_task_row(row: &rusqlite::Row) -> Result<Task, rusqlite::Error> {
@@ -323,35 +327,59 @@ pub fn toggle_nvt_task(db: &Database, task_id: &str, _note_id: &str) -> Result<T
     move_task(db, &real_id, &target_column_id, 0, "nvt_editor")
 }
 
+fn matches_task_annotation(line: &str, task_id: &str, short_id: &str) -> bool {
+    let mut rest = line;
+    while let Some(start_idx) = rest.find("@task{") {
+        let after_start = &rest[start_idx + 6..];
+        if let Some(end_idx) = after_start.find('}') {
+            let task_args = after_start[..end_idx].trim();
+            // Direct id or short_id argument
+            if task_args == task_id || task_args == short_id {
+                return true;
+            }
+            if task_args.starts_with(&format!("{task_id},"))
+                || task_args.starts_with(&format!("{task_id} "))
+                || task_args.starts_with(&format!("{short_id},"))
+                || task_args.starts_with(&format!("{short_id} "))
+            {
+                return true;
+            }
+            // Key-value id=...
+            for key in ["id=", "id ="] {
+                if let Some(pos) = task_args.find(key) {
+                    let val = task_args[pos + key.len()..].trim_start();
+                    let val_clean = val.trim_matches(|c| c == '\'' || c == '"');
+                    if val_clean.starts_with(task_id) || val_clean.starts_with(short_id) {
+                        return true;
+                    }
+                }
+            }
+            rest = &after_start[end_idx + 1..];
+        } else {
+            break;
+        }
+    }
+    false
+}
+
 /// Pomocnik do podmiany stanu checkboxa `+[]` / `+[x]` na linii zawierającej `@task{...id=task_id...}` lub `@task{short_id}`
-fn sync_checkbox_in_note_text(content: &str, task_id: &str, is_done: bool) -> String {
-    let mut lines = Vec::new();
+pub fn sync_checkbox_in_note_text(content: &str, task_id: &str, is_done: bool) -> String {
+    let mut result = String::with_capacity(content.len());
     let short_id = if task_id.len() >= 4 { &task_id[0..4] } else { task_id };
 
-    let search_key1 = format!("id={task_id}");
-    let search_key2 = format!("id=\"{task_id}\"");
-    let search_key3 = format!("id='{task_id}'");
+    for line in content.split_inclusive('\n') {
+        let (line_without_newline, newline) = if line.ends_with("\r\n") {
+            (&line[..line.len() - 2], "\r\n")
+        } else if line.ends_with('\n') {
+            (&line[..line.len() - 1], "\n")
+        } else {
+            (line, "")
+        };
 
-    let short_key1 = format!("id={short_id}");
-    let short_key2 = format!("id=\"{short_id}\"");
-    let short_key3 = format!("id='{short_id}'");
-    let short_key4 = format!("@{short_id}");
-    let short_key5 = format!("{{{short_id}}}");
-    let short_key6 = format!("{{{short_id},");
-    let short_key7 = format!("{{{short_id} ");
-
-    for line in content.lines() {
-        let is_match = line.contains("@task{") && (
-            line.contains(&search_key1) || line.contains(&search_key2) || line.contains(&search_key3)
-            || line.contains(&short_key1) || line.contains(&short_key2) || line.contains(&short_key3)
-            || line.contains(&short_key4) || line.contains(&short_key5) || line.contains(&short_key6)
-            || line.contains(&short_key7)
-        );
-
-        if is_match {
-            let indent_len = line.len() - line.trim_start().len();
-            let indent = &line[..indent_len];
-            let trimmed = &line[indent_len..];
+        if matches_task_annotation(line_without_newline, task_id, short_id) {
+            let indent_len = line_without_newline.len() - line_without_newline.trim_start().len();
+            let indent = &line_without_newline[..indent_len];
+            let trimmed = &line_without_newline[indent_len..];
 
             let mut updated_trimmed = trimmed.to_string();
             if is_done {
@@ -367,13 +395,15 @@ fn sync_checkbox_in_note_text(content: &str, task_id: &str, is_done: bool) -> St
                     updated_trimmed = format!("+[]{}", &trimmed[4..]);
                 }
             }
-            lines.push(format!("{}{}", indent, updated_trimmed));
+            result.push_str(indent);
+            result.push_str(&updated_trimmed);
+            result.push_str(newline);
         } else {
-            lines.push(line.to_string());
+            result.push_str(line);
         }
     }
 
-    lines.join("\n")
+    result
 }
 
 pub fn log_task_work(db: &Database, task_id: &str, hours: f64) -> Result<Task, rusqlite::Error> {
@@ -579,6 +609,29 @@ mod tests {
         // 3. Przeniesienie z powrotem do To Do -> completed_at powinno być None
         let moved_back = move_task(&db, "task-move-1", "c-todo", 0, "kimi").unwrap();
         assert!(moved_back.completed_at.is_none());
+    }
+
+    #[test]
+    fn test_sync_checkbox_crlf_and_matching() {
+        let crlf_content = "Line 1\r\n+[] Task one @task{id=task-abc-123}\r\n+[] Task two @task{task-other}\r\nLine 4\r\n";
+        let updated = sync_checkbox_in_note_text(crlf_content, "task-abc-123", true);
+        assert_eq!(
+            updated,
+            "Line 1\r\n+[x] Task one @task{id=task-abc-123}\r\n+[] Task two @task{task-other}\r\nLine 4\r\n"
+        );
+
+        // Test unchecking with LF
+        let lf_content = "Line 1\n+[x] Done task @task{id=task-abc-123}\nLine 3\n";
+        let unchecked = sync_checkbox_in_note_text(lf_content, "task-abc-123", false);
+        assert_eq!(
+            unchecked,
+            "Line 1\n+[] Done task @task{id=task-abc-123}\nLine 3\n"
+        );
+
+        // Test loose match prevention: @task-abc-123 in plain text should NOT match another @task
+        let loose_content = "+[] Other task mentioning @task-abc-123 @task{id=other-task}\n";
+        let untouched = sync_checkbox_in_note_text(loose_content, "task-abc-123", true);
+        assert_eq!(untouched, loose_content);
     }
 }
 

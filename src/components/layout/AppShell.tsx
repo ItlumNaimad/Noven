@@ -27,10 +27,11 @@ import { toastStore } from '../../services/toastStore';
 import { matchesShortcut } from '../../stores/shortcutStore';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { type Project } from '../../types/kanban';
 import '../../styles/layout.css';
 
 export const AppShell: Component = () => {
-  const [projects, setProjects] = createSignal<any[]>([]);
+  const [projects, setProjects] = createSignal<Project[]>([]);
   const [activeProjectId, setActiveProjectId] = createSignal<string | null>(null);
   const [activeTab, setActiveTab] = createSignal('kanban');
   const [taskSubView, setTaskSubView] = createSignal<'kanban' | 'table' | 'timeline'>('kanban');
@@ -44,18 +45,17 @@ export const AppShell: Component = () => {
   const [isQuickTaskOpen, setIsQuickTaskOpen] = createSignal(false);
   const [isShortcutsModalOpen, setIsShortcutsModalOpen] = createSignal(false);
   const [isSlashCommandsModalOpen, setIsSlashCommandsModalOpen] = createSignal(false);
-  const [editingProject, setEditingProject] = createSignal<any | null>(null);
+  const [editingProject, setEditingProject] = createSignal<Project | null>(null);
   const [selectedNoteId, setSelectedNoteId] = createSignal<string | null>(null);
 
   const fetchProjects = async () => {
     try {
-      const fetchedProjects = await invoke<any[]>('list_projects');
+      const fetchedProjects = await invoke<Project[]>('list_projects');
       setProjects(fetchedProjects || []);
     } catch (e) {
       console.error('Failed to fetch projects:', e);
-      setProjects([
-        { id: 'mock-1', name: 'Mock Project', short_desc: 'Browser fallback' }
-      ]);
+      setProjects([]);
+      toastStore.error('Nie udało się pobrać listy projektów');
     }
   };
 

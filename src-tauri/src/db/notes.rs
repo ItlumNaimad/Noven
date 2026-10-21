@@ -1,8 +1,7 @@
 use super::models::Note;
 use rusqlite::params;
-use std::sync::MutexGuard;
 
-pub fn list_notes(db: &MutexGuard<rusqlite::Connection>, project_id: &str) -> Result<Vec<Note>, rusqlite::Error> {
+pub fn list_notes(db: &rusqlite::Connection, project_id: &str) -> Result<Vec<Note>, rusqlite::Error> {
     let mut stmt = db.prepare(
         "SELECT id, project_id, title, content, content_hash, created_at, updated_at, folder, file_path 
          FROM notes 
@@ -31,7 +30,7 @@ pub fn list_notes(db: &MutexGuard<rusqlite::Connection>, project_id: &str) -> Re
     Ok(result)
 }
 
-pub fn list_all_notes(db: &MutexGuard<rusqlite::Connection>, limit: u32) -> Result<Vec<Note>, rusqlite::Error> {
+pub fn list_all_notes(db: &rusqlite::Connection, limit: u32) -> Result<Vec<Note>, rusqlite::Error> {
     let mut stmt = db.prepare(
         "SELECT id, project_id, title, content, content_hash, created_at, updated_at, folder, file_path 
          FROM notes 
@@ -59,7 +58,7 @@ pub fn list_all_notes(db: &MutexGuard<rusqlite::Connection>, limit: u32) -> Resu
     Ok(result)
 }
 
-pub fn get_note(db: &MutexGuard<rusqlite::Connection>, note_id: &str) -> Result<Note, rusqlite::Error> {
+pub fn get_note(db: &rusqlite::Connection, note_id: &str) -> Result<Note, rusqlite::Error> {
     db.query_row(
         "SELECT id, project_id, title, content, content_hash, created_at, updated_at, folder, file_path 
          FROM notes 
@@ -82,7 +81,7 @@ pub fn get_note(db: &MutexGuard<rusqlite::Connection>, note_id: &str) -> Result<
 }
 
 pub fn create_note_with_folder(
-    db: &MutexGuard<rusqlite::Connection>,
+    db: &rusqlite::Connection,
     project_id: &str,
     title: &str,
     content: &str,
@@ -107,7 +106,7 @@ pub fn create_note_with_folder(
 }
 
 pub fn create_note(
-    db: &MutexGuard<rusqlite::Connection>,
+    db: &rusqlite::Connection,
     project_id: &str,
     title: &str,
     content: &str,
@@ -116,7 +115,7 @@ pub fn create_note(
 }
 
 pub fn update_note_full(
-    db: &MutexGuard<rusqlite::Connection>,
+    db: &rusqlite::Connection,
     note_id: &str,
     title: Option<&str>,
     content: Option<&str>,
@@ -157,7 +156,7 @@ pub fn update_note_full(
 }
 
 pub fn update_note(
-    db: &MutexGuard<rusqlite::Connection>,
+    db: &rusqlite::Connection,
     note_id: &str,
     title: Option<&str>,
     content: Option<&str>,
@@ -166,7 +165,7 @@ pub fn update_note(
 }
 
 pub fn update_note_folder(
-    db: &MutexGuard<rusqlite::Connection>,
+    db: &rusqlite::Connection,
     note_id: &str,
     folder: Option<&str>,
 ) -> Result<Note, rusqlite::Error> {
@@ -179,7 +178,7 @@ pub fn update_note_folder(
 }
 
 pub fn list_folders(
-    db: &MutexGuard<rusqlite::Connection>,
+    db: &rusqlite::Connection,
     project_id: &str,
 ) -> Result<Vec<String>, rusqlite::Error> {
     let mut stmt = db.prepare(
@@ -195,14 +194,14 @@ pub fn list_folders(
     Ok(res)
 }
 
-pub fn delete_note(db: &MutexGuard<rusqlite::Connection>, note_id: &str) -> Result<(), rusqlite::Error> {
+pub fn delete_note(db: &rusqlite::Connection, note_id: &str) -> Result<(), rusqlite::Error> {
     db.execute("DELETE FROM notes WHERE id = ?", params![note_id])?;
     Ok(())
 }
 
 /// Skanuje treść notatki w poszukiwaniu adnotacji `@task{...}` bez ID i tworzy wpisy w tabeli `tasks`
 fn sync_new_tasks_from_content(
-    db: &MutexGuard<rusqlite::Connection>,
+    db: &rusqlite::Connection,
     project_id: &str,
     note_id: &str,
     content: &str,
@@ -300,7 +299,7 @@ fn sync_new_tasks_from_content(
 
 /// Skanuje treść notatki i synchronizuje stan zadań w SQLite, gdy użytkownik zmienił checkbox `+[]` na `+[x]` lub odwrotnie
 fn sync_existing_tasks_from_content(
-    db: &MutexGuard<rusqlite::Connection>,
+    db: &rusqlite::Connection,
     project_id: &str,
     content: &str,
 ) {
