@@ -68,7 +68,7 @@ export const BentoCardWrapper: Component<BentoCardWrapperProps> = (props) => {
 
     e.preventDefault();
 
-    // Natychmiastowe podniesienie wizualne na szczyt DOM bez niszczenia komponentu w Solid Store
+    // Natychmiastowe podniesienie wizualne na szczyt DOM
     if (containerRef) {
       containerRef.style.zIndex = '9999';
       try {
@@ -84,8 +84,23 @@ export const BentoCardWrapper: Component<BentoCardWrapperProps> = (props) => {
 
     let latestX = startX;
     let latestY = startY;
+    let rafId: number | null = null;
 
     setIsDragging(true);
+
+    const updatePosition = () => {
+      rafId = null;
+      if (containerRef) {
+        containerRef.style.left = `${latestX}px`;
+        containerRef.style.top = `${latestY}px`;
+      }
+      setCurrentX(latestX);
+      setCurrentY(latestY);
+
+      if (hudRef) {
+        hudRef.textContent = `X: ${latestX}px • Y: ${latestY}px`;
+      }
+    };
 
     const handlePointerMove = (moveEvt: PointerEvent) => {
       const moveX = moveEvt.clientX - startMouseX;
@@ -98,7 +113,7 @@ export const BentoCardWrapper: Component<BentoCardWrapperProps> = (props) => {
       targetX = Math.max(16, targetX);
       targetY = Math.max(16, targetY);
 
-      // Przyciąganie do siatki (20px) w czasie rzeczywistym
+      // Przyciąganie do siatki (20px)
       if (props.snapToGrid) {
         targetX = Math.round(targetX / 20) * 20;
         targetY = Math.round(targetY / 20) * 20;
@@ -107,18 +122,17 @@ export const BentoCardWrapper: Component<BentoCardWrapperProps> = (props) => {
       latestX = targetX;
       latestY = targetY;
 
-      // Prawdziwa aktualizacja pozycji w czasie rzeczywistym!
-      if (containerRef) {
-        containerRef.style.left = `${targetX}px`;
-        containerRef.style.top = `${targetY}px`;
-      }
-
-      if (hudRef) {
-        hudRef.textContent = `X: ${targetX}px • Y: ${targetY}px`;
+      if (!rafId) {
+        rafId = requestAnimationFrame(updatePosition);
       }
     };
 
     const handlePointerUp = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+
       if (containerRef) {
         try {
           if (containerRef.hasPointerCapture(pointerId)) {
@@ -126,11 +140,19 @@ export const BentoCardWrapper: Component<BentoCardWrapperProps> = (props) => {
           }
         } catch (_) {}
         containerRef.style.zIndex = '';
+        containerRef.removeEventListener('pointermove', handlePointerMove);
+        containerRef.removeEventListener('pointerup', handlePointerUp);
+        containerRef.removeEventListener('pointercancel', handlePointerUp);
       }
 
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
 
+      if (containerRef) {
+        containerRef.style.left = `${latestX}px`;
+        containerRef.style.top = `${latestY}px`;
+      }
       setCurrentX(latestX);
       setCurrentY(latestY);
       setIsDragging(false);
@@ -139,8 +161,14 @@ export const BentoCardWrapper: Component<BentoCardWrapperProps> = (props) => {
       updateWidgetGeometry(props.widget.id, { x: latestX, y: latestY, bringToFront: true });
     };
 
-    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    if (containerRef) {
+      containerRef.addEventListener('pointermove', handlePointerMove, { passive: true });
+      containerRef.addEventListener('pointerup', handlePointerUp);
+      containerRef.addEventListener('pointercancel', handlePointerUp);
+    }
   };
 
   // ==================== 2. PŁYNNA OBSŁUGA SKALOWANIA W CZASIE RZECZYWISTYM ====================
@@ -165,8 +193,33 @@ export const BentoCardWrapper: Component<BentoCardWrapperProps> = (props) => {
 
     let latestW = startW;
     let latestH = startH;
+    let rafId: number | null = null;
 
     setIsResizing(true);
+
+    const updateSize = () => {
+      rafId = null;
+      if (containerRef) {
+        if (type === 'both' || type === 'width') {
+          containerRef.style.width = `${latestW}px`;
+        }
+        if (type === 'both' || type === 'height') {
+          containerRef.style.height = `${latestH}px`;
+        }
+      }
+      if (type === 'both' || type === 'width') {
+        setCurrentW(latestW);
+      }
+      if (type === 'both' || type === 'height') {
+        setCurrentH(latestH);
+      }
+
+      if (hudRef) {
+        const dispW = type === 'height' ? startW : latestW;
+        const dispH = type === 'width' ? startH : latestH;
+        hudRef.textContent = `${dispW} × ${dispH} px`;
+      }
+    };
 
     const handlePointerMove = (moveEvt: PointerEvent) => {
       const dw = moveEvt.clientX - startMouseX;
@@ -186,24 +239,17 @@ export const BentoCardWrapper: Component<BentoCardWrapperProps> = (props) => {
       latestW = targetW;
       latestH = targetH;
 
-      // Prawdziwa aktualizacja rozmiaru w czasie rzeczywistym!
-      if (containerRef) {
-        if (type === 'both' || type === 'width') {
-          containerRef.style.width = `${targetW}px`;
-        }
-        if (type === 'both' || type === 'height') {
-          containerRef.style.height = `${targetH}px`;
-        }
-      }
-
-      if (hudRef) {
-        const dispW = type === 'height' ? startW : targetW;
-        const dispH = type === 'width' ? startH : targetH;
-        hudRef.textContent = `${dispW} × ${dispH} px`;
+      if (!rafId) {
+        rafId = requestAnimationFrame(updateSize);
       }
     };
 
     const handlePointerUp = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+
       try {
         if (handleElem.hasPointerCapture(pointerId)) {
           handleElem.releasePointerCapture(pointerId);
@@ -216,9 +262,22 @@ export const BentoCardWrapper: Component<BentoCardWrapperProps> = (props) => {
 
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
 
-      setCurrentW(latestW);
-      setCurrentH(latestH);
+      if (containerRef) {
+        if (type === 'both' || type === 'width') {
+          containerRef.style.width = `${latestW}px`;
+        }
+        if (type === 'both' || type === 'height') {
+          containerRef.style.height = `${latestH}px`;
+        }
+      }
+      if (type === 'both' || type === 'width') {
+        setCurrentW(latestW);
+      }
+      if (type === 'both' || type === 'height') {
+        setCurrentH(latestH);
+      }
       setIsResizing(false);
 
       // Atomowy zapis do bentoStore po puszczeniu myszki
@@ -229,8 +288,9 @@ export const BentoCardWrapper: Component<BentoCardWrapperProps> = (props) => {
       });
     };
 
-    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
   };
 
   return (

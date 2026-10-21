@@ -15,7 +15,14 @@ export const POMODORO_TIMES: Record<PomodoroMode, number> = {
 export const [pomodoroMode, setPomodoroMode] = createSignal<PomodoroMode>('work');
 export const [pomodoroTimeLeft, setPomodoroTimeLeft] = createSignal<number>(POMODORO_TIMES.work);
 export const [isPomodoroRunning, setIsPomodoroRunning] = createSignal<boolean>(false);
-export const [isInAppTimerOpen, setIsInAppTimerOpen] = createSignal<boolean>(true);
+export const [isInAppTimerOpen, setIsInAppTimerOpenState] = createSignal<boolean>(
+  localStorage.getItem('noven_inapp_timer_open') === 'true'
+);
+
+export function setIsInAppTimerOpen(open: boolean) {
+  setIsInAppTimerOpenState(open);
+  localStorage.setItem('noven_inapp_timer_open', String(open));
+}
 export const [selectedTaskId, setSelectedTaskId] = createSignal<string>('');
 export const [selectedTaskTitle, setSelectedTaskTitle] = createSignal<string>('');
 

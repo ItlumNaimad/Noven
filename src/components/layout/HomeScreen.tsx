@@ -277,9 +277,6 @@ export const HomeScreen: Component<HomeScreenProps> = (props) => {
         </div>
       </Show>
 
-      {/* Winieta brzegowa */}
-      <div class="screen-vignette" />
-
       {/* Cyber-siatka linii pomocniczych */}
       <div class="cyber-grid-overlay" />
 
