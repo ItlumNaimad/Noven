@@ -188,13 +188,21 @@ pub fn move_task(db: &Database, task_id: &str, new_column_id: &str, new_sort_ord
         |row| Ok(row.get::<_, i32>(0)? == 1)
     ).unwrap_or(false);
 
-    let completed_at = if is_done {
-        Some(chrono::Utc::now().to_rfc3339())
-    } else {
-        None
+    let (old_col, old_completed): (String, Option<String>) = conn.query_row(
+        "SELECT column_id, completed_at FROM tasks WHERE id = ?1",
+        [&real_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+
+    let now = chrono::Utc::now().to_rfc3339();
+
+    let completed_at = match (is_done, old_completed) {
+        (true, Some(prev)) => Some(prev),        // jeśli zadanie już było w done i tylko zmienia kolejność -> zachowaj pierwotną datę ukończenia
+        (true, None)       => Some(now.clone()), // pierwsze wejście do kolumny done
+        (false, _)         => None,              // powrót z done do in-progress/todo -> wyczyść
     };
 
-    let updated_at = chrono::Utc::now().to_rfc3339();
+    let updated_at = now.clone();
 
     conn.execute(
         "UPDATE tasks 
@@ -202,6 +210,15 @@ pub fn move_task(db: &Database, task_id: &str, new_column_id: &str, new_sort_ord
          WHERE id = ?6",
         params![new_column_id, new_sort_order, source, updated_at, completed_at, &real_id],
     )?;
+
+    if old_col != new_column_id {
+        let movement_id = crate::utils::id::generate_uuid();
+        conn.execute(
+            "INSERT INTO task_movements (id, task_id, from_column_id, to_column_id, moved_at, source)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![movement_id, real_id, old_col, new_column_id, now, source],
+        )?;
+    }
 
     // Synchronizacja NVT: Pobieramy projekt tego zadania
     let project_id_res: Result<String, _> = conn.query_row(
@@ -479,6 +496,91 @@ mod tests {
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].id, "uuid-task-bbb-2");
     }
+
+    #[test]
+    fn test_move_task_movements_and_completed_at_preservation() {
+        let db = Database::new_in_memory().unwrap();
+
+        let proj = Project {
+            id: "proj-m".to_string(),
+            name: "Project Movement".to_string(),
+            short_desc: "".to_string(),
+            icon_path: None,
+            color: "#6366f1".to_string(),
+            detailed_doc: None,
+            has_sprints: false,
+            created_at: "2026-10-21T00:00:00Z".to_string(),
+            updated_at: "2026-10-21T00:00:00Z".to_string(),
+            last_opened_at: None,
+            sort_order: 0,
+            is_archived: false,
+            cover_image: None,
+            project_dir: None,
+        };
+        crate::db::projects::create_project(&db, proj).unwrap();
+
+        {
+            let conn = db.writer.lock().unwrap();
+            conn.execute(
+                "INSERT INTO kanban_columns (id, project_id, name, sort_order, is_done, created_at)
+                 VALUES ('c-todo', 'proj-m', 'To Do', 0, 0, '2026-10-21'),
+                        ('c-done', 'proj-m', 'Done', 1, 1, '2026-10-21')",
+                [],
+            ).unwrap();
+        }
+
+        let task = Task {
+            id: "task-move-1".to_string(),
+            short_id: Some("mv01".to_string()),
+            project_id: "proj-m".to_string(),
+            column_id: "c-todo".to_string(),
+            sprint_id: None,
+            title: "Task to move".to_string(),
+            description: "".to_string(),
+            priority: Priority::None,
+            sort_order: 0,
+            created_at: "2026-10-21T00:00:00Z".to_string(),
+            updated_at: "2026-10-21T00:00:00Z".to_string(),
+            completed_at: None,
+            due_date: None,
+            estimated_hours: None,
+            actual_hours: None,
+            is_active: false,
+            nvt_source_id: None,
+            nvt_checkbox_id: None,
+            source: "ui".to_string(),
+            sync_status: "synced".to_string(),
+            assignee_id: None,
+        };
+        create_task(&db, task).unwrap();
+
+        // 1. Przeniesienie do Done -> completed_at powinno zostać ustawione, wpis w task_movements
+        let moved_done = move_task(&db, "task-move-1", "c-done", 0, "freebuff").unwrap();
+        assert!(moved_done.completed_at.is_some());
+        let initial_completed_at = moved_done.completed_at.unwrap();
+
+        // Weryfikacja task_movements
+        {
+            let conn = db.writer.lock().unwrap();
+            let (from_col, to_col, source): (String, String, String) = conn.query_row(
+                "SELECT from_column_id, to_column_id, source FROM task_movements WHERE task_id = 'task-move-1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            ).unwrap();
+            assert_eq!(from_col, "c-todo");
+            assert_eq!(to_col, "c-done");
+            assert_eq!(source, "freebuff");
+        }
+
+        // 2. Zmiana kolejności wewnątrz Done -> completed_at NIE powinno się zmienić!
+        let reordered_done = move_task(&db, "task-move-1", "c-done", 1, "ui").unwrap();
+        assert_eq!(reordered_done.completed_at, Some(initial_completed_at));
+
+        // 3. Przeniesienie z powrotem do To Do -> completed_at powinno być None
+        let moved_back = move_task(&db, "task-move-1", "c-todo", 0, "kimi").unwrap();
+        assert!(moved_back.completed_at.is_none());
+    }
 }
+
 
 

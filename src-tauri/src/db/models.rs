@@ -155,6 +155,8 @@ pub struct TaskMovement {
     pub from_column_id: Option<String>,
     pub to_column_id: String,
     pub moved_at: String,
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -179,6 +181,8 @@ pub struct Note {
     pub updated_at: String,
     #[serde(default)]
     pub folder: Option<String>,
+    #[serde(default)]
+    pub file_path: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

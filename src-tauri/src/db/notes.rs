@@ -4,7 +4,7 @@ use std::sync::MutexGuard;
 
 pub fn list_notes(db: &MutexGuard<rusqlite::Connection>, project_id: &str) -> Result<Vec<Note>, rusqlite::Error> {
     let mut stmt = db.prepare(
-        "SELECT id, project_id, title, content, content_hash, created_at, updated_at, folder 
+        "SELECT id, project_id, title, content, content_hash, created_at, updated_at, folder, file_path 
          FROM notes 
          WHERE project_id = ? 
          ORDER BY updated_at DESC"
@@ -20,6 +20,7 @@ pub fn list_notes(db: &MutexGuard<rusqlite::Connection>, project_id: &str) -> Re
             created_at: row.get(5)?,
             updated_at: row.get(6)?,
             folder: row.get(7).unwrap_or(None),
+            file_path: row.get(8).unwrap_or(None),
         })
     })?;
 
@@ -32,7 +33,7 @@ pub fn list_notes(db: &MutexGuard<rusqlite::Connection>, project_id: &str) -> Re
 
 pub fn list_all_notes(db: &MutexGuard<rusqlite::Connection>, limit: u32) -> Result<Vec<Note>, rusqlite::Error> {
     let mut stmt = db.prepare(
-        "SELECT id, project_id, title, content, content_hash, created_at, updated_at, folder 
+        "SELECT id, project_id, title, content, content_hash, created_at, updated_at, folder, file_path 
          FROM notes 
          ORDER BY updated_at DESC LIMIT ?"
     )?;
@@ -47,6 +48,7 @@ pub fn list_all_notes(db: &MutexGuard<rusqlite::Connection>, limit: u32) -> Resu
             created_at: row.get(5)?,
             updated_at: row.get(6)?,
             folder: row.get(7).unwrap_or(None),
+            file_path: row.get(8).unwrap_or(None),
         })
     })?;
 
@@ -59,7 +61,7 @@ pub fn list_all_notes(db: &MutexGuard<rusqlite::Connection>, limit: u32) -> Resu
 
 pub fn get_note(db: &MutexGuard<rusqlite::Connection>, note_id: &str) -> Result<Note, rusqlite::Error> {
     db.query_row(
-        "SELECT id, project_id, title, content, content_hash, created_at, updated_at, folder 
+        "SELECT id, project_id, title, content, content_hash, created_at, updated_at, folder, file_path 
          FROM notes 
          WHERE id = ?",
         params![note_id],
@@ -73,6 +75,7 @@ pub fn get_note(db: &MutexGuard<rusqlite::Connection>, note_id: &str) -> Result<
                 created_at: row.get(5)?,
                 updated_at: row.get(6)?,
                 folder: row.get(7).unwrap_or(None),
+                file_path: row.get(8).unwrap_or(None),
             })
         },
     )

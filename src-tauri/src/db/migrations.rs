@@ -169,23 +169,26 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             CREATE TRIGGER ensure_daily_stats_exists
             BEFORE INSERT ON tasks
             BEGIN
-                INSERT OR IGNORE INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
-                VALUES (lower(hex(randomblob(16))), NEW.project_id, date('now'), 0, 0, 0);
+                INSERT INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
+                VALUES (lower(hex(randomblob(16))), NEW.project_id, date('now'), 0, 0, 0)
+                ON CONFLICT(project_id, date) DO NOTHING;
             END;
 
             CREATE TRIGGER ensure_daily_stats_exists_update
-            BEFORE UPDATE ON tasks
+            BEFORE UPDATE OF completed_at ON tasks
             BEGIN
-                INSERT OR IGNORE INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
-                VALUES (lower(hex(randomblob(16))), NEW.project_id, date('now'), 0, 0, 0);
+                INSERT INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
+                VALUES (lower(hex(randomblob(16))), NEW.project_id, date('now'), 0, 0, 0)
+                ON CONFLICT(project_id, date) DO NOTHING;
             END;
 
             CREATE TRIGGER ensure_daily_stats_exists_move
             BEFORE INSERT ON task_movements
             BEGIN
-                INSERT OR IGNORE INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
+                INSERT INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
                 SELECT lower(hex(randomblob(16))), project_id, date('now'), 0, 0, 0
-                FROM tasks WHERE id = NEW.task_id;
+                FROM tasks WHERE id = NEW.task_id
+                ON CONFLICT(project_id, date) DO NOTHING;
             END;
 
             -- Trigger: Rejestrowanie utworzenia taska
@@ -315,6 +318,56 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         )?;
     }
 
+    if current_version < 8 {
+        apply_migration(
+            conn,
+            8,
+            "
+            -- 1. Poprawa triggerów daily_stats: zastąpienie kruchych INSERT OR IGNORE nowoczesnym ON CONFLICT DO NOTHING (fix błędu UPSERT z instrukcja.md)
+            DROP TRIGGER IF EXISTS ensure_daily_stats_exists;
+            DROP TRIGGER IF EXISTS ensure_daily_stats_exists_update;
+            DROP TRIGGER IF EXISTS ensure_daily_stats_exists_move;
+
+            CREATE TRIGGER ensure_daily_stats_exists
+            BEFORE INSERT ON tasks
+            BEGIN
+                INSERT INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
+                VALUES (lower(hex(randomblob(16))), NEW.project_id, date('now'), 0, 0, 0)
+                ON CONFLICT(project_id, date) DO NOTHING;
+            END;
+
+            CREATE TRIGGER ensure_daily_stats_exists_update
+            BEFORE UPDATE OF completed_at ON tasks
+            BEGIN
+                INSERT INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
+                VALUES (lower(hex(randomblob(16))), NEW.project_id, date('now'), 0, 0, 0)
+                ON CONFLICT(project_id, date) DO NOTHING;
+            END;
+
+            CREATE TRIGGER ensure_daily_stats_exists_move
+            BEFORE INSERT ON task_movements
+            BEGIN
+                INSERT INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
+                SELECT lower(hex(randomblob(16))), project_id, date('now'), 0, 0, 0
+                FROM tasks WHERE id = NEW.task_id
+                ON CONFLICT(project_id, date) DO NOTHING;
+            END;
+
+            -- 2. Kolumna file_path w tabeli notes dla jednoznacznego powiązania z plikiem w Vault (MCP-05)
+            ALTER TABLE notes ADD COLUMN file_path TEXT;
+
+            -- 3. Kolumna source w tabeli task_movements do śledzenia źródła zmian (AGENTS.md P4 / DATA-07)
+            ALTER TABLE task_movements ADD COLUMN source TEXT DEFAULT 'ui';
+
+            -- 4. Indeksy dla gorących ścieżek zapytań (DATA-06)
+            CREATE INDEX IF NOT EXISTS idx_tasks_project_sort ON tasks(project_id, sort_order);
+            CREATE INDEX IF NOT EXISTS idx_tasks_column ON tasks(column_id);
+            CREATE INDEX IF NOT EXISTS idx_tasks_sprint ON tasks(sprint_id);
+            CREATE INDEX IF NOT EXISTS idx_tasks_completed ON tasks(project_id, completed_at);
+            "
+        )?;
+    }
+
     Ok(())
 }
 
@@ -335,7 +388,47 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(version, 7);
+        assert_eq!(version, 8);
+    }
+
+    #[test]
+    fn test_upsert_on_conflict_with_triggers() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run_migrations(&mut conn).unwrap();
+
+        // Stwórz projekt i kolumnę kanban
+        conn.execute(
+            "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p-upsert', 'Test Upsert', '2026-10-21', '2026-10-21')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO kanban_columns (id, project_id, name, sort_order, created_at) VALUES ('c-todo', 'p-upsert', 'To Do', 0, '2026-10-21')",
+            [],
+        ).unwrap();
+
+        // 1. Pierwszy INSERT zadania (uruchamia BEFORE INSERT trigger)
+        conn.execute(
+            "INSERT INTO tasks (id, project_id, column_id, title, sort_order, created_at, updated_at)
+             VALUES ('task-upsert-1', 'p-upsert', 'c-todo', 'Pierwotny tytuł', 0, '2026-10-21', '2026-10-21')",
+            [],
+        ).unwrap();
+
+        // 2. Operacja UPSERT z ON CONFLICT (wcześniej rzucała IntegrityError na daily_stats z powodu triggerów)
+        let upsert_res = conn.execute(
+            "INSERT INTO tasks (id, project_id, column_id, title, sort_order, created_at, updated_at)
+             VALUES ('task-upsert-1', 'p-upsert', 'c-todo', 'Zaktualizowany tytuł', 1, '2026-10-21', '2026-10-21')
+             ON CONFLICT(id) DO UPDATE SET title = excluded.title, sort_order = excluded.sort_order",
+            [],
+        );
+
+        assert!(upsert_res.is_ok(), "Operacja UPSERT powinna przejść bez błędów IntegrityError");
+
+        let title: String = conn.query_row(
+            "SELECT title FROM tasks WHERE id = 'task-upsert-1'",
+            [],
+            |r| r.get(0),
+        ).unwrap();
+        assert_eq!(title, "Zaktualizowany tytuł");
     }
 
     #[test]
@@ -346,7 +439,7 @@ mod tests {
         // Próba migracji z błędem w SQL
         let res = apply_migration(
             &mut conn,
-            8,
+            9,
             "
             CREATE TABLE test_partial (id TEXT PRIMARY KEY);
             THIS_IS_INVALID_SQL_THAT_FAILS;
@@ -354,7 +447,7 @@ mod tests {
         );
         assert!(res.is_err());
 
-        // Wersja 8 nie powinna zostać zarejestrowana
+        // Wersja 9 nie powinna zostać zarejestrowana (stan bazy pozostaje na v8)
         let version: i32 = conn
             .query_row(
                 "SELECT COALESCE(MAX(version), 0) FROM schema_version",
@@ -362,7 +455,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 7);
+        assert_eq!(version, 8);
 
         // Tabela test_partial nie powinna istnieć w bazie (wycofana przez rollback transakcji)
         let table_exists: bool = conn
