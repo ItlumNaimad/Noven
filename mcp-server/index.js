@@ -146,13 +146,25 @@ const TOOLS = [
     },
   },
   {
-    name: 'noven_create_task',
-    description: 'Tworzy nowe zadanie w wybranej kolumnie projektu Noven.',
+    name: 'noven_get_kanban_board',
+    description: 'Pobiera kompletną tablicę Kanban (kolumny z pogrupowanymi i posortowanymi zadaniami) w jednym zapytaniu.',
     inputSchema: {
       type: 'object',
       properties: {
         project_id: { type: 'string', description: 'ID projektu' },
-        column_id: { type: 'string', description: 'ID kolumny Kanbanu' },
+      },
+      required: ['project_id'],
+    },
+  },
+  {
+    name: 'noven_create_task',
+    description: 'Tworzy nowe zadanie w wybranej kolumnie projektu Noven (obsługuje column_id lub bezpośrednią nazwę column_name, np. "To Do", "Backlog").',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'ID projektu' },
+        column_id: { type: 'string', description: 'ID kolumny Kanbanu (opcjonalne jeśli podano column_name)' },
+        column_name: { type: 'string', description: 'Nazwa kolumny Kanbanu (np. "To Do", "Backlog", "In Progress", "Done")' },
         title: { type: 'string', description: 'Tytuł zadania' },
         description: { type: 'string', description: 'Opis zadania (obsługuje Markdown/NVT)' },
         priority: {
@@ -163,7 +175,7 @@ const TOOLS = [
         estimated_hours: { type: 'number', description: 'Szacowany czas wykonania w godzinach' },
         due_date: { type: 'string', description: 'Termin wykonania (RRRR-MM-DD)' },
       },
-      required: ['project_id', 'column_id', 'title'],
+      required: ['project_id', 'title'],
     },
   },
   {
@@ -186,15 +198,16 @@ const TOOLS = [
   },
   {
     name: 'noven_move_task',
-    description: 'Przenosi zadanie do innej kolumny Kanbanu (np. do kolumny Done z automatycznym oznaczeniem ukończenia).',
+    description: 'Przenosi zadanie do innej kolumny Kanbanu (obsługuje new_column_id lub bezpośrednią nazwę target_column_name, np. "Done", "Review").',
     inputSchema: {
       type: 'object',
       properties: {
         project_id: { type: 'string', description: 'ID projektu' },
         task_id: { type: 'string', description: 'ID zadania' },
-        new_column_id: { type: 'string', description: 'ID docelowej kolumny Kanban' },
+        new_column_id: { type: 'string', description: 'ID docelowej kolumny Kanban (opcjonalne jeśli podano target_column_name)' },
+        target_column_name: { type: 'string', description: 'Nazwa docelowej kolumny Kanban (np. "Done", "Review", "In Progress")' },
       },
-      required: ['project_id', 'task_id', 'new_column_id'],
+      required: ['project_id', 'task_id'],
     },
   },
   {
@@ -442,6 +455,25 @@ const TOOLS = [
       required: ['path', 'message'],
     },
   },
+  {
+    name: 'noven_sync_project_files',
+    description: 'Synchronizuje stan między bazą SQLite (data.db) a plikami dyskowymi .noven/*.json oraz .nvt projektu, emitując event odświeżenia UI.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'ID projektu' },
+      },
+      required: ['project_id'],
+    },
+  },
+  {
+    name: 'noven_inspect_schema',
+    description: 'Pobiera bezpiecznie strukturę schematu tabel i kolumn bazy SQLite projektu (zastępuje blokowane zapytania PRAGMA).',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
 ];
 
 const RESOURCES = [
@@ -476,11 +508,15 @@ async function handleToolCall(name, args) {
     case 'noven_list_tasks':
       return await callNovenApi(`/api/projects/${args.project_id}/tasks`);
 
+    case 'noven_get_kanban_board':
+      return await callNovenApi(`/api/projects/${args.project_id}/board`);
+
     case 'noven_create_task':
       return await callNovenApi(`/api/projects/${args.project_id}/tasks`, {
         method: 'POST',
         body: JSON.stringify({
           column_id: args.column_id,
+          column_name: args.column_name,
           title: args.title,
           description: args.description || '',
           priority: args.priority || 'none',
@@ -501,6 +537,7 @@ async function handleToolCall(name, args) {
         method: 'POST',
         body: JSON.stringify({
           new_column_id: args.new_column_id,
+          target_column_name: args.target_column_name || args.new_column_name,
           source: 'mcp',
         }),
       });
@@ -586,9 +623,13 @@ async function handleToolCall(name, args) {
       });
 
     case 'noven_vault_sync':
+    case 'noven_sync_project_files':
       return await callNovenApi(`/api/projects/${args.project_id}/vault/sync`, {
         method: 'POST',
       });
+
+    case 'noven_inspect_schema':
+      return await callNovenApi('/api/system/schema');
 
     case 'noven_git_status':
       return await callNovenApi(`/api/git/status?path=${encodeURIComponent(args.path)}`);

@@ -10,7 +10,7 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path as FsPath;
 use tokio::sync::broadcast;
 
@@ -92,13 +92,15 @@ pub fn create_router(state: AppState) -> Router {
     Router::new()
         // WebSocket Event Bus (AGENTS.md Section 5.6)
         .route("/ws", get(ws_handler))
-        // Status & Projects
+        // Status, System & Projects
         .route("/api/health", get(health_check))
         .route("/api/status", get(get_status))
+        .route("/api/system/schema", get(inspect_schema))
         .route("/api/projects", get(list_projects).post(create_project))
         .route("/api/projects/:pid", get(get_project).put(update_project).delete(delete_project))
-        // Columns
+        // Columns & Kanban Board
         .route("/api/projects/:pid/columns", get(list_columns))
+        .route("/api/projects/:pid/board", get(get_kanban_board))
         // Tasks
         .route("/api/projects/:pid/tasks", get(list_tasks).post(create_task))
         .route("/api/projects/:pid/tasks/:tid", get(get_task).put(update_task).delete(delete_task))
@@ -165,6 +167,61 @@ async fn get_status(
             "project_dir": p.project_dir
         })).collect::<Vec<_>>()
     })))
+}
+
+async fn inspect_schema(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    check_auth(&headers, &state.token)?;
+
+    let tables: Vec<String> = state.db.read(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name;"
+        )?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        let mut list = Vec::new();
+        for r in rows {
+            if let Ok(name) = r {
+                list.push(name);
+            }
+        }
+        Ok(list)
+    }).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+
+    let mut schema = serde_json::Map::new();
+    for table in tables {
+        let cols: Vec<serde_json::Value> = state.db.read(|conn| {
+            let escaped = table.replace('\'', "''");
+            let mut stmt = conn.prepare(&format!("PRAGMA table_info('{}');", escaped))?;
+            let rows = stmt.query_map([], |r| {
+                Ok(serde_json::json!({
+                    "cid": r.get::<_, i64>(0)?,
+                    "name": r.get::<_, String>(1)?,
+                    "type": r.get::<_, String>(2)?,
+                    "notnull": r.get::<_, i64>(3)? != 0,
+                    "dflt_value": r.get::<_, Option<String>>(4)?,
+                    "pk": r.get::<_, i64>(5)? != 0,
+                }))
+            })?;
+            let mut col_list = Vec::new();
+            for c in rows {
+                if let Ok(val) = c {
+                    col_list.push(val);
+                }
+            }
+            Ok(col_list)
+        }).unwrap_or_default();
+
+        schema.insert(table, serde_json::Value::Array(cols));
+    }
+
+    Ok(Json(serde_json::json!({ "schema": schema })))
 }
 
 async fn list_projects(
@@ -348,6 +405,96 @@ async fn list_columns(
     Ok(Json(cols))
 }
 
+#[derive(Serialize)]
+struct KanbanBoardColumn {
+    id: String,
+    name: String,
+    color: String,
+    is_done: bool,
+    sort_order: i32,
+    tasks: Vec<Task>,
+}
+
+#[derive(Serialize)]
+struct KanbanBoardResponse {
+    project_id: String,
+    columns: Vec<KanbanBoardColumn>,
+    total_tasks: usize,
+}
+
+async fn get_kanban_board(
+    State(state): State<AppState>,
+    Path(pid): Path<String>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    check_auth(&headers, &state.token)?;
+
+    let cols = crate::db::columns::list_columns(&state.db, &pid).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+
+    let tasks = crate::db::tasks::list_tasks(&state.db, &pid).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+
+    let total_tasks = tasks.len();
+    let board_columns: Vec<KanbanBoardColumn> = cols
+        .into_iter()
+        .map(|col| {
+            let col_tasks: Vec<Task> = tasks
+                .iter()
+                .filter(|t| t.column_id == col.id)
+                .cloned()
+                .collect();
+            KanbanBoardColumn {
+                id: col.id,
+                name: col.name,
+                color: col.color,
+                is_done: col.is_done,
+                sort_order: col.sort_order,
+                tasks: col_tasks,
+            }
+        })
+        .collect();
+
+    Ok(Json(KanbanBoardResponse {
+        project_id: pid,
+        columns: board_columns,
+        total_tasks,
+    }))
+}
+
+fn resolve_column_id(db: &Database, project_id: &str, id_or_name: &str) -> Result<String, String> {
+    let cols = crate::db::columns::list_columns(db, project_id).map_err(|e| e.to_string())?;
+    // 1. Direct ID match
+    if let Some(col) = cols.iter().find(|c| c.id == id_or_name) {
+        return Ok(col.id.clone());
+    }
+    // 2. Case-insensitive name match
+    let trimmed = id_or_name.trim();
+    if let Some(col) = cols.iter().find(|c| c.name.eq_ignore_ascii_case(trimmed)) {
+        return Ok(col.id.clone());
+    }
+    // 3. Simplified name match (e.g. "todo" matches "To Do")
+    let simplified = trimmed.to_lowercase().replace(' ', "").replace('-', "").replace('_', "");
+    if let Some(col) = cols.iter().find(|c| {
+        c.name.to_lowercase().replace(' ', "").replace('-', "").replace('_', "") == simplified
+    }) {
+        return Ok(col.id.clone());
+    }
+    Err(format!(
+        "Nie znaleziono kolumny '{}' w projekcie. Dostępne kolumny: {}",
+        id_or_name,
+        cols.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")
+    ))
+}
+
 async fn list_tasks(
     State(state): State<AppState>,
     Path(pid): Path<String>,
@@ -367,7 +514,8 @@ async fn list_tasks(
 
 #[derive(Deserialize)]
 struct CreateTaskPayload {
-    column_id: String,
+    column_id: Option<String>,
+    column_name: Option<String>,
     title: String,
     description: Option<String>,
     priority: Option<String>,
@@ -384,6 +532,22 @@ async fn create_task(
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
     check_auth(&headers, &state.token)?;
 
+    let col_target = payload.column_id.as_deref().or(payload.column_name.as_deref());
+    let resolved_col_id = match col_target {
+        Some(target) => resolve_column_id(&state.db, &pid, target).map_err(|err_msg| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": err_msg })),
+            )
+        })?,
+        None => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": "Wymagane pole 'column_id' lub 'column_name'." })),
+            ));
+        }
+    };
+
     let priority = match payload.priority.as_deref() {
         Some("low") => Priority::Low,
         Some("medium") => Priority::Medium,
@@ -396,7 +560,7 @@ async fn create_task(
         id: uuid::Uuid::new_v4().to_string(),
         short_id: None,
         project_id: pid,
-        column_id: payload.column_id,
+        column_id: resolved_col_id,
         sprint_id: None,
         title: payload.title,
         description: payload.description.unwrap_or_default(),
@@ -548,24 +712,45 @@ async fn delete_task(
 
 #[derive(Deserialize)]
 struct MoveTaskPayload {
-    new_column_id: String,
+    new_column_id: Option<String>,
+    target_column_name: Option<String>,
+    new_column_name: Option<String>,
     sort_order: Option<i32>,
     source: Option<String>,
 }
 
 async fn move_task(
     State(state): State<AppState>,
-    Path((_pid, tid)): Path<(String, String)>,
+    Path((pid, tid)): Path<(String, String)>,
     headers: HeaderMap,
     Json(payload): Json<MoveTaskPayload>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
     check_auth(&headers, &state.token)?;
 
+    let target = payload.new_column_id.as_deref()
+        .or(payload.target_column_name.as_deref())
+        .or(payload.new_column_name.as_deref());
+
+    let resolved_col_id = match target {
+        Some(t) => resolve_column_id(&state.db, &pid, t).map_err(|err_msg| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": err_msg })),
+            )
+        })?,
+        None => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": "Wymagane pole 'new_column_id' lub 'target_column_name'." })),
+            ));
+        }
+    };
+
     let source = payload.source.unwrap_or_else(|| "mcp".to_string());
     let moved = crate::db::tasks::move_task(
         &state.db,
         &tid,
-        &payload.new_column_id,
+        &resolved_col_id,
         payload.sort_order.unwrap_or(0),
         &source,
     ).map_err(|e| {
