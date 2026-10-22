@@ -1,6 +1,7 @@
 import { type Component, createSignal, createEffect, For, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { invoke } from '@tauri-apps/api/core';
+import mermaid from 'mermaid';
 import { BookOpen, FileText, Search, Copy, Check, ExternalLink, Sparkles, Plus, Grid, Columns } from 'lucide-solid';
 import { handleEditorKeyDown } from '../../lib/editorUtils';
 import { toastStore } from '../../services/toastStore';
@@ -269,6 +270,78 @@ Możesz nadawać kolory dowolnym fragmentom tekstu:
 vline{height="1.4em", color="#38bdf8"} c{cyan}[Wpis architektury] Tekst bezpośrednio obok separatora.
 `,
   },
+  {
+    id: 'alignment',
+    category: 'formatting',
+    name: '[Pozycjonowanie Tekstu (Lewo, Środek, Prawo, Justowanie)]',
+    badge: 'Wyrównanie & Align',
+    code: `# Pozycjonowanie i Wyrównywanie Tekstu w NVT
+
+NovumText wspiera dedykowane bloki i znaczniki inline do wyrównywania tekstu:
+
+## 1. Wyśrodkowanie (center)
+center{
+Ten tekst jest idealnie wyśrodkowany na stronie dokumentu.
+Możesz umieszczać tu dedykowane cytaty, wstępy lub hasła.
+}
+
+## 2. Wyrównanie do Prawej (right)
+right{
+Autor: Zespół Noven
+Data wydania: 2026-10-24
+Wersja specyfikacji: 2.5
+}
+
+## 3. Wyjustowanie / Wypełnienie Tekstu (justify)
+justify{
+Wyjustowany akapit rozkłada odstępy między wyrazami równomiernie od lewej do prawej krawędzi bloku, gwarantując elegancki, profesjonalny wygląd typograficzny artykułu lub raportu.
+}
+
+## 4. Wyrównanie Inline:
+Możesz również formatować poszczególne fragmenty: center{wyśrodkowany fragment}, right{podpis po prawej} lub align{justify, długi wyjustowany fragment tekstu}.`,
+  },
+  {
+    id: 'mermaid',
+    category: 'charts',
+    name: '[Diagramy Mermaid (Grafy, Sekwencje, Stany)]',
+    badge: 'Mermaid AST',
+    code: `# Diagramy Mermaid w Dokumentach NVT
+
+Noven renderuje interaktywne diagramy Mermaid bezpośrednio w podglądzie dokumentu!
+
+## 1. Graf Przepływu (Flowchart):
+\`\`\`mermaid
+graph TD
+    A[Start: Inicjalizacja Projektu] --> B{Wybór Architektury}
+    B -->|Tauri v2 + Rust| C[Wysoka Wydajność]
+    B -->|Electron| D[Wysoki Narzut RAM]
+    C --> E[Noven Core Ready]
+\`\`\`
+
+## 2. Diagram Sekwencji:
+\`\`\`mermaid
+sequenceDiagram
+    autonumber
+    actor Dev as Programista
+    participant UI as Noven UI
+    participant Rust as Rust Backend
+    participant SQLite as SQLite WAL
+    Dev->>UI: Wstaw zadanie @task
+    UI->>Rust: parse_nvt_content
+    Rust->>SQLite: Transakcja WAL
+    SQLite-->>UI: Live Event task-created
+\`\`\`
+
+## 3. Diagram Stanów:
+\`\`\`mermaid
+stateDiagram-v2
+    [*] --> Planowane
+    Planowane --> WToku: Przeciągnięcie w Kanbanie
+    WToku --> Przegląd: Oznaczenie checkboxa
+    Przegląd --> Ukończone: Zatwierdzenie
+    Ukończone --> [*]
+\`\`\``,
+  },
 ];
 
 const NVT_CARDS: NvtCardItem[] = [
@@ -518,6 +591,27 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
       parseNvt(text);
     }, 150);
     return () => clearTimeout(timer);
+  });
+
+  // Renderowanie diagramów Mermaid w podglądzie przewodnika
+  createEffect(() => {
+    const _html = renderedHtml();
+    if (!props.isOpen || !_html) return;
+    setTimeout(async () => {
+      try {
+        const previewEl = document.querySelector('.nvt-guide-preview');
+        if (previewEl) {
+          const els = previewEl.querySelectorAll('.mermaid:not([data-processed="true"])');
+          if (els.length > 0) {
+            await mermaid.run({
+              nodes: Array.from(els) as HTMLElement[],
+            });
+          }
+        }
+      } catch (err) {
+        console.warn('NvtGuideModal Mermaid render error:', err);
+      }
+    }, 60);
   });
 
   const handleSelectPreset = (preset: NvtPreset) => {

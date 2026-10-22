@@ -75,6 +75,7 @@ pub fn get_handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         note_commands::delete_note,
         note_commands::toggle_nvt_task,
         note_commands::list_all_notes,
+        note_commands::save_project_image,
         pdf_commands::pick_pdf_file,
         pdf_commands::extract_pdf_from_path,
         pdf_commands::extract_pdf_from_bytes,

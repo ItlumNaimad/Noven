@@ -1,4 +1,5 @@
 import { type Component, createSignal, Show } from 'solid-js';
+import { invoke } from '@tauri-apps/api/core';
 import {
   Image as ImageIcon,
   Upload,
@@ -14,6 +15,7 @@ interface InsertImageModalProps {
   isOpen: boolean;
   onClose: () => void;
   onInsert: (snippet: string) => void;
+  projectId?: string;
 }
 
 export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
@@ -35,10 +37,26 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
     if (input.files && input.files[0]) {
       const file = input.files[0];
       const reader = new FileReader();
-      reader.onload = (loadEvent) => {
+      reader.onload = async (loadEvent) => {
         const result = loadEvent.target?.result as string;
         if (result) {
-          setImageUrl(result);
+          if (props.projectId) {
+            try {
+              const res: any = await invoke('save_project_image', {
+                projectId: props.projectId,
+                folder: 'images',
+                fileName: file.name,
+                base64Data: result,
+                createNote: false,
+              });
+              setImageUrl(res.asset_url || res.relative_path);
+            } catch (err) {
+              console.warn('Could not save to project assets, using base64 fallback:', err);
+              setImageUrl(result);
+            }
+          } else {
+            setImageUrl(result);
+          }
           if (!altText() || altText() === 'Podgląd architektury') {
             setAltText(file.name.replace(/\.[^/.]+$/, ''));
           }
@@ -286,9 +304,23 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
 
             <div style="display: grid; grid-template-columns: 1fr; gap: 12px;">
               <div>
-                <label style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 4px; display: block;">
-                  Skalowanie (scale: {scale()}%)
-                </label>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                  <label style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700;">
+                    Skalowanie (scale: {scale()}%)
+                  </label>
+                  <div style="display: flex; gap: 4px;">
+                    {['25', '50', '75', '100', '125', '150'].map((preset) => (
+                      <button
+                        type="button"
+                        class={`btn btn-secondary ${scale() === preset ? 'btn-primary' : ''}`}
+                        style="padding: 2px 6px; font-size: 10px; border-radius: 4px;"
+                        onClick={() => setScale(preset)}
+                      >
+                        {preset}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <input
                   type="range"
                   min="25"

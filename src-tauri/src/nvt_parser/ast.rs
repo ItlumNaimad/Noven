@@ -64,4 +64,9 @@ pub enum AstNode {
         color: String,
         content: Vec<AstNode>,
     },
+    TextAlign {
+        align: String,
+        content: Vec<AstNode>,
+    },
+    MermaidBlock(String),
 }

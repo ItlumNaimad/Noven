@@ -1,6 +1,7 @@
 import { type Component, createSignal, createEffect, onMount, onCleanup, Show, For } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import mermaid from 'mermaid';
 import {
   Code2,
   Columns2,
@@ -34,6 +35,11 @@ import {
   SlidersHorizontal,
   Image as ImageIcon,
   Save,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  AlignJustify,
+  Workflow,
 } from 'lucide-solid';
 import { NvtGuideModal } from './NvtGuideModal';
 import { CustomBoxModal } from './CustomBoxModal';
@@ -343,6 +349,27 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
         .catch((err) => console.error('Parse NVT error:', err));
     }, 200);
     return () => clearTimeout(timer);
+  });
+
+  // Renderowanie interaktywnych diagramów Mermaid w podglądzie
+  createEffect(() => {
+    const _html = html();
+    if (!_html) return;
+    setTimeout(async () => {
+      try {
+        const previewEl = previewPaneRef;
+        if (previewEl) {
+          const els = previewEl.querySelectorAll('.mermaid:not([data-processed="true"])');
+          if (els.length > 0) {
+            await mermaid.run({
+              nodes: Array.from(els) as HTMLElement[],
+            });
+          }
+        }
+      } catch (err) {
+        console.warn('NoteSplitView Mermaid render error:', err);
+      }
+    }, 60);
   });
 
   // Inteligentny Autozapis z debouncem (2.5s)
@@ -1054,6 +1081,49 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
     }
   };
 
+  // Obsługa wklejania obrazków ze schowka (Ctrl+V np. zrzut ekranu)
+  const handleEditorPaste = async (e: ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.type.startsWith('image/')) {
+        e.preventDefault();
+        const file = item.getAsFile();
+        if (!file) continue;
+
+        const reader = new FileReader();
+        reader.onload = async (evt) => {
+          const base64Url = evt.target?.result as string;
+          if (!base64Url) return;
+
+          let imgSrc = base64Url;
+          if (props.projectId) {
+            try {
+              const res: any = await invoke('save_project_image', {
+                projectId: props.projectId,
+                folder: 'images',
+                fileName: `pasted_${Date.now()}.png`,
+                base64Data: base64Url,
+                createNote: false,
+              });
+              imgSrc = res.asset_url || res.relative_path;
+              toastStore.success('Zapisano wklejoną grafikę w projekcie');
+            } catch (err) {
+              console.warn('Could not save pasted image to assets:', err);
+              toastStore.info('Wklejono grafikę w trybie osadzonym');
+            }
+          }
+
+          insertSnippet(`\nimage{src="${imgSrc}", width=520, align=center, scale=1.0, shadow=true, radius=10}\n`);
+        };
+        reader.readAsDataURL(file);
+        return;
+      }
+    }
+  };
+
   const handleEditorDrop = (e: DragEvent) => {
     setIsDragOverEditor(false);
 
@@ -1072,13 +1142,14 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
         // fallback
       }
     } else if (files && files.length > 0) {
-      const items: string[] = [];
+      let hasImage = false;
+      const otherItems: string[] = [];
+
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
         const lower = f.name.toLowerCase();
-        if (lower.endsWith('.nvt') || lower.endsWith('.md') || lower.endsWith('.txt')) {
-          items.push(`p{${f.name}}`);
-        } else if (
+        if (
+          f.type.startsWith('image/') ||
           lower.endsWith('.png') ||
           lower.endsWith('.jpg') ||
           lower.endsWith('.jpeg') ||
@@ -1086,12 +1157,43 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
           lower.endsWith('.svg') ||
           lower.endsWith('.gif')
         ) {
-          items.push(`image{${f.name}}`);
+          hasImage = true;
+          const reader = new FileReader();
+          reader.onload = async (evt) => {
+            const base64Url = evt.target?.result as string;
+            if (!base64Url) return;
+            let imgSrc = base64Url;
+            if (props.projectId) {
+              try {
+                const res: any = await invoke('save_project_image', {
+                  projectId: props.projectId,
+                  folder: 'images',
+                  fileName: f.name,
+                  base64Data: base64Url,
+                  createNote: false,
+                });
+                imgSrc = res.asset_url || res.relative_path;
+                toastStore.success(`Zapisano grafikę "${f.name}" w projekcie`);
+              } catch (err) {
+                console.warn('Could not save dropped image to assets:', err);
+              }
+            }
+            insertSnippet(`\nimage{src="${imgSrc}", width=520, align=center, scale=1.0, shadow=true, radius=10}\n`);
+          };
+          reader.readAsDataURL(f);
+        } else if (lower.endsWith('.nvt') || lower.endsWith('.md') || lower.endsWith('.txt')) {
+          otherItems.push(`p{${f.name}}`);
         } else {
-          items.push(`p{${f.name}}`);
+          otherItems.push(`p{${f.name}}`);
         }
       }
-      linkToInsert = items.join(' ');
+
+      if (hasImage && otherItems.length === 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      linkToInsert = otherItems.join(' ');
     } else if (textPlain && textPlain.startsWith('p{')) {
       linkToInsert = textPlain;
     } else if (noteId) {
@@ -1355,6 +1457,22 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
 
         <div class="toolbar-group-divider"></div>
 
+        {/* Grupa: Pozycjonowanie i Wyrównanie Tekstu */}
+        <button class="toolbar-btn" onClick={() => insertSnippet('align{left, ', '}')} title="Wyrównaj do lewej (align{left, ...})">
+          <AlignLeft size={13} />
+        </button>
+        <button class="toolbar-btn" onClick={() => insertSnippet('center{', '}')} title="Wyśrodkuj tekst (center{...})">
+          <AlignCenter size={13} />
+        </button>
+        <button class="toolbar-btn" onClick={() => insertSnippet('right{', '}')} title="Wyrównaj do prawej (right{...})">
+          <AlignRight size={13} />
+        </button>
+        <button class="toolbar-btn" onClick={() => insertSnippet('justify{', '}')} title="Wypełnij / Wyjustuj tekst (justify{...})">
+          <AlignJustify size={13} />
+        </button>
+
+        <div class="toolbar-group-divider"></div>
+
         {/* Grupa 3: Listy i Atomy Zadań */}
         <button class="toolbar-btn" onClick={() => insertSnippet('- ')} title="Lista punktowana">
           <List size={13} /> Lista
@@ -1389,6 +1507,9 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
         </button>
         <button class="toolbar-btn" onClick={() => setIsImageModalOpen(true)} title="Wstaw obrazek z możliwością skalowania rozmiaru i marginesów">
           <ImageIcon size={13} color="#38bdf8" /> Obrazek
+        </button>
+        <button class="toolbar-btn" onClick={() => insertSnippet('\n```mermaid\ngraph TD\n    A[Początek] --> B{Decyzja}\n    B -->|Tak| C[Sukces]\n    B -->|Nie| D[Koniec]\n```\n')} title="Wstaw diagram blokowy lub sekwencyjny Mermaid">
+          <Workflow size={13} color="#38bdf8" /> Mermaid
         </button>
 
         <div class="toolbar-group-divider"></div>
@@ -1452,6 +1573,7 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
         isOpen={isImageModalOpen()}
         onClose={() => setIsImageModalOpen(false)}
         onInsert={(snippet) => insertSnippet(snippet)}
+        projectId={props.projectId}
       />
 
       <CustomSlashCommandsModal
@@ -1645,6 +1767,7 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
                 onDragOver={handleEditorDragOver}
                 onDragLeave={handleEditorDragLeave}
                 onDrop={handleEditorDrop}
+                onPaste={handleEditorPaste}
                 placeholder="Wpisz treść w formacie NovumText... Używaj # nagłówków, *{pogrubień}, +[ ] zadań @task{...} lub upuść notatkę z listy, by wstawić p{odnośnik}."
               />
             </Show>

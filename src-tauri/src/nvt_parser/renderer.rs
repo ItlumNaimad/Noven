@@ -139,10 +139,42 @@ impl Renderer {
             }
             AstNode::CodeBlock(lang, code) => {
                 let lang_clean = lang.trim();
+                if lang_clean.eq_ignore_ascii_case("mermaid") {
+                    return format!(
+                        "<div class=\"nvt-mermaid-container\"><div class=\"nvt-mermaid-header\"><span class=\"nvt-mermaid-badge\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" style=\"vertical-align: middle; margin-right: 4px;\"><polygon points=\"12 2 2 7 12 12 22 7 12 2\"/><polyline points=\"2 17 12 22 22 17\"/><polyline points=\"2 12 12 17 22 12\"/></svg>Diagram Mermaid</span></div><pre class=\"mermaid nvt-mermaid-code\">{}</pre></div>",
+                        html_escape(code)
+                    );
+                }
                 format!(
                     "<div class=\"nvt-code-block\"><div class=\"nvt-code-header\"><span>{lang_clean}</span></div><pre><code class=\"language-{lang_clean}\">{}</code></pre></div>",
                     html_escape(code)
                 )
+            }
+            AstNode::MermaidBlock(code) => {
+                format!(
+                    "<div class=\"nvt-mermaid-container\"><div class=\"nvt-mermaid-header\"><span class=\"nvt-mermaid-badge\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" style=\"vertical-align: middle; margin-right: 4px;\"><polygon points=\"12 2 2 7 12 12 22 7 12 2\"/><polyline points=\"2 17 12 22 22 17\"/><polyline points=\"2 12 12 17 22 12\"/></svg>Diagram Mermaid</span></div><pre class=\"mermaid nvt-mermaid-code\">{}</pre></div>",
+                    html_escape(code)
+                )
+            }
+            AstNode::TextAlign { align, content } => {
+                let align_clean = align.to_lowercase();
+                let align_class = match align_clean.as_str() {
+                    "right" => "nvt-align-right",
+                    "center" => "nvt-align-center",
+                    "justify" | "fill" => "nvt-align-justify",
+                    _ => "nvt-align-left",
+                };
+                let css_align = match align_clean.as_str() {
+                    "right" => "right",
+                    "center" => "center",
+                    "justify" | "fill" => "justify",
+                    _ => "left",
+                };
+                let mut inner = String::new();
+                for child in content {
+                    inner.push_str(&Self::render_with_db(child, db, project_id));
+                }
+                format!("<div class=\"nvt-align {}\" style=\"text-align: {};\">{}</div>", align_class, css_align, inner)
             }
             AstNode::RawBlock(content) => {
                 format!("<div class=\"nvt-raw-block\"><pre>{}</pre></div>", html_escape(content))
@@ -1359,6 +1391,12 @@ fn format_css_dimension(val: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
+    if trimmed.eq_ignore_ascii_case("full") {
+        return "100%".to_string();
+    }
+    if trimmed.eq_ignore_ascii_case("half") {
+        return "50%".to_string();
+    }
     // Jeśli to pojedyncza liczba np. "400" lub "20.5" -> dodaj "px"
     if trimmed.chars().all(|c| c.is_ascii_digit() || c == '.') {
         format!("{}px", trimmed)
@@ -1413,6 +1451,9 @@ pub fn render_image(p_map: &HashMap<String, String>, raw_params: &str) -> String
     if let Some(w) = p_map.get("width").or_else(|| p_map.get("w")) {
         let w_val = format_css_dimension(w);
         img_styles.push(format!("width: {};", w_val));
+        if !p_map.contains_key("height") && !p_map.contains_key("h") {
+            img_styles.push("height: auto;".to_string());
+        }
     }
 
     // Wysokość
@@ -1421,23 +1462,34 @@ pub fn render_image(p_map: &HashMap<String, String>, raw_params: &str) -> String
         img_styles.push(format!("height: {};", h_val));
     }
 
-    // Skalowanie (scale) - np. scale=0.8, scale="75%", scale=1.2
+    // Skalowanie (scale) - np. scale=0.8, scale="75%", scale=1.2, scale=50
     if let Some(scale) = p_map.get("scale") {
-        let s_trimmed = scale.trim();
+        let s_trimmed = scale.trim().trim_matches('"').trim_matches('\'');
         if let Ok(num) = s_trimmed.parse::<f64>() {
-            let pct = (num * 100.0).clamp(5.0, 500.0);
-            img_styles.push(format!("max-width: {:.1}%;", pct));
+            let pct = if num > 5.0 {
+                num.clamp(5.0, 100.0)
+            } else {
+                (num * 100.0).clamp(5.0, 500.0)
+            };
+            img_styles.push(format!("width: {:.1}%; max-width: {:.1}%;", pct, pct));
             wrapper_styles.push(format!("max-width: {:.1}%;", pct));
         } else if s_trimmed.ends_with('%') {
-            img_styles.push(format!("max-width: {};", s_trimmed));
-            wrapper_styles.push(format!("max-width: {};", s_trimmed));
+            let pct_val = s_trimmed.trim_end_matches('%').trim();
+            if let Ok(num) = pct_val.parse::<f64>() {
+                let pct = num.clamp(5.0, 500.0);
+                img_styles.push(format!("width: {:.1}%; max-width: {:.1}%;", pct, pct));
+                wrapper_styles.push(format!("max-width: {:.1}%;", pct));
+            } else {
+                img_styles.push(format!("width: {}; max-width: {};", s_trimmed, s_trimmed));
+                wrapper_styles.push(format!("max-width: {};", s_trimmed));
+            }
         }
     }
 
     // Max-width
     if let Some(mw) = p_map.get("max_width").or_else(|| p_map.get("max-width")) {
         img_styles.push(format!("max-width: {};", format_css_dimension(mw)));
-    } else if !p_map.contains_key("scale") {
+    } else {
         img_styles.push("max-width: 100%;".to_string());
     }
 

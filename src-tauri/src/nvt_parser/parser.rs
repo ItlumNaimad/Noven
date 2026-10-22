@@ -142,6 +142,16 @@ impl Parser {
                         Token::SizeMinus(lvl, c) => nodes.push(AstNode::Paragraph(vec![AstNode::SizeMinus(lvl, Self::parse_inline(&c))])),
                         Token::InlineCode(c) => nodes.push(AstNode::Paragraph(vec![AstNode::InlineCode(c)])),
                         Token::ColoredText { color, content } => nodes.push(AstNode::Paragraph(vec![AstNode::ColoredText { color, content: Self::parse_inline(&content) }])),
+                        Token::TextAlign { align, content } => {
+                            let mut lexer = super::lexer::Lexer::new(&content);
+                            let inner_tokens = lexer.tokenize();
+                            let inner_ast = match Parser::parse(inner_tokens) {
+                                AstNode::Document(children) => children,
+                                other => vec![other],
+                            };
+                            nodes.push(AstNode::TextAlign { align, content: inner_ast });
+                        }
+                        Token::MermaidBlock(code) => nodes.push(AstNode::MermaidBlock(code)),
                         Token::ModuleHeader(content) => nodes.push(AstNode::ModuleHeader(content)),
                         _ => {}
                     }
@@ -172,6 +182,8 @@ impl Parser {
                 Token::LiveWidget { widget_type, params } => nodes.push(AstNode::LiveWidget { widget_type, params }),
                 Token::VerticalRule(params) => nodes.push(AstNode::VerticalRule(params)),
                 Token::ColoredText { color, content } => nodes.push(AstNode::ColoredText { color, content: Self::parse_inline(&content) }),
+                Token::TextAlign { align, content } => nodes.push(AstNode::TextAlign { align, content: Self::parse_inline(&content) }),
+                Token::MermaidBlock(code) => nodes.push(AstNode::MermaidBlock(code)),
                 _ => {}
             }
         }
@@ -568,5 +580,42 @@ Wykorzystaj wektoryzację AVX2 / NEON do bezkopiącego parsowania AST.
         assert!(html.contains("todo.md"));
         assert!(html.contains("data-target=\"Notatka#Sekcja\""));
     }
+
+    #[test]
+    fn test_text_alignment_blocks_and_inlines() {
+        let input = "align{center}\nTo jest wyśrodkowany blok akapitu.\nalign{}\n\nalign{right}\nTekst po prawej stronie.\nalign{e}\n\ncenter{Szybkie środkowanie inline}\n\njustify{Długi tekst z wyrównaniem do obu marginesów na stronie.}";
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize();
+        let ast = Parser::parse(tokens);
+        let html = Renderer::render(&ast);
+
+        assert!(html.contains("nvt-align-center"));
+        assert!(html.contains("text-align: center;"));
+        assert!(html.contains("To jest wyśrodkowany blok akapitu."));
+
+        assert!(html.contains("nvt-align-right"));
+        assert!(html.contains("text-align: right;"));
+        assert!(html.contains("Tekst po prawej stronie."));
+
+        assert!(html.contains("Szybkie środkowanie inline"));
+        assert!(html.contains("nvt-align-justify"));
+        assert!(html.contains("text-align: justify;"));
+    }
+
+    #[test]
+    fn test_mermaid_block_and_markdown_code_fences() {
+        let input = "```mermaid\ngraph TD\n    A[Start] --> B[Koniec]\n```\n\nmermaid{\nsequenceDiagram\n    Alice->>Bob: Hello\n}\n\ncode{s, mermaid}\ngraph LR\n    C --> D\ncode{e}";
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize();
+        let ast = Parser::parse(tokens);
+        let html = Renderer::render(&ast);
+
+        assert!(html.contains("class=\"mermaid nvt-mermaid-code\""));
+        assert!(html.contains("graph TD"));
+        assert!(html.contains("sequenceDiagram"));
+        assert!(html.contains("graph LR"));
+        assert!(html.contains("Diagram Mermaid"));
+    }
 }
+
 

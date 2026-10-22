@@ -12,6 +12,7 @@ import {
   Trash2,
   FolderInput,
   BookOpen,
+  ImagePlus,
 } from 'lucide-solid';
 import { NoteSplitView } from './NoteSplitView';
 import { NovenLiteModal } from '../novenlite/NovenLiteModal';
@@ -210,10 +211,62 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
     }
   };
 
+  const handleUploadImageToFolder = async (file: File, folderName: string) => {
+    if (!props.projectId) {
+      toastStore.error('Wybierz projekt przed przesłaniem grafiki');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async (evt) => {
+      const base64Url = evt.target?.result as string;
+      if (!base64Url) return;
+      try {
+        const res: any = await invoke('save_project_image', {
+          projectId: props.projectId,
+          folder: folderName || null,
+          fileName: file.name,
+          base64Data: base64Url,
+          createNote: true,
+        });
+        toastStore.success(`Dodano grafikę "${file.name}" do folderu "${folderName || 'Główne'}"`);
+        await loadNotes();
+        if (res.note_id) {
+          setActiveNoteId(res.note_id);
+          props.onSelectNote?.(res.note_id);
+          if (folderName) {
+            setExpandedFolders((prev) => ({ ...prev, [folderName]: true }));
+          }
+        }
+      } catch (err) {
+        console.error('Failed to save project image:', err);
+        toastStore.error(`Błąd zapisu grafiki: ${err}`);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleDropOnFolder = async (e: DragEvent, targetFolder: string) => {
     e.preventDefault();
     e.stopPropagation();
     setDragOverFolder(null);
+
+    // 1. Sprawdź, czy upuszczono pliki graficzne z dysku / eksploratora
+    const files = e.dataTransfer?.files;
+    if (files && files.length > 0) {
+      let imageCount = 0;
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(file.name)) {
+          imageCount++;
+          await handleUploadImageToFolder(file, targetFolder);
+        }
+      }
+      if (imageCount > 0) {
+        return;
+      }
+    }
+
+    // 2. Standardowe przenoszenie notatki w drzewie
     let noteId = e.dataTransfer?.getData('application/noven-note-id');
     if (!noteId) {
       const raw = e.dataTransfer?.getData('application/noven-note');
@@ -422,6 +475,25 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
                       class="tree-folder-actions"
                       onClick={(e) => e.stopPropagation()}
                     >
+                      <label
+                        class="tree-folder-action-btn"
+                        title={`Prześlij grafikę do folderu ${folderName}`}
+                        style={{ cursor: 'pointer', display: 'inline-flex', 'align-items': 'center' }}
+                      >
+                        <ImagePlus size={12} color="#38bdf8" />
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const input = e.target as HTMLInputElement;
+                            if (input.files && input.files[0]) {
+                              handleUploadImageToFolder(input.files[0], folderName);
+                              input.value = '';
+                            }
+                          }}
+                        />
+                      </label>
                       <button
                         class="tree-folder-action-btn"
                         title={`Dodaj notatkę do folderu ${folderName}`}
@@ -517,6 +589,25 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
                       class="tree-folder-actions"
                       onClick={(e) => e.stopPropagation()}
                     >
+                      <label
+                        class="tree-folder-action-btn"
+                        title="Prześlij grafikę do folderu głównego"
+                        style={{ cursor: 'pointer', display: 'inline-flex', 'align-items': 'center' }}
+                      >
+                        <ImagePlus size={12} color="#38bdf8" />
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const input = e.target as HTMLInputElement;
+                            if (input.files && input.files[0]) {
+                              handleUploadImageToFolder(input.files[0], '');
+                              input.value = '';
+                            }
+                          }}
+                        />
+                      </label>
                       <button
                         class="tree-folder-action-btn"
                         title="Dodaj notatkę główną"

@@ -1,5 +1,6 @@
 import { type Component, createSignal, createEffect, Show } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
+import mermaid from 'mermaid';
 import {
   BookOpen,
   Edit3,
@@ -18,6 +19,13 @@ import {
 import { toastStore } from '../../services/toastStore';
 import '../../styles/novenlite.css';
 import '../../styles/editor.css';
+
+mermaid.initialize({
+  startOnLoad: false,
+  theme: 'dark',
+  securityLevel: 'loose',
+  fontFamily: 'Inter, system-ui, sans-serif',
+});
 
 interface NovenLiteModalProps {
   isOpen: boolean;
@@ -79,6 +87,27 @@ export const NovenLiteModal: Component<NovenLiteModalProps> = (props) => {
       // Fallback
       setRenderedHtml(`<pre style="white-space: pre-wrap;">${raw}</pre>`);
     }
+  });
+
+  // Renderowanie diagramów Mermaid w podglądzie
+  createEffect(() => {
+    const _h = renderedHtml();
+    if (!_h) return;
+    setTimeout(async () => {
+      try {
+        const container = document.querySelector('.noven-lite-article');
+        if (container) {
+          const els = container.querySelectorAll('.mermaid:not([data-processed="true"])');
+          if (els.length > 0) {
+            await mermaid.run({
+              nodes: Array.from(els) as HTMLElement[],
+            });
+          }
+        }
+      } catch (err) {
+        console.warn('Noven Lite Mermaid rendering error:', err);
+      }
+    }, 60);
   });
 
   const handleCopy = async () => {
@@ -284,20 +313,23 @@ export const NovenLiteModal: Component<NovenLiteModalProps> = (props) => {
               >
                 <Cpu size={12} />
               </button>
+            </div>
 
-              {/* Pełny Ekran */}
+            {/* Dedykowane Przyciski Okna (Zawsze wewnątrz obramowania) */}
+            <div class="noven-lite-window-controls">
+              {/* Pełny Ekran / Przywrócenie */}
               <button
-                class="noven-lite-btn"
+                class="noven-lite-window-btn"
                 onClick={() => setIsFullscreen(!isFullscreen())}
                 title={isFullscreen() ? 'Wyłącz pełny ekran' : 'Włącz pełny ekran'}
               >
-                <Show when={isFullscreen()} fallback={<Maximize2 size={12} />}>
-                  <Minimize2 size={12} />
+                <Show when={isFullscreen()} fallback={<Maximize2 size={13} />}>
+                  <Minimize2 size={13} />
                 </Show>
               </button>
 
               {/* Zamknij */}
-              <button class="noven-lite-btn close" onClick={props.onClose} title="Zamknij Noven Lite">
+              <button class="noven-lite-window-btn close" onClick={props.onClose} title="Zamknij Noven Lite">
                 <X size={15} />
               </button>
             </div>

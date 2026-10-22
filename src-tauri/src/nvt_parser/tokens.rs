@@ -56,6 +56,11 @@ pub enum Token {
         color: String,
         content: String,
     },
+    TextAlign {
+        align: String,
+        content: String,
+    },
+    MermaidBlock(String),
     ModuleHeader(String),
     Newline,
     Eof,

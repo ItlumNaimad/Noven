@@ -120,3 +120,149 @@ pub fn toggle_nvt_task(
     let _ = app.emit("note-updated", &note_id);
     Ok(task)
 }
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct SaveProjectImageResult {
+    pub file_name: String,
+    pub relative_path: String,
+    pub full_path: String,
+    pub asset_url: String,
+    pub note_id: Option<String>,
+}
+
+#[tauri::command]
+pub fn save_project_image(
+    db: State<'_, Database>,
+    event_bus: State<'_, EventBus>,
+    project_id: String,
+    folder: Option<String>,
+    file_name: String,
+    base64_data: String,
+    create_note: Option<bool>,
+) -> Result<SaveProjectImageResult, String> {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD as BASE64;
+    use std::path::{Path, PathBuf};
+
+    let project = crate::db::projects::get_project(&db, &project_id).map_err(|e| e.to_string())?;
+
+    let base_dir = if let Some(ref dir) = project.project_dir {
+        if !dir.is_empty() {
+            PathBuf::from(dir)
+        } else {
+            dirs::data_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("noven")
+                .join("projects")
+                .join(&project_id)
+        }
+    } else {
+        dirs::data_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("noven")
+            .join("projects")
+            .join(&project_id)
+    };
+
+    let safe_folder = folder.as_deref().map(|f| {
+        f.chars()
+            .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_' || *c == ' ')
+            .collect::<String>()
+    });
+
+    let assets_dir = if let Some(ref f) = safe_folder {
+        if !f.is_empty() {
+            base_dir.join("assets").join(f)
+        } else {
+            base_dir.join("assets")
+        }
+    } else {
+        base_dir.join("assets")
+    };
+
+    std::fs::create_dir_all(&assets_dir).map_err(|e| format!("Nie udało się utworzyć folderu assets: {}", e))?;
+
+    let raw_name = Path::new(&file_name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("image.png");
+
+    let clean_stem: String = raw_name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .collect();
+
+    let ext = Path::new(raw_name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("png");
+
+    let clean_name = format!("{}.{}", clean_stem.trim_matches('-'), ext);
+    let target_file_name = if clean_name == format!(".{}", ext) {
+        format!("image_{}.{}", chrono::Utc::now().timestamp(), ext)
+    } else {
+        clean_name
+    };
+
+    let target_path = assets_dir.join(&target_file_name);
+
+    let clean_base64 = if let Some(comma_pos) = base64_data.find(',') {
+        &base64_data[comma_pos + 1..]
+    } else {
+        &base64_data
+    };
+
+    let bytes = BASE64.decode(clean_base64.trim())
+        .map_err(|e| format!("Błąd dekodowania obrazka Base64: {}", e))?;
+
+    std::fs::write(&target_path, bytes)
+        .map_err(|e| format!("Nie udało się zapisać pliku graficznego: {}", e))?;
+
+    let rel_path = if let Some(ref f) = safe_folder {
+        if !f.is_empty() {
+            format!("assets/{}/{}", f, target_file_name)
+        } else {
+            format!("assets/{}", target_file_name)
+        }
+    } else {
+        format!("assets/{}", target_file_name)
+    };
+
+    let full_path_str = target_path.to_string_lossy().to_string();
+    let asset_url = format!("asset://localhost/{}", full_path_str.replace('\\', "/"));
+
+    let mut note_id = None;
+    if create_note.unwrap_or(false) {
+        let note_title = Path::new(&target_file_name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Zdjęcie")
+            .to_string();
+
+        let note_content = format!(
+            "# {}\n\nimage{{src=\"{}\", width=640, align=center, scale=1.0, shadow=true, radius=10, caption=\"{}\"}}\n",
+            note_title, rel_path, note_title
+        );
+
+        let created_note = NoteService::create_note(
+            &db,
+            &event_bus,
+            &project_id,
+            &note_title,
+            &note_content,
+            folder.as_deref(),
+            Source::Ui,
+        ).map_err(|e| e.to_string())?;
+
+        note_id = Some(created_note.id);
+    }
+
+    Ok(SaveProjectImageResult {
+        file_name: target_file_name,
+        relative_path: rel_path,
+        full_path: full_path_str,
+        asset_url,
+        note_id,
+    })
+}
+

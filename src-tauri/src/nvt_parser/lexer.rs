@@ -103,8 +103,227 @@ impl<'a> Lexer<'a> {
                         code_content.push(c);
                         self.pos += c.len_utf8();
                     }
-                    tokens.push(Token::CodeBlock(params, code_content));
+                    if params.trim().eq_ignore_ascii_case("mermaid") {
+                        tokens.push(Token::MermaidBlock(code_content));
+                    } else {
+                        tokens.push(Token::CodeBlock(params, code_content));
+                    }
                     continue;
+                }
+
+                // Markdown Code Block: ```mermaid or ```lang
+                if after_ws.starts_with("```") {
+                    self.pos += ws_len + 3;
+                    let line_end = self.find_next('\n');
+                    let lang = self.input[self.pos..line_end].trim().to_string();
+                    self.pos = line_end;
+                    if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+                        self.pos += 1;
+                    }
+                    if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                        self.pos += 1;
+                    }
+
+                    let mut code_content = String::new();
+                    while self.pos < self.input.len() {
+                        let slice = &self.input[self.pos..];
+                        let trimmed = slice.trim_start();
+                        if trimmed.starts_with("```") {
+                            let next_nl = self.find_next('\n');
+                            self.pos = next_nl;
+                            if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+                                self.pos += 1;
+                            }
+                            if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                                self.pos += 1;
+                            }
+                            break;
+                        }
+                        let c = slice.chars().next().unwrap();
+                        code_content.push(c);
+                        self.pos += c.len_utf8();
+                    }
+                    if lang.trim().eq_ignore_ascii_case("mermaid") {
+                        tokens.push(Token::MermaidBlock(code_content));
+                    } else {
+                        tokens.push(Token::CodeBlock(lang, code_content));
+                    }
+                    continue;
+                }
+
+                // Dedicated Mermaid Block: mermaid{ ... } or mermaid{s} ... mermaid{e}
+                if after_ws.starts_with("mermaid{") {
+                    self.pos += ws_len + 8;
+                    let line_end = self.find_next('\n');
+                    let first_line = &self.input[self.pos..line_end];
+                    if let Some(brace_idx) = first_line.find('}') {
+                        self.pos += brace_idx + 1;
+                    }
+                    if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+                        self.pos += 1;
+                    }
+                    if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                        self.pos += 1;
+                    }
+
+                    let mut mermaid_content = String::new();
+                    while self.pos < self.input.len() {
+                        let slice = &self.input[self.pos..];
+                        let trimmed = slice.trim_start();
+                        if trimmed.starts_with("mermaid{e}") || trimmed.starts_with("mermaid{}") {
+                            let next_nl = self.find_next('\n');
+                            self.pos = next_nl;
+                            if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+                                self.pos += 1;
+                            }
+                            if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                                self.pos += 1;
+                            }
+                            break;
+                        }
+                        if trimmed.starts_with('}') && (trimmed.len() == 1 || trimmed[1..].starts_with('\r') || trimmed[1..].starts_with('\n')) {
+                            let next_nl = self.find_next('\n');
+                            self.pos = next_nl;
+                            if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+                                self.pos += 1;
+                            }
+                            if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                                self.pos += 1;
+                            }
+                            break;
+                        }
+                        let c = slice.chars().next().unwrap();
+                        mermaid_content.push(c);
+                        self.pos += c.len_utf8();
+                    }
+                    tokens.push(Token::MermaidBlock(mermaid_content));
+                    continue;
+                }
+
+                // Text Alignment Block:
+                // align{center} ... align{} / align{e}
+                // align{right} ... align{}
+                // align{justify} ... align{} / align{fill}
+                // align{left} ... align{}
+                // center{s} ... center{e} lub center{ ... }
+                // right{s} ... right{e} lub right{ ... }
+                // justify{s} ... justify{e} lub justify{ ... }
+                // left{s} ... left{e} lub left{ ... }
+                let align_prefix_candidate = ["align{", "center{s}", "right{s}", "justify{s}", "left{s}", "center{", "right{", "justify{", "left{"]
+                    .into_iter()
+                    .find(|p| after_ws.starts_with(p));
+
+                if let Some(prefix) = align_prefix_candidate {
+                    let is_generic = prefix == "align{";
+                    let mut align_type = match prefix {
+                        "center{s}" | "center{" => "center".to_string(),
+                        "right{s}" | "right{" => "right".to_string(),
+                        "justify{s}" | "justify{" => "justify".to_string(),
+                        "left{s}" | "left{" => "left".to_string(),
+                        _ => String::new(),
+                    };
+
+                    self.pos += ws_len;
+                    let line_end = self.find_next('\n');
+                    let first_line = &self.input[self.pos..line_end];
+
+                    let mut is_block = false;
+
+                    if is_generic {
+                        if let Some(end_brace) = first_line.find('}') {
+                            let inner_param = first_line[6..end_brace].trim();
+                            if inner_param.contains(',') || inner_param.contains(':') {
+                                let (a, text) = if let Some((a, text)) = inner_param.split_once(',') {
+                                    (a.trim(), text.trim())
+                                } else {
+                                    inner_param.split_once(':').unwrap()
+                                };
+                                align_type = a.trim().to_string();
+                                let content = text.trim().to_string();
+                                self.pos += end_brace + 1;
+                                tokens.push(Token::TextAlign { align: align_type, content });
+                                continue;
+                            } else {
+                                align_type = inner_param.to_string();
+                                if ["center", "right", "justify", "fill", "left"].contains(&align_type.to_lowercase().as_str()) {
+                                    is_block = true;
+                                    self.pos += end_brace + 1;
+                                    if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+                                        self.pos += 1;
+                                    }
+                                    if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                                        self.pos += 1;
+                                    }
+                                }
+                            }
+                        }
+                    } else if prefix.ends_with("{s}") {
+                        is_block = true;
+                        self.pos += prefix.len();
+                        if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+                            self.pos += 1;
+                        }
+                        if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                            self.pos += 1;
+                        }
+                    } else if first_line.trim_end().ends_with('}') && !first_line.contains('\n') {
+                        let inner = &first_line[prefix.len()..first_line.trim_end().len() - 1];
+                        let content = inner.trim().to_string();
+                        self.pos = line_end;
+                        if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+                            self.pos += 1;
+                        }
+                        if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                            self.pos += 1;
+                        }
+                        tokens.push(Token::TextAlign { align: align_type, content });
+                        continue;
+                    } else {
+                        is_block = true;
+                        self.pos += prefix.len();
+                        if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+                            self.pos += 1;
+                        }
+                        if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                            self.pos += 1;
+                        }
+                    }
+
+                    if is_block {
+                        let close_tag1 = "align{}".to_string();
+                        let close_tag2 = "align{e}".to_string();
+                        let close_tag3 = "align{end}".to_string();
+                        let close_tag4 = format!("{align_type}{{}}");
+                        let close_tag5 = format!("{align_type}{{e}}");
+
+                        let mut block_content = String::new();
+                        while self.pos < self.input.len() {
+                            let slice = &self.input[self.pos..];
+                            let trimmed = slice.trim_start();
+                            if trimmed.starts_with(&close_tag1)
+                                || trimmed.starts_with(&close_tag2)
+                                || trimmed.starts_with(&close_tag3)
+                                || trimmed.starts_with(&close_tag4)
+                                || trimmed.starts_with(&close_tag5)
+                                || (trimmed.starts_with('}') && (trimmed.len() == 1 || trimmed[1..].starts_with('\r') || trimmed[1..].starts_with('\n')))
+                            {
+                                let next_nl = self.find_next('\n');
+                                self.pos = next_nl;
+                                if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
+                                    self.pos += 1;
+                                }
+                                if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\n' {
+                                    self.pos += 1;
+                                }
+                                break;
+                            }
+                            let c = slice.chars().next().unwrap();
+                            block_content.push(c);
+                            self.pos += c.len_utf8();
+                        }
+                        tokens.push(Token::TextAlign { align: align_type, content: block_content });
+                        continue;
+                    }
                 }
 
                 // Module Spec Header: module: "..." | spec: 2.4.0 | status: ...
@@ -633,6 +852,47 @@ impl<'a> Lexer<'a> {
                 tokens.push(Token::InlineCode(code));
                 continue;
             }
+            if current_slice.starts_with("align{") {
+                if let Some(inner) = self.extract_bracketed(6) {
+                    if let Some((align_part, text_part)) = inner.split_once(',') {
+                        tokens.push(Token::TextAlign {
+                            align: align_part.trim().to_string(),
+                            content: text_part.trim().to_string(),
+                        });
+                        continue;
+                    } else if let Some((align_part, text_part)) = inner.split_once(':') {
+                        tokens.push(Token::TextAlign {
+                            align: align_part.trim().to_string(),
+                            content: text_part.trim().to_string(),
+                        });
+                        continue;
+                    }
+                }
+            }
+            if current_slice.starts_with("center{") {
+                if let Some(inner) = self.extract_bracketed(7) {
+                    tokens.push(Token::TextAlign { align: "center".to_string(), content: inner });
+                    continue;
+                }
+            }
+            if current_slice.starts_with("right{") {
+                if let Some(inner) = self.extract_bracketed(6) {
+                    tokens.push(Token::TextAlign { align: "right".to_string(), content: inner });
+                    continue;
+                }
+            }
+            if current_slice.starts_with("justify{") {
+                if let Some(inner) = self.extract_bracketed(8) {
+                    tokens.push(Token::TextAlign { align: "justify".to_string(), content: inner });
+                    continue;
+                }
+            }
+            if current_slice.starts_with("left{") {
+                if let Some(inner) = self.extract_bracketed(5) {
+                    tokens.push(Token::TextAlign { align: "left".to_string(), content: inner });
+                    continue;
+                }
+            }
             if current_slice.starts_with("image{") {
                 if let Some(inner) = self.extract_bracketed(6) {
                     tokens.push(Token::LiveWidget {
@@ -865,6 +1125,8 @@ impl<'a> Lexer<'a> {
                    (rest.starts_with("---{") && !is_start_of_line) || rest.starts_with('`') ||
                    is_p_link || is_callout || rest.starts_with("[[") ||
                    rest.starts_with("image{") || rest.starts_with("img{") || rest.starts_with("![") ||
+                   rest.starts_with("align{") || rest.starts_with("center{") || rest.starts_with("right{") ||
+                   rest.starts_with("justify{") || rest.starts_with("left{") || rest.starts_with("mermaid{") ||
                    rest.starts_with("vline{") || rest.starts_with("|||") || rest.starts_with("c{") || rest.starts_with("color{") {
                     break;
                 }

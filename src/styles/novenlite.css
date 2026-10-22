@@ -56,17 +56,23 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 20px;
+  padding: 10px 16px;
   background: rgba(18, 18, 26, 0.95);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  gap: 16px;
+  gap: 12px;
   flex-shrink: 0;
+  box-sizing: border-box;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .noven-lite-brand {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 260px;
 }
 
 .noven-lite-logo-shield {
@@ -96,6 +102,12 @@
   gap: 8px;
 }
 
+.noven-lite-title-area h2 span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .noven-lite-badge {
   font-size: 9px;
   font-family: monospace;
@@ -120,9 +132,56 @@
 
 /* Toolbar Controls */
 .noven-lite-toolbar {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding: 2px 0;
+}
+
+.noven-lite-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Dedykowane Przyciski Okna (Minimalizacja / Zamknięcie — zablokowane przy prawej krawędzi) */
+.noven-lite-window-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-left: auto;
+  padding-left: 10px;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.noven-lite-window-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #94a3b8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+}
+
+.noven-lite-window-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.noven-lite-window-btn.close:hover {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #f87171;
 }
 
 .noven-lite-btn-group {
@@ -341,3 +400,87 @@
   color: #64748b;
   flex-shrink: 0;
 }
+
+/* ========================================================
+   NVT Text Alignment (Left, Center, Right, Justify)
+   ======================================================== */
+.nvt-align {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 6px 0;
+}
+
+.nvt-align.nvt-align-center {
+  text-align: center;
+}
+
+.nvt-align.nvt-align-right {
+  text-align: right;
+}
+
+.nvt-align.nvt-align-justify {
+  text-align: justify;
+  text-justify: inter-word;
+  hyphens: auto;
+}
+
+.nvt-align.nvt-align-left {
+  text-align: left;
+}
+
+/* ========================================================
+   NVT Mermaid Diagram Block
+   ======================================================== */
+.nvt-mermaid-container {
+  margin: 18px 0;
+  border-radius: 12px;
+  background: rgba(15, 17, 26, 0.85);
+  border: 1px solid rgba(99, 102, 241, 0.25);
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.nvt-mermaid-container:hover {
+  border-color: rgba(99, 102, 241, 0.45);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 0 20px rgba(99, 102, 241, 0.15);
+}
+
+.nvt-mermaid-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+}
+
+.nvt-mermaid-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: #38bdf8;
+  letter-spacing: 0.3px;
+}
+
+.nvt-mermaid-code {
+  padding: 20px 16px;
+  margin: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: transparent;
+  overflow-x: auto;
+  font-family: inherit;
+  color: #e2e8f0;
+}
+
+.nvt-mermaid-code svg {
+  max-width: 100% !important;
+  height: auto !important;
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.3));
+}
+
