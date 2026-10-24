@@ -89,13 +89,14 @@ export const TaskCard: Component<TaskCardProps> = (props) => {
     props.onDelete?.();
   };
 
+  const handleOutsideClick = () => {
+    if (contextMenuPos()) setContextMenuPos(null);
+  };
+
   onMount(() => {
-    const handleOutsideClick = () => {
-      if (contextMenuPos()) setContextMenuPos(null);
-    };
     window.addEventListener('click', handleOutsideClick);
-    onCleanup(() => window.removeEventListener('click', handleOutsideClick));
   });
+  onCleanup(() => window.removeEventListener('click', handleOutsideClick));
 
   return (
     <>

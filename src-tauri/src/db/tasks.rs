@@ -21,7 +21,10 @@ pub fn create_task_tx(conn: &rusqlite::Connection, mut task: Task) -> Result<Tas
         task.id = crate::utils::id::generate_uuid();
     }
     if task.short_id.is_none() {
-        let short = if task.id.len() >= 4 { task.id[0..4].to_lowercase() } else { task.id.to_lowercase() };
+        let short = match task.id.char_indices().nth(4) {
+            Some((idx, _)) => task.id[..idx].to_lowercase(),
+            None => task.id.to_lowercase(),
+        };
         task.short_id = Some(short);
     }
     task.created_at = chrono::Utc::now().to_rfc3339();
@@ -54,7 +57,10 @@ pub fn parse_task_row(row: &rusqlite::Row) -> Result<Task, rusqlite::Error> {
     let short_id: Option<String> = row.get(19).unwrap_or(None);
     let short_id = short_id.or_else(|| {
         let id: Result<String, _> = row.get(0);
-        id.ok().map(|s| if s.len() >= 4 { s[0..4].to_lowercase() } else { s })
+        id.ok().map(|s| match s.char_indices().nth(4) {
+            Some((idx, _)) => s[..idx].to_lowercase(),
+            None => s,
+        })
     });
     let assignee_id: Option<String> = row.get(20).unwrap_or(None);
 
@@ -250,7 +256,10 @@ pub fn move_task(db: &Database, task_id: &str, new_column_id: &str, new_sort_ord
     }
 
     if let Ok(ref proj_id) = project_id_res {
-        let short_id = if real_id.len() >= 4 { &real_id[0..4] } else { &real_id };
+        let short_id = match real_id.char_indices().nth(4) {
+            Some((idx, _)) => &real_id[..idx],
+            None => &real_id,
+        };
         let pattern1 = format!("%id={real_id}%");
         let pattern2 = format!("%id={short_id}%");
         if let Ok(mut note_stmt) = conn.prepare(
@@ -365,7 +374,10 @@ fn matches_task_annotation(line: &str, task_id: &str, short_id: &str) -> bool {
 /// Pomocnik do podmiany stanu checkboxa `+[]` / `+[x]` na linii zawierającej `@task{...id=task_id...}` lub `@task{short_id}`
 pub fn sync_checkbox_in_note_text(content: &str, task_id: &str, is_done: bool) -> String {
     let mut result = String::with_capacity(content.len());
-    let short_id = if task_id.len() >= 4 { &task_id[0..4] } else { task_id };
+    let short_id = match task_id.char_indices().nth(4) {
+        Some((idx, _)) => &task_id[..idx],
+        None => task_id,
+    };
 
     for line in content.split_inclusive('\n') {
         let (line_without_newline, newline) = if let Some(stripped) = line.strip_suffix("\r\n") {

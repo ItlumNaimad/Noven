@@ -37,6 +37,14 @@ pub struct NovusRelatedTask {
     pub is_completed: bool,
 }
 
+/// Bezpieczne obcinanie tekstu do `max_chars` znaków Unicode bez ryzyka paniki na granicach bajtów UTF-8.
+pub fn safe_snippet(s: &str, max_chars: usize) -> String {
+    match s.char_indices().nth(max_chars) {
+        Some((idx, _)) => format!("{}...", &s[..idx]),
+        None => s.to_string(),
+    }
+}
+
 pub async fn run_novus_analysis(
     db: &Database,
     query: &str,
@@ -109,10 +117,9 @@ pub async fn run_novus_analysis(
 
         let is_completed = t.completed_at.is_some();
         let short_id = t.short_id.clone().unwrap_or_else(|| {
-            if t.id.len() >= 4 {
-                t.id[..4].to_string()
-            } else {
-                t.id.clone()
+            match t.id.char_indices().nth(4) {
+                Some((idx, _)) => t.id[..idx].to_string(),
+                None => t.id.clone(),
             }
         });
 
@@ -185,11 +192,7 @@ pub async fn run_novus_analysis(
         }
 
         if matches {
-            let snippet = if content.len() > 180 {
-                format!("{}...", &content[..180])
-            } else {
-                content.clone()
-            };
+            let snippet = safe_snippet(&content, 180);
 
             related_notes.push(NovusRelatedNote {
                 id: nid,
@@ -405,4 +408,25 @@ pub fn extract_suggested_tasks(message: &str, identified_problems: &[String]) ->
     }
 
     tasks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_safe_snippet_with_multibyte_utf8_and_emojis() {
+        // Ciąg gdzie 180 bajt wypada dokładnie wewnątrz 4-bajtowego emoji '🛡' (błędy z logu usera: bajty 178..182)
+        let mut s = "a".repeat(178);
+        s.push_str("🛡");
+        s.push_str(" dalsza treść notatki z polskimi znakami: ąęśćółźż");
+
+        // Wcześniejszy kod &content[..180] panikował: "end byte index 180 is not a char boundary; it is inside '🛡'"
+        let snippet = safe_snippet(&s, 180);
+        assert!(snippet.ends_with("..."));
+        assert_eq!(snippet.chars().count(), 183); // 180 znaków + "..."
+
+        let short_s = "Krótka notatka ⚡ 🛡 ąę";
+        assert_eq!(safe_snippet(short_s, 180), short_s);
+    }
 }

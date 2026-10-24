@@ -60,10 +60,13 @@ export const SprintTimer: Component<SprintTimerProps> = (props) => {
     });
   };
 
+  let interval: any;
   onMount(() => {
     calculateTime();
-    const interval = setInterval(calculateTime, 1000);
-    onCleanup(() => clearInterval(interval));
+    interval = setInterval(calculateTime, 1000);
+  });
+  onCleanup(() => {
+    if (interval) clearInterval(interval);
   });
 
   return (

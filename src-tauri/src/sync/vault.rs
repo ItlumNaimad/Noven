@@ -140,7 +140,10 @@ pub fn export_project_to_vault(db: &Database, project_id: &str, vault_dir: &str)
         let safe_name = sanitize_filename(&note.title);
         let mut filename = format!("{}.nvt", safe_name);
         if used_filenames.contains(&filename) {
-            let id8 = if note.id.len() >= 8 { &note.id[..8] } else { &note.id };
+            let id8 = match note.id.char_indices().nth(8) {
+                Some((idx, _)) => &note.id[..idx],
+                None => &note.id,
+            };
             filename = format!("{}--{}.nvt", safe_name, id8);
         }
         used_filenames.insert(filename.clone());

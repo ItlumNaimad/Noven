@@ -194,7 +194,10 @@ pub fn get_burndown_data(
 
     // 3. Oblicz zakres dat
     let parse_date = |s: &str| -> Option<NaiveDate> {
-        let prefix = if s.len() >= 10 { &s[..10] } else { s };
+        let prefix = match s.char_indices().nth(10) {
+            Some((idx, _)) => &s[..idx],
+            None => s,
+        };
         NaiveDate::parse_from_str(prefix, "%Y-%m-%d").ok()
     };
 
@@ -238,7 +241,10 @@ pub fn get_burndown_data(
         // Liczba zadań ukończonych do danego dnia włącznie
         let completed_by_date = tasks_completed_dates.iter().filter(|comp_opt| {
             if let Some(comp_str) = comp_opt {
-                let comp_prefix = if comp_str.len() >= 10 { &comp_str[..10] } else { comp_str.as_str() };
+                let comp_prefix = match comp_str.char_indices().nth(10) {
+                    Some((idx, _)) => &comp_str[..idx],
+                    None => comp_str.as_str(),
+                };
                 comp_prefix <= date_str.as_str()
             } else {
                 false

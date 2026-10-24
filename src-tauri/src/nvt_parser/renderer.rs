@@ -65,7 +65,10 @@ impl Renderer {
 
                 let live_badge = if *is_live_task {
                     if let Some(id) = task_id {
-                        let short = if id.len() >= 4 { &id[0..4] } else { id.as_str() };
+                        let short = match id.char_indices().nth(4) {
+                            Some((idx, _)) => &id[..idx],
+                            None => id.as_str(),
+                        };
                         format!("<span class=\"nvt-task-badge\" title=\"Zadanie #{id}\">#{short}</span>")
                     } else {
                         "<span class=\"nvt-task-badge\">Kanban</span>".to_string()

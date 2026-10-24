@@ -256,12 +256,12 @@ export const QuantumVolumetricCanvas: Component<QuantumVolumetricCanvasProps> = 
     window.addEventListener('resize', handleResize);
 
     // Główna pętla animacji (60 FPS)
-    const clock = new THREE.Clock();
+    const startTime = performance.now();
     let animId: number;
 
     const animate = () => {
       animId = requestAnimationFrame(animate);
-      const elapsedTime = clock.getElapsedTime();
+      const elapsedTime = (performance.now() - startTime) * 0.001;
 
       // Płynny obrót litery N
       nGroup.rotation.y += (targetRotationY - nGroup.rotation.y) * 0.05 + 0.0035;

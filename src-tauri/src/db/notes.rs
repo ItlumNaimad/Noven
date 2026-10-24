@@ -264,7 +264,10 @@ fn sync_new_tasks_from_content(
                     let is_done = line.starts_with("+[x]");
                     let completed_at = if is_done { Some(now.clone()) } else { None };
 
-                    let short_id = task_id[0..4].to_lowercase();
+                    let short_id = match task_id.char_indices().nth(4) {
+                        Some((idx, _)) => task_id[..idx].to_lowercase(),
+                        None => task_id.to_lowercase(),
+                    };
 
                     let _ = db.execute(
                         "INSERT INTO tasks (
