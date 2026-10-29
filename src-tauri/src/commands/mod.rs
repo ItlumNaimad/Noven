@@ -11,6 +11,7 @@ pub mod team_commands;
 pub mod timer_commands;
 pub mod sync_commands;
 pub mod pdf_commands;
+pub mod calendar_commands;
 
 use tauri::generate_handler;
 
@@ -89,5 +90,12 @@ pub fn get_handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         ai_commands::ai_generate_subtasks,
         ai_commands::ai_extract_tasks_from_note,
         ai_commands::ai_novus_analyze,
+        calendar_commands::get_daily_cockpit_data,
+        calendar_commands::list_calendar_events,
+        calendar_commands::create_calendar_event,
+        calendar_commands::update_calendar_event,
+        calendar_commands::delete_calendar_event,
+        calendar_commands::schedule_task,
+        calendar_commands::set_project_target_date,
     ]
 }

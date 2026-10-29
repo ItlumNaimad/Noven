@@ -5,6 +5,7 @@ export interface Project {
   color: string;
   cover_image?: string | null;
   project_dir?: string | null;
+  target_date?: string | null;
   has_sprints?: boolean;
 }
 
@@ -36,6 +37,7 @@ export interface Task {
   sprint_id?: string | null;
   short_id?: string | null;
   assignee_id?: string | null;
+  scheduled_date?: string | null;
   created_at?: string;
   updated_at?: string;
   source?: string;

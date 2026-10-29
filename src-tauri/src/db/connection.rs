@@ -125,6 +125,7 @@ mod tests {
             is_archived: false,
             cover_image: None,
             project_dir: None,
+            target_date: None,
         };
         crate::db::projects::create_project(&db, proj).unwrap();
         let projects = crate::db::projects::list_projects(&db).unwrap();
@@ -176,6 +177,7 @@ mod tests {
             source: "test".to_string(),
             sync_status: "synced".to_string(),
             assignee_id: Some("tm-1".to_string()),
+            scheduled_date: None,
         };
         crate::db::tasks::create_task(&db, task).unwrap();
         let tasks = crate::db::tasks::list_tasks(&db, "test-p1").unwrap();

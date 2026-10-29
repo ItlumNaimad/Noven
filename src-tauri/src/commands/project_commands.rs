@@ -29,6 +29,7 @@ pub fn create_project(
         is_archived: false,
         cover_image,
         project_dir,
+        target_date: None,
     };
 
     ProjectService::create_project(&db, &event_bus, project.clone(), Source::Ui)

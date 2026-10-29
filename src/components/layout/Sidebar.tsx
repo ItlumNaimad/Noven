@@ -1,11 +1,14 @@
 import { type Component, For, createSignal, Show } from 'solid-js';
-import { Bot, Users, Plus, Settings, BookOpen } from 'lucide-solid';
+import { Bot, Users, Plus, Settings, BookOpen, Sun } from 'lucide-solid';
 import { ProjectContextPanel } from './ProjectContextPanel';
 import '../../styles/sidebar.css';
 
 interface SidebarProps {
   projects: any[];
   activeProjectId: string | null;
+  activeMainView?: 'home' | 'cockpit';
+  onOpenCockpit?: () => void;
+  onOpenHome?: () => void;
   onProjectSelect: (id: string) => void;
   onAddProject: () => void;
   onOpenSettings?: () => void;
@@ -26,7 +29,18 @@ export const Sidebar: Component<SidebarProps> = (props) => {
 
   return (
     <nav class="sidebar">
-      <div class="sidebar-logo" onClick={() => props.onProjectSelect('')} title="Noven Home">Nv</div>
+      <div class="sidebar-logo" onClick={() => { if (props.onOpenHome) props.onOpenHome(); else props.onProjectSelect(''); }} title="Noven Home (Ekran Startowy)">Nv</div>
+      
+      <div 
+        class={`sidebar-icon ${!props.activeProjectId && props.activeMainView === 'cockpit' ? 'active' : ''}`}
+        onClick={() => { if (props.onOpenCockpit) props.onOpenCockpit(); }}
+        title="Mój Dzień & Plan Tygodnia (Kokpit)"
+        style={{ "margin-bottom": "8px" }}
+      >
+        <Sun size={19} color={!props.activeProjectId && props.activeMainView === 'cockpit' ? '#ffffff' : '#f59e0b'} />
+      </div>
+
+      <div class="sidebar-divider" style={{ "margin-bottom": "12px" }}></div>
       
       <div class="project-list">
         <For each={props.projects}>

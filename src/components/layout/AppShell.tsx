@@ -1,6 +1,7 @@
 import { type Component, createSignal, onMount, onCleanup, Switch, Match } from 'solid-js';
 import { Sidebar } from './Sidebar';
 import { HomeScreen } from './HomeScreen';
+import { DailyCockpit } from '../cockpit/DailyCockpit';
 import { KanbanBoard } from '../kanban/KanbanBoard';
 import { TaskTableView } from '../dashboard/TaskTableView';
 import { TimelineView } from '../timeline/TimelineView';
@@ -33,6 +34,7 @@ import '../../styles/layout.css';
 export const AppShell: Component = () => {
   const [projects, setProjects] = createSignal<Project[]>([]);
   const [activeProjectId, setActiveProjectId] = createSignal<string | null>(null);
+  const [activeMainView, setActiveMainView] = createSignal<'home' | 'cockpit'>('cockpit');
   const [activeTab, setActiveTab] = createSignal('kanban');
   const [taskSubView, setTaskSubView] = createSignal<'kanban' | 'table' | 'timeline'>('kanban');
   const [isGlobalNovus, setIsGlobalNovus] = createSignal(false);
@@ -171,6 +173,17 @@ export const AppShell: Component = () => {
       <Sidebar 
         projects={projects()} 
         activeProjectId={activeProjectId()} 
+        activeMainView={activeMainView()}
+        onOpenHome={() => {
+          setIsGlobalNovus(false);
+          setActiveProjectId(null);
+          setActiveMainView('home');
+        }}
+        onOpenCockpit={() => {
+          setIsGlobalNovus(false);
+          setActiveProjectId(null);
+          setActiveMainView('cockpit');
+        }}
         onProjectSelect={(id) => {
           setIsGlobalNovus(false);
           setActiveProjectId(id ? id : null);
@@ -278,6 +291,16 @@ export const AppShell: Component = () => {
                 setIsGlobalNovus(false);
                 setActiveProjectId(id);
               }}
+            />
+          </div>
+        ) : activeMainView() === 'cockpit' ? (
+          <div class="content-area">
+            <DailyCockpit
+              onSelectProject={(id) => {
+                setIsGlobalNovus(false);
+                setActiveProjectId(id);
+              }}
+              onOpenQuickTask={() => setIsQuickTaskOpen(true)}
             />
           </div>
         ) : (

@@ -34,14 +34,14 @@ pub fn create_task_tx(conn: &rusqlite::Connection, mut task: Task) -> Result<Tas
         "INSERT INTO tasks (
             id, project_id, column_id, sprint_id, title, description, priority, 
             sort_order, created_at, updated_at, completed_at, due_date, 
-            estimated_hours, actual_hours, is_active, nvt_source_id, nvt_checkbox_id, source, sync_status, short_id, assignee_id
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+            estimated_hours, actual_hours, is_active, nvt_source_id, nvt_checkbox_id, source, sync_status, short_id, assignee_id, scheduled_date
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
         params![
             task.id, task.project_id, task.column_id, task.sprint_id, task.title,
             task.description, task.priority.as_str(), task.sort_order, task.created_at,
             task.updated_at, task.completed_at, task.due_date, task.estimated_hours,
             task.actual_hours, task.is_active as i32, task.nvt_source_id, task.nvt_checkbox_id,
-            task.source, task.sync_status, task.short_id, task.assignee_id
+            task.source, task.sync_status, task.short_id, task.assignee_id, task.scheduled_date
         ],
     )?;
     Ok(task)
@@ -63,6 +63,7 @@ pub fn parse_task_row(row: &rusqlite::Row) -> Result<Task, rusqlite::Error> {
         })
     });
     let assignee_id: Option<String> = row.get(20).unwrap_or(None);
+    let scheduled_date: Option<String> = row.get(21).unwrap_or(None);
 
     Ok(Task {
         id: row.get(0)?,
@@ -86,6 +87,7 @@ pub fn parse_task_row(row: &rusqlite::Row) -> Result<Task, rusqlite::Error> {
         source: row.get(17).unwrap_or_else(|_| "ui".to_string()),
         sync_status: row.get(18).unwrap_or_else(|_| "synced".to_string()),
         assignee_id,
+        scheduled_date,
     })
 }
 
@@ -95,7 +97,7 @@ pub fn list_tasks(db: &Database, project_id: &str) -> Result<Vec<Task>, rusqlite
         "SELECT id, project_id, column_id, sprint_id, title, description, priority, 
                 sort_order, created_at, updated_at, completed_at, due_date, 
                 estimated_hours, actual_hours, is_active, nvt_source_id, nvt_checkbox_id, 
-                source, sync_status, short_id, assignee_id 
+                source, sync_status, short_id, assignee_id, scheduled_date 
          FROM tasks WHERE project_id = ?1 ORDER BY sort_order ASC"
     )?;
     
@@ -114,7 +116,7 @@ pub fn list_all_tasks(db: &Database) -> Result<Vec<Task>, rusqlite::Error> {
         "SELECT id, project_id, column_id, sprint_id, title, description, priority, 
                 sort_order, created_at, updated_at, completed_at, due_date, 
                 estimated_hours, actual_hours, is_active, nvt_source_id, nvt_checkbox_id, 
-                source, sync_status, short_id, assignee_id 
+                source, sync_status, short_id, assignee_id, scheduled_date 
          FROM tasks ORDER BY created_at DESC"
     )?;
     
@@ -135,12 +137,12 @@ pub fn update_task(db: &Database, task: Task) -> Result<(), rusqlite::Error> {
         "UPDATE tasks SET 
          title = ?1, description = ?2, priority = ?3, sprint_id = ?4,
          due_date = ?5, estimated_hours = ?6, actual_hours = ?7,
-         assignee_id = ?8, updated_at = ?9
-         WHERE id = ?10",
+         assignee_id = ?8, scheduled_date = ?9, updated_at = ?10
+         WHERE id = ?11",
         params![
             task.title, task.description, task.priority.as_str(), task.sprint_id,
             task.due_date, task.estimated_hours, task.actual_hours,
-            task.assignee_id, updated_at, task.id
+            task.assignee_id, task.scheduled_date, updated_at, task.id
         ],
     )?;
 
@@ -181,7 +183,7 @@ pub fn get_task(db: &Database, task_id: &str) -> Result<Task, rusqlite::Error> {
         "SELECT id, project_id, column_id, sprint_id, title, description, priority, 
                 sort_order, created_at, updated_at, completed_at, due_date, 
                 estimated_hours, actual_hours, is_active, nvt_source_id, nvt_checkbox_id, 
-                source, sync_status, short_id, assignee_id 
+                source, sync_status, short_id, assignee_id, scheduled_date 
          FROM tasks WHERE id = ?1",
         [&real_id],
         parse_task_row,
@@ -293,7 +295,7 @@ pub fn move_task(db: &Database, task_id: &str, new_column_id: &str, new_sort_ord
         "SELECT id, project_id, column_id, sprint_id, title, description, priority, 
                 sort_order, created_at, updated_at, completed_at, due_date, 
                 estimated_hours, actual_hours, is_active, nvt_source_id, nvt_checkbox_id, 
-                source, sync_status, short_id, assignee_id 
+                source, sync_status, short_id, assignee_id, scheduled_date 
          FROM tasks WHERE id = ?1"
     )?;
     let task = stmt.query_row([&real_id], parse_task_row)?;
@@ -465,6 +467,7 @@ mod tests {
             is_archived: false,
             cover_image: None,
             project_dir: None,
+            target_date: None,
         };
         crate::db::projects::create_project(&db, proj).unwrap();
 
@@ -498,6 +501,7 @@ mod tests {
             source: "test".to_string(),
             sync_status: "synced".to_string(),
             assignee_id: None,
+            scheduled_date: None,
         };
 
         let t2 = Task {
@@ -522,6 +526,7 @@ mod tests {
             source: "test".to_string(),
             sync_status: "synced".to_string(),
             assignee_id: None,
+            scheduled_date: None,
         };
 
         create_task(&db, t1).unwrap();
@@ -556,6 +561,7 @@ mod tests {
             is_archived: false,
             cover_image: None,
             project_dir: None,
+            target_date: None,
         };
         crate::db::projects::create_project(&db, proj).unwrap();
 
@@ -591,6 +597,7 @@ mod tests {
             source: "ui".to_string(),
             sync_status: "synced".to_string(),
             assignee_id: None,
+            scheduled_date: None,
         };
         create_task(&db, task).unwrap();
 
@@ -647,3 +654,11 @@ mod tests {
 
 
 
+
+
+pub fn schedule_task(db: &Database, task_id: &str, scheduled_date: Option<&str>) -> Result<Task, rusqlite::Error> {
+    let mut task = get_task(db, task_id)?;
+    task.scheduled_date = scheduled_date.map(|s| s.to_string());
+    update_task(db, task.clone())?;
+    Ok(task)
+}

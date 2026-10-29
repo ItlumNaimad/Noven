@@ -359,6 +359,7 @@ mod tests {
             is_archived: false,
             cover_image: None,
             project_dir: Some(vault_str.clone()),
+            target_date: None,
         };
         projects::create_project(&db, proj).unwrap();
         columns::create_default_columns(&db, "vault-proj-1").unwrap();
@@ -386,6 +387,7 @@ mod tests {
             source: "test".to_string(),
             sync_status: "synced".to_string(),
             assignee_id: None,
+            scheduled_date: None,
         };
         tasks::create_task(&db, task).unwrap();
 

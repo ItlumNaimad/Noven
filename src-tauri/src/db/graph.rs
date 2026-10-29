@@ -329,6 +329,7 @@ mod tests {
             is_archived: false,
             cover_image: None,
             project_dir: None,
+            target_date: None,
         };
         projects::create_project(&db, proj).unwrap();
 
@@ -380,6 +381,7 @@ mod tests {
             is_archived: false,
             cover_image: None,
             project_dir: None,
+            target_date: None,
         };
         projects::create_project(&db, proj).unwrap();
 

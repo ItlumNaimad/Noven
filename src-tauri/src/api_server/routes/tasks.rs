@@ -120,6 +120,7 @@ async fn create_task(
         source: source.to_string(),
         sync_status: "synced".to_string(),
         assignee_id: None,
+        scheduled_date: None,
     };
 
     let created = TaskService::create_task(&state.db, &state.event_bus, task, source)?;

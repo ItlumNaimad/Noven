@@ -44,6 +44,7 @@ pub fn create_task(
         source: src.to_string(),
         sync_status: "synced".to_string(),
         assignee_id,
+        scheduled_date: None,
     };
 
     TaskService::create_task(&db, &event_bus, task, src).map_err(|e| e.to_string())
@@ -169,6 +170,7 @@ pub fn create_tasks_batch(
             source: src.to_string(),
             sync_status: "synced".to_string(),
             assignee_id: None,
+            scheduled_date: None,
         })
         .collect();
 

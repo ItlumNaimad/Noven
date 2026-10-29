@@ -368,6 +368,39 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         )?;
     }
 
+    if current_version < 9 {
+        apply_migration(
+            conn,
+            9,
+            "
+            -- 1. Termin oddania projektu (target_date / deadline)
+            ALTER TABLE projects ADD COLUMN target_date TEXT;
+
+            -- 2. Data zaplanowania zadania na dany dzień w układzie tygodnia (scheduled_date)
+            ALTER TABLE tasks ADD COLUMN scheduled_date TEXT;
+            CREATE INDEX IF NOT EXISTS idx_tasks_scheduled_date ON tasks(scheduled_date);
+
+            -- 3. Tabela wydarzeń, spotkań i terminów w kalendarzu
+            CREATE TABLE IF NOT EXISTS calendar_events (
+                id TEXT PRIMARY KEY,
+                project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+                title TEXT NOT NULL,
+                description TEXT DEFAULT '',
+                event_date TEXT NOT NULL,
+                end_date TEXT,
+                event_type TEXT DEFAULT 'event',
+                color TEXT DEFAULT '#6366f1',
+                all_day INTEGER DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_calendar_events_date ON calendar_events(event_date);
+            CREATE INDEX IF NOT EXISTS idx_calendar_events_project ON calendar_events(project_id);
+            "
+        )?;
+    }
+
     Ok(())
 }
 
@@ -388,7 +421,7 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(version, 8);
+        assert_eq!(version, 9);
     }
 
     #[test]
@@ -439,7 +472,7 @@ mod tests {
         // Próba migracji z błędem w SQL
         let res = apply_migration(
             &mut conn,
-            9,
+            10,
             "
             CREATE TABLE test_partial (id TEXT PRIMARY KEY);
             THIS_IS_INVALID_SQL_THAT_FAILS;
@@ -447,7 +480,7 @@ mod tests {
         );
         assert!(res.is_err());
 
-        // Wersja 9 nie powinna zostać zarejestrowana (stan bazy pozostaje na v8)
+        // Wersja 10 nie powinna zostać zarejestrowana (stan bazy pozostaje na v9)
         let version: i32 = conn
             .query_row(
                 "SELECT COALESCE(MAX(version), 0) FROM schema_version",
@@ -455,7 +488,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 8);
+        assert_eq!(version, 9);
 
         // Tabela test_partial nie powinna istnieć w bazie (wycofana przez rollback transakcji)
         let table_exists: bool = conn

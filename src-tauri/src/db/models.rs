@@ -28,6 +28,8 @@ pub struct Project {
     pub cover_image: Option<String>,
     #[serde(default)]
     pub project_dir: Option<String>,
+    #[serde(default)]
+    pub target_date: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -127,6 +129,8 @@ pub struct Task {
     pub sync_status: String,
     #[serde(default)]
     pub assignee_id: Option<String>,
+    #[serde(default)]
+    pub scheduled_date: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -209,3 +213,68 @@ pub struct TeamMember {
 }
 
 
+
+
+fn default_event_type() -> String {
+    "event".to_string()
+}
+
+fn default_all_day() -> bool {
+    true
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct CalendarEvent {
+    pub id: String,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub event_date: String,
+    #[serde(default)]
+    pub end_date: Option<String>,
+    #[serde(default = "default_event_type")]
+    pub event_type: String,
+    #[serde(default = "default_color")]
+    pub color: String,
+    #[serde(default = "default_all_day")]
+    pub all_day: bool,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct CockpitProjectSummary {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub cover_image: Option<String>,
+    pub short_desc: String,
+    pub target_date: Option<String>,
+    pub total_tasks: i64,
+    pub completed_tasks: i64,
+    pub progress_percent: f64,
+    pub days_remaining: Option<i64>,
+    pub status: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct DaySchedule {
+    pub date: String,
+    pub day_name: String,
+    pub is_today: bool,
+    pub tasks: Vec<Task>,
+    pub events: Vec<CalendarEvent>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct DailyCockpitData {
+    pub projects: Vec<CockpitProjectSummary>,
+    pub today_tasks: Vec<Task>,
+    pub week_schedule: Vec<DaySchedule>,
+    pub upcoming_events: Vec<CalendarEvent>,
+    pub urgent_tasks: Vec<Task>,
+}

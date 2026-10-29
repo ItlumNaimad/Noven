@@ -497,6 +497,7 @@ mod tests {
             is_archived: false,
             cover_image: None,
             project_dir: None,
+            target_date: None,
         };
         projects::create_project(&db, proj).unwrap();
 
@@ -541,6 +542,7 @@ mod tests {
             source: "ui".to_string(),
             sync_status: "synced".to_string(),
             assignee_id: None,
+            scheduled_date: None,
         };
         tasks::create_task(&db, task1).unwrap();
 
@@ -566,6 +568,7 @@ mod tests {
             source: "ui".to_string(),
             sync_status: "synced".to_string(),
             assignee_id: None,
+            scheduled_date: None,
         };
         tasks::create_task(&db, task2).unwrap();
 
@@ -607,6 +610,7 @@ mod tests {
             is_archived: false,
             cover_image: None,
             project_dir: None,
+            target_date: None,
         };
         projects::create_project(&db, proj).unwrap();
 
@@ -636,6 +640,7 @@ mod tests {
             source: "novus".to_string(),
             sync_status: "synced".to_string(),
             assignee_id: None,
+            scheduled_date: None,
         };
         tasks::create_task(&db, t1).unwrap();
 
@@ -662,6 +667,7 @@ mod tests {
             source: "ui".to_string(),
             sync_status: "synced".to_string(),
             assignee_id: None,
+            scheduled_date: None,
         };
         tasks::create_task(&db, t2).unwrap();
 

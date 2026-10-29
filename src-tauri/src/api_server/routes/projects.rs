@@ -62,6 +62,7 @@ async fn create_project(
         is_archived: false,
         cover_image: None,
         project_dir: payload.project_dir,
+        target_date: None,
     };
 
     let created = ProjectService::create_project(&state.db, &state.event_bus, project, Source::Mcp)?;
