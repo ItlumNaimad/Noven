@@ -3,6 +3,7 @@
 
 use app_lib::db::connection::Database;
 use app_lib::events::EventBus;
+use tauri::Manager;
 
 fn main() {
     let db = Database::new().expect("Failed to initialize database");
@@ -26,6 +27,14 @@ fn main() {
             });
 
             app_lib::sync::watcher::start_vault_watcher(app.handle().clone(), watcher_db);
+
+            // Upewnij się, że okno główne jest widoczne, przywrócone i na wierzchu
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+            }
+
             Ok(())
         })
         .manage(db)

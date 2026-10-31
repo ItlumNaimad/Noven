@@ -322,3 +322,44 @@ pub fn get_daily_cockpit_data(db: &Database) -> Result<DailyCockpitData, rusqlit
         urgent_tasks,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_daily_cockpit_data_execution() {
+        let db = Database::new_in_memory().unwrap();
+        let data = get_daily_cockpit_data(&db).unwrap();
+        assert_eq!(data.week_schedule.len(), 7);
+    }
+
+    #[test]
+    fn test_calendar_event_crud() {
+        let db = Database::new_in_memory().unwrap();
+        let event = CalendarEvent {
+            id: String::new(),
+            project_id: None,
+            title: "Test Event".to_string(),
+            description: "Opis".to_string(),
+            event_date: "2026-10-31".to_string(),
+            end_date: None,
+            event_type: "meeting".to_string(),
+            color: "#6366f1".to_string(),
+            all_day: true,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+
+        let created = create_calendar_event(&db, event).unwrap();
+        assert!(!created.id.is_empty());
+
+        let events = list_calendar_events(&db, None, None, None).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].title, "Test Event");
+
+        delete_calendar_event(&db, &created.id).unwrap();
+        let remaining = list_calendar_events(&db, None, None, None).unwrap();
+        assert_eq!(remaining.len(), 0);
+    }
+}
