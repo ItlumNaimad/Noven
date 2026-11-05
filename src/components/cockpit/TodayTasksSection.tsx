@@ -11,6 +11,7 @@ import {
 } from 'lucide-solid';
 import type { Task } from '../../types/kanban';
 import type { CockpitProjectSummary } from '../../types/cockpit';
+import { GitHubBadge } from '../github/GitHubBadge';
 
 interface TodayTasksSectionProps {
   tasks: Task[];
@@ -279,6 +280,7 @@ export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
                     </div>
 
                     <div class="task-row-badges">
+                      <GitHubBadge taskId={task.id} />
                       {/* Priority */}
                       <span class={`priority-pill priority-${task.priority}`}>
                         {task.priority}

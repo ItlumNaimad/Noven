@@ -12,6 +12,7 @@ pub mod timer_commands;
 pub mod sync_commands;
 pub mod pdf_commands;
 pub mod calendar_commands;
+pub mod github_commands;
 
 use tauri::generate_handler;
 
@@ -97,5 +98,14 @@ pub fn get_handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         calendar_commands::delete_calendar_event,
         calendar_commands::schedule_task,
         calendar_commands::set_project_target_date,
+        github_commands::check_github_auth,
+        github_commands::save_github_pat,
+        github_commands::list_github_repos,
+        github_commands::get_project_github_integration,
+        github_commands::setup_project_github_integration,
+        github_commands::disconnect_project_github,
+        github_commands::sync_project_github,
+        github_commands::get_project_github_links,
+        github_commands::open_external_url,
     ]
 }

@@ -13,6 +13,8 @@ pub struct AppSettings {
     pub shortcuts: HashMap<String, String>,
     pub ai: AiSettings,
     pub advanced: AdvancedSettings,
+    #[serde(default)]
+    pub integrations: IntegrationsSettings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -145,6 +147,13 @@ pub struct AdvancedSettings {
     pub file_watcher_enabled: bool,
     pub file_watcher_debounce_ms: u32,
     pub database_vacuum_on_exit: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct IntegrationsSettings {
+    #[serde(alias = "githubPat")]
+    pub github_pat: Option<String>,
 }
 
 impl Default for GeneralSettings {
@@ -306,6 +315,7 @@ impl Default for AppSettings {
             shortcuts,
             ai: AiSettings::default(),
             advanced: AdvancedSettings::default(),
+            integrations: IntegrationsSettings::default(),
         }
     }
 }

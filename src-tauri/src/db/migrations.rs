@@ -401,6 +401,57 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         )?;
     }
 
+    if current_version < 10 {
+        apply_migration(
+            conn,
+            10,
+            "
+            -- 1. Konfiguracja połączenia projektu z GitHubem
+            CREATE TABLE IF NOT EXISTS github_integrations (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+                repo_owner TEXT NOT NULL,
+                repo_name TEXT NOT NULL,
+                sync_direction TEXT DEFAULT 'bidirectional',
+                auto_sync_interval_mins INTEGER DEFAULT 0,
+                sync_labels INTEGER DEFAULT 1,
+                sync_milestones INTEGER DEFAULT 1,
+                last_synced_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            -- 2. Mapowanie kolumn Kanbanu na statusy / etykiety GitHub
+            CREATE TABLE IF NOT EXISTS github_column_mappings (
+                id TEXT PRIMARY KEY,
+                integration_id TEXT NOT NULL REFERENCES github_integrations(id) ON DELETE CASCADE,
+                column_id TEXT NOT NULL REFERENCES kanban_columns(id) ON DELETE CASCADE,
+                github_status_name TEXT NOT NULL,
+                github_state TEXT DEFAULT 'open',
+                status_label TEXT,
+                UNIQUE(integration_id, column_id)
+            );
+
+            -- 3. Powiązanie zadań (Atomów) z GitHub Issues
+            CREATE TABLE IF NOT EXISTS github_task_links (
+                task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+                integration_id TEXT NOT NULL REFERENCES github_integrations(id) ON DELETE CASCADE,
+                github_issue_id INTEGER NOT NULL,
+                github_issue_number INTEGER NOT NULL,
+                github_node_id TEXT NOT NULL,
+                github_html_url TEXT NOT NULL,
+                github_updated_at TEXT NOT NULL,
+                local_hash_at_sync TEXT NOT NULL,
+                last_synced_at TEXT NOT NULL,
+                sync_status TEXT DEFAULT 'synced'
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_github_task_links_issue ON github_task_links(github_issue_number);
+            CREATE INDEX IF NOT EXISTS idx_github_task_links_integration ON github_task_links(integration_id);
+            "
+        )?;
+    }
+
     Ok(())
 }
 
@@ -421,7 +472,7 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
     }
 
     #[test]
@@ -470,9 +521,7 @@ mod tests {
         run_migrations(&mut conn).unwrap();
 
         // Próba migracji z błędem w SQL
-        let res = apply_migration(
-            &mut conn,
-            10,
+        let res = apply_migration(&mut conn, 11,
             "
             CREATE TABLE test_partial (id TEXT PRIMARY KEY);
             THIS_IS_INVALID_SQL_THAT_FAILS;
@@ -488,7 +537,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
 
         // Tabela test_partial nie powinna istnieć w bazie (wycofana przez rollback transakcji)
         let table_exists: bool = conn

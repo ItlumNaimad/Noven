@@ -6,6 +6,8 @@ import { KanbanColumnView } from './KanbanColumn';
 import { KanbanHeader } from './KanbanHeader';
 import { TaskModal } from './TaskModal';
 import { CreateTaskModal } from './CreateTaskModal';
+import { GitHubProjectModal } from '../github/GitHubProjectModal';
+import { githubStore } from '../../stores/githubStore';
 import { MemberWorkloadWidget } from './MemberWorkloadWidget';
 import { toastStore } from '../../services/toastStore';
 import { loadTeamMembers } from '../../stores/teamStore';
@@ -22,6 +24,7 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
   // Modal tworzenia zadania
   const [isCreateTaskModalOpen, setIsCreateTaskModalOpen] = createSignal(false);
   const [createTaskColumnId, setCreateTaskColumnId] = createSignal<string>('');
+  const [isGitHubModalOpen, setIsGitHubModalOpen] = createSignal(false);
 
   const fetchData = async () => {
     try {
@@ -30,6 +33,7 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
       
       setColumns(cols);
       setTasks(t);
+      githubStore.loadForProject(props.projectId);
     } catch (e: any) {
       console.error('Failed to load board data:', e);
       toastStore.error(`Błąd ładowania zadań: ${e?.message || e}`);
@@ -198,6 +202,7 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
         selectedPriority={selectedPriority()}
         onSelectPriority={setSelectedPriority}
         onQuickTask={() => openCreateTaskModal()}
+        onOpenGitHubModal={() => setIsGitHubModalOpen(true)}
       />
       <div class="kanban-board">
         <For each={columns()}>
@@ -233,6 +238,15 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
         initialColumnId={createTaskColumnId()}
         onClose={() => setIsCreateTaskModalOpen(false)}
         onTaskCreated={fetchData}
+      />
+
+      <GitHubProjectModal
+        isOpen={isGitHubModalOpen()}
+        projectId={props.projectId}
+        projectName={props.projectId}
+        columns={columns()}
+        onClose={() => setIsGitHubModalOpen(false)}
+        onSyncCompleted={fetchData}
       />
     </div>
   );

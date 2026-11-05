@@ -4,6 +4,7 @@ import type { Task, Priority } from '../../types/kanban';
 import { toastStore } from '../../services/toastStore';
 import { getTeamMember, getInitials } from '../../stores/teamStore';
 import { startDraggingTask, endDraggingTask } from '../../stores/kanbanDragStore';
+import { GitHubBadge } from '../github/GitHubBadge';
 
 interface TaskCardProps {
   task: Task;
@@ -125,13 +126,16 @@ export const TaskCard: Component<TaskCardProps> = (props) => {
         }}
       >
         <div class="task-card-header">
-          <span 
-            class="task-short-id" 
-            title="Kliknij, aby skopiować ID zadania do schowka (@task{...})"
-            onClick={handleCopyId}
-          >
-            #{shortId()}
-          </span>
+          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
+            <span 
+              class="task-short-id" 
+              title="Kliknij, aby skopiować ID zadania do schowka (@task{...})"
+              onClick={handleCopyId}
+            >
+              #{shortId()}
+            </span>
+            <GitHubBadge taskId={props.task.id} />
+          </div>
           <Show when={member()}>
             {(m) => (
               <div
