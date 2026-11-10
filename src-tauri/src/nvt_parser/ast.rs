@@ -53,6 +53,7 @@ pub enum AstNode {
     
     // Inline nodes
     Text(String),
+    LineBreak,
     Bold(Vec<AstNode>),
     Italic(Vec<AstNode>),
     Strikethrough(Vec<AstNode>),

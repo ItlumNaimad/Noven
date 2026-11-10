@@ -773,8 +773,24 @@ impl<'a> Lexer<'a> {
                 }
             }
 
-            // 3. Inline elementy z obsługą ucieczki (Escaping)
-            if current_slice.starts_with('\\') && current_slice.len() > 1 {
+            // 3. Inline elementy z obsługą ucieczki (Escaping) oraz jawnego \n
+            if current_slice.starts_with('\\') {
+                if current_slice.len() == 1 {
+                    self.pos += 1;
+                    tokens.push(Token::Text("\\".to_string()));
+                    continue;
+                }
+                let prev_char = if self.pos > 0 {
+                    self.input[..self.pos].chars().next_back()
+                } else {
+                    None
+                };
+                // Traktuj \n jako przełamanie linii, o ile nie stanowi ścieżki Windows (C:\notes)
+                if current_slice.starts_with("\\n") && prev_char != Some(':') {
+                    self.pos += 2;
+                    tokens.push(Token::LineBreak);
+                    continue;
+                }
                 // Escape next char
                 self.pos += 1;
                 let c = self.input[self.pos..].chars().next().unwrap();

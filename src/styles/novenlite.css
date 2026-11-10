@@ -54,16 +54,16 @@
 /* Header */
 .noven-lite-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   padding: 10px 16px;
   background: rgba(18, 18, 26, 0.95);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  gap: 12px;
+  gap: 8px 14px;
   flex-shrink: 0;
   box-sizing: border-box;
   min-width: 0;
-  overflow: hidden;
 }
 
 .noven-lite-brand {
@@ -72,7 +72,7 @@
   gap: 10px;
   flex-shrink: 0;
   min-width: 0;
-  max-width: 260px;
+  max-width: 340px;
 }
 
 .noven-lite-logo-shield {
@@ -90,6 +90,8 @@
 .noven-lite-title-area {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  flex: 1;
 }
 
 .noven-lite-title-area h2 {
@@ -118,6 +120,8 @@
   border: 1px solid rgba(16, 185, 129, 0.35);
   color: #34d399;
   text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .noven-lite-meta {
@@ -128,18 +132,19 @@
   align-items: center;
   gap: 8px;
   margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Toolbar Controls */
 .noven-lite-toolbar {
-  flex: 1;
+  flex: 1 1 560px;
   min-width: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
   padding: 2px 0;
 }
 

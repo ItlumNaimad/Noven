@@ -17,6 +17,9 @@ pub struct GitHubApiMilestone {
     pub number: i64,
     pub title: String,
     pub due_on: Option<String>,
+    pub description: Option<String>,
+    pub state: Option<String>,
+    pub created_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,6 +204,31 @@ impl GitHubClient {
 
         resp.json::<GitHubApiIssue>().await
             .map_err(|e| format!("Błąd parsowania zaktualizowanego Issue: {}", e))
+    }
+
+
+    /// Pobiera pojedyncze Issue z GitHuba
+    pub async fn get_issue(&self, owner: &str, repo: &str, issue_number: i64) -> Result<GitHubApiIssue, String> {
+        let url = format!("{}/repos/{}/{}/issues/{}", self.base_url, owner, repo, issue_number);
+        let resp = self.client.get(&url).send().await
+            .map_err(|e| format!("Błąd pobierania Issue #{}: {}", issue_number, e))?;
+        if !resp.status().is_success() {
+            return Err(format!("GitHub API błąd Issue #{}: status {}", issue_number, resp.status()));
+        }
+        resp.json::<GitHubApiIssue>().await
+            .map_err(|e| format!("Błąd parsowania Issue #{}: {}", issue_number, e))
+    }
+
+    /// Pobiera kamienie milowe (Milestones) repozytorium do mapowania ze Sprintami
+    pub async fn list_milestones(&self, owner: &str, repo: &str) -> Result<Vec<GitHubApiMilestone>, String> {
+        let url = format!("{}/repos/{}/{}/milestones?state=all&per_page=50", self.base_url, owner, repo);
+        let resp = self.client.get(&url).send().await
+            .map_err(|e| format!("Błąd pobierania milestones: {}", e))?;
+        if !resp.status().is_success() {
+            return Err(format!("GitHub API błąd milestones: status {}", resp.status()));
+        }
+        resp.json::<Vec<GitHubApiMilestone>>().await
+            .map_err(|e| format!("Błąd parsowania milestones: {}", e))
     }
 
     /// Upewnia się, że etykieta statusu (np. status:in-progress) istnieje w repozytorium

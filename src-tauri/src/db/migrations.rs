@@ -452,6 +452,20 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         )?;
     }
 
+    if current_version < 11 {
+        apply_migration(
+            conn,
+            11,
+            "
+            -- Rozszerzenie integracji GitHub o Projects v2 (Faza 2)
+            ALTER TABLE github_integrations ADD COLUMN project_v2_number INTEGER;
+            ALTER TABLE github_integrations ADD COLUMN project_v2_node_id TEXT;
+            ALTER TABLE github_column_mappings ADD COLUMN github_field_option_id TEXT;
+            ALTER TABLE github_task_links ADD COLUMN github_project_item_id TEXT;
+            "
+        )?;
+    }
+
     Ok(())
 }
 
@@ -472,7 +486,7 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(version, 10);
+        assert_eq!(version, 11);
     }
 
     #[test]
@@ -521,7 +535,7 @@ mod tests {
         run_migrations(&mut conn).unwrap();
 
         // Próba migracji z błędem w SQL
-        let res = apply_migration(&mut conn, 11,
+        let res = apply_migration(&mut conn, 12,
             "
             CREATE TABLE test_partial (id TEXT PRIMARY KEY);
             THIS_IS_INVALID_SQL_THAT_FAILS;
@@ -537,7 +551,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, 11);
 
         // Tabela test_partial nie powinna istnieć w bazie (wycofana przez rollback transakcji)
         let table_exists: bool = conn

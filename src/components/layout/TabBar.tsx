@@ -91,7 +91,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
   return (
     <div class="tab-bar" style={{ display: 'flex', 'align-items': 'center', 'justify-content': 'space-between', padding: '0 8px', gap: '8px' }}>
       {/* Grupa Głównych Zakładek */}
-      <div style={{ display: 'flex', 'align-items': 'center', 'overflow-x': 'auto', gap: '4px' }}>
+      <div class="tab-bar-scroll">
         {tabs.map((tab) => {
           const IconComp = tab.icon;
           const isActive = () => props.activeTab === tab.id || (tab.id === 'tasks' && ['kanban', 'table', 'timeline', 'tasks'].includes(props.activeTab));
@@ -113,7 +113,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
               <div style={{ display: 'flex', 'flex-direction': 'column', 'align-items': 'flex-start', 'line-height': 1.1 }}>
                 <span style={{ 'font-size': '13px', 'font-weight': isActive() ? 700 : 500 }}>{tab.label}</span>
                 <Show when={showLore()}>
-                  <span style={{ 'font-size': '9px', opacity: 0.65, 'text-transform': 'uppercase', 'letter-spacing': '0.5px' }}>
+                  <span class="tab-lore-sub" style={{ 'font-size': '9px', opacity: 0.65, 'text-transform': 'uppercase', 'letter-spacing': '0.5px' }}>
                     {tab.lore}
                   </span>
                 </Show>
@@ -206,7 +206,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
       </div>
 
       {/* Prawa strona TabBar: Vault & Git, Przełącznik Lore, Przewodnik NVT, Ustawienia */}
-      <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
+      <div class="tab-bar-actions">
         <Show when={props.activeProject?.project_dir}>
           <div style={{
             display: 'flex',
@@ -233,7 +233,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
               title="Synchronizuj pliki projektu z folderem na dysku (dwukierunkowo)"
             >
               <RefreshCw size={12} class={isSyncing() ? 'spin' : ''} />
-              <span>{isSyncing() ? 'Synchronizuję...' : 'Sync Vault'}</span>
+              <span class="tab-utility-label">{isSyncing() ? 'Synchronizuję...' : 'Sync Vault'}</span>
             </button>
 
             <button
@@ -282,7 +282,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
             title="Utwórz nowy projekt (Ctrl+N)"
           >
             <FolderPlus size={14} color="var(--accent, #6366f1)" />
-            <span>Nowy Projekt</span>
+            <span class="tab-utility-label">Nowy Projekt</span>
           </button>
         </Show>
 
@@ -293,7 +293,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
           title="Przewodnik & Poligon NovumText (.nvt)"
         >
           <BookOpen size={14} />
-          <span>Przewodnik NVT</span>
+          <span class="tab-utility-label">Przewodnik NVT</span>
         </button>
 
         <button
@@ -303,7 +303,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
           title="Ustawienia aplikacji (Ctrl+,)"
         >
           <Settings size={14} />
-          <span>Ustawienia</span>
+          <span class="tab-utility-label">Ustawienia</span>
         </button>
       </div>
     </div>

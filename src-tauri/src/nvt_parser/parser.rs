@@ -67,6 +67,9 @@ impl Parser {
                         Token::Text(content) => {
                             nodes.push(AstNode::Paragraph(Self::parse_inline(&content)));
                         }
+                        Token::LineBreak => {
+                            nodes.push(AstNode::LineBreak);
+                        }
                         Token::Checkbox { indent, state, content, task_annotation } => {
                             let task_id = task_annotation.as_ref().and_then(|t| t.id.clone());
                             let is_live_task = task_annotation.is_some();
@@ -171,6 +174,7 @@ impl Parser {
         for t in tokens {
             match t {
                 Token::Text(c) => nodes.push(AstNode::Text(c)),
+                Token::LineBreak => nodes.push(AstNode::LineBreak),
                 Token::Bold(c) => nodes.push(AstNode::Bold(Self::parse_inline(&c))),
                 Token::Italic(c) => nodes.push(AstNode::Italic(Self::parse_inline(&c))),
                 Token::Strikethrough(c) => nodes.push(AstNode::Strikethrough(Self::parse_inline(&c))),
@@ -616,6 +620,17 @@ Wykorzystaj wektoryzację AVX2 / NEON do bezkopiącego parsowania AST.
         assert!(html.contains("graph LR"));
         assert!(html.contains("Diagram Mermaid"));
     }
+
+    #[test]
+    fn test_explicit_escaped_newline_break() {
+        let input = "Linia 1\\nLinia 2\ntable{}
+[Komórka A\\nKomórka B | Wartość]\nŚcieżka: C:\\noven\\notes\nDosłowne: \\\\n";
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize();
+        let ast = Parser::parse(tokens);
+        let html = Renderer::render(&ast);
+        assert!(html.contains("<br />"), "HTML powinien zawierać <br /> dla jawnego \\n: {html}");
+        assert!(html.contains("Komórka A<br />Komórka B"), "Tabela powinna renderować <br /> dla \\n: {html}");
+        assert!(html.contains("C:novennotes") || html.contains("C:\\noven") || !html.contains("C:<br />oven"), "Ścieżka C:\\noven nie powinna łamać linii: {html}");
+    }
 }
-
-

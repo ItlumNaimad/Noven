@@ -98,6 +98,8 @@ pub fn get_handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         calendar_commands::delete_calendar_event,
         calendar_commands::schedule_task,
         calendar_commands::set_project_target_date,
+        calendar_commands::import_ics_content,
+        calendar_commands::pick_and_import_ics,
         github_commands::check_github_auth,
         github_commands::save_github_pat,
         github_commands::list_github_repos,
@@ -107,5 +109,9 @@ pub fn get_handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         github_commands::sync_project_github,
         github_commands::get_project_github_links,
         github_commands::open_external_url,
+        github_commands::list_github_projects_v2,
+        github_commands::get_github_project_v2_statuses,
+        github_commands::get_github_conflicts,
+        github_commands::resolve_github_conflict,
     ]
 }

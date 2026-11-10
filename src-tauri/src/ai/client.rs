@@ -48,7 +48,7 @@ pub async fn list_available_models(api_url: &str, api_key: &str) -> Vec<String> 
     };
 
     let base = api_url.trim().trim_end_matches('/');
-    let endpoints = if base.ends_with("/v1") {
+    let endpoints = if base.ends_with("/v1") || base.ends_with("/openai") {
         vec![format!("{base}/models")]
     } else {
         vec![
@@ -122,7 +122,7 @@ pub async fn query_llm_with_timeout(
     // Przygotuj listę sprawdzanych ścieżek URL (obsługa http://127.0.0.1:1234 oraz /v1)
     let candidate_endpoints: Vec<String> = if raw_url.ends_with("/chat/completions") {
         vec![raw_url.to_string()]
-    } else if raw_url.ends_with("/v1") {
+    } else if raw_url.ends_with("/v1") || raw_url.ends_with("/openai") {
         vec![format!("{raw_url}/chat/completions")]
     } else {
         vec![

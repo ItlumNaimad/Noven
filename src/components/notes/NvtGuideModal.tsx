@@ -711,8 +711,8 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
           <div
             class="nvt-cheatsheet-modal"
             style={{
-              width: '1240px',
-              'max-width': '96vw',
+              width: 'min(1080px, 94vw)',
+              'max-width': '94vw',
               height: '88vh',
               'max-height': '860px',
               background: '#0c0d14',

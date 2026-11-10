@@ -142,6 +142,7 @@ export const themeManager = {
     root.style.setProperty('--border-focus', color);
     root.style.setProperty('--sidebar-icon-active', color);
 
+    root.style.colorScheme = theme.type;
     root.setAttribute('data-theme', theme.id);
     localStorage.setItem(STORAGE_THEME_KEY, theme.id);
     localStorage.setItem(STORAGE_ACCENT_KEY, color);

@@ -126,6 +126,20 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
     }
   };
 
+  const handleImportIcs = async () => {
+    try {
+      const count = await cockpitService.pickAndImportIcs(selectedProjectId() || undefined);
+      if (count > 0) {
+        toastStore.success(`Zaimportowano ${count} wydarzeń z pliku .ics`);
+        fetchCockpit();
+      } else {
+        toastStore.info('Brak nowych wydarzeń do zaimportowania');
+      }
+    } catch (e: any) {
+      toastStore.error(`Błąd importu .ics: ${e}`);
+    }
+  };
+
   const handleDeleteEvent = async (eventId: string) => {
     try {
       await cockpitService.deleteCalendarEvent(eventId);
@@ -286,6 +300,7 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
                 setIsEventModalOpen(true);
               }}
               onDeleteEvent={handleDeleteEvent}
+              onImportIcs={handleImportIcs}
             />
           </Match>
         </Switch>

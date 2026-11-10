@@ -22,6 +22,8 @@ pub struct AppSettings {
 pub struct GeneralSettings {
     pub language: String,
     pub start_with_last_project: bool,
+    #[serde(alias = "startWithCockpit")]
+    pub start_with_cockpit: bool,
     pub auto_save_interval_sec: u32,
     pub default_project_columns: Vec<String>,
     pub date_format: String,
@@ -163,6 +165,7 @@ impl Default for GeneralSettings {
         Self {
             language: "pl".to_string(),
             start_with_last_project: true,
+            start_with_cockpit: true,
             auto_save_interval_sec: 30,
             default_project_columns: vec![
                 "Backlog".to_string(),

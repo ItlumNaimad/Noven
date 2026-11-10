@@ -23,6 +23,7 @@ import { NovenLiteModal } from '../novenlite/NovenLiteModal';
 import { ShortcutSettingsModal } from '../common/ShortcutSettingsModal';
 import { CustomSlashCommandsModal } from '../notes/CustomSlashCommandsModal';
 import { ToastContainer } from '../common/ToastContainer';
+import { ConfirmModal } from '../common/ConfirmModal';
 import { themeManager } from '../../services/themeManager';
 import { toastStore } from '../../services/toastStore';
 import { matchesShortcut } from '../../stores/shortcutStore';
@@ -145,6 +146,13 @@ export const AppShell: Component = () => {
 
   onMount(() => {
     themeManager.initTheme();
+    invoke<any>('get_app_settings')
+      .then((s) => {
+        if (s?.general && s.general.start_with_cockpit === false) {
+          setActiveMainView('home');
+        }
+      })
+      .catch(() => {});
     fetchProjects();
     window.addEventListener('keydown', handleGlobalKeyDown);
 
@@ -411,6 +419,7 @@ export const AppShell: Component = () => {
 
       {/* Kontener powiadomień Toast */}
       <ToastContainer />
+      <ConfirmModal />
     </div>
   );
 };

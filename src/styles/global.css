@@ -180,6 +180,11 @@ kbd {
   animation: spin-slow 40s linear infinite;
 }
 
+.spin,
+.spin-animation {
+  animation: spin-slow 1s linear infinite;
+}
+
 .animate-pulse-subtle {
   animation: pulse-subtle 4s ease-in-out infinite;
 }
@@ -292,3 +297,8 @@ kbd {
 }
 
 
+
+.sprint-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}

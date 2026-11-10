@@ -40,6 +40,7 @@ import {
   AlignRight,
   AlignJustify,
   Workflow,
+  Loader2,
 } from 'lucide-solid';
 import { NvtGuideModal } from './NvtGuideModal';
 import { CustomBoxModal } from './CustomBoxModal';
@@ -1397,12 +1398,12 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
                   }
                 >
                   <span style={{ color: "#34d399", display: 'inline-flex', 'align-items': 'center', gap: '4px' }}>
-                    ✓ Zapisano!
+                    <Check size={13} color="#34d399" /> Zapisano!
                   </span>
                 </Show>
               }
             >
-              <span style={{ color: "#60a5fa" }}>⟳ Zapisywanie...</span>
+              <span style={{ color: "#60a5fa", display: "inline-flex", "align-items": "center", gap: "4px" }}><Loader2 size={13} class="spin" /> Zapisywanie...</span>
             </Show>
           </div>
 

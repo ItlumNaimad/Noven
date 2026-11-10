@@ -1,4 +1,5 @@
 import { type Component, createSignal, For, Show, onMount } from 'solid-js';
+import { confirmAction } from '../../stores/confirmStore';
 import { Users, Plus, Pencil, Trash2, X, Sparkles, Mail, Palette, Image as ImageIcon } from 'lucide-solid';
 import {
   teamMembers,
@@ -107,7 +108,7 @@ export const TeamModal: Component<TeamModalProps> = (props) => {
   };
 
   const handleDelete = async (id: string) => {
-    if (confirm('Czy na pewno chcesz usunąć tego członka zespołu?')) {
+    if (await confirmAction({ title: 'Usuń członka zespołu', message: 'Czy na pewno chcesz usunąć tego członka zespołu?', confirmLabel: 'Usuń', variant: 'danger' })) {
       try {
         await removeTeamMember(id);
       } catch (err) {

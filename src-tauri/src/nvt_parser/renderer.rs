@@ -484,6 +484,9 @@ impl Renderer {
             AstNode::Text(content) => {
                 html_escape(content)
             }
+            AstNode::LineBreak => {
+                "<br />".to_string()
+            }
             AstNode::Bold(nodes) => {
                 format!("<strong>{}</strong>", render_inlines_with_db(nodes, db, project_id))
             }

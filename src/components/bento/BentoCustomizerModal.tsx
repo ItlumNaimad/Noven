@@ -1,4 +1,5 @@
 import { type Component, createSignal, For, Show } from 'solid-js';
+import { confirmAction } from '../../stores/confirmStore';
 import {
   X,
   Sliders,
@@ -47,8 +48,8 @@ export const BentoCustomizerModal: Component<BentoCustomizerModalProps> = (props
     setNewPresetName('');
   };
 
-  const handleReset = () => {
-    if (confirm('Czy na pewno chcesz zresetować układ kokpitu do domyślnych ustawień fabrycznych?')) {
+  const handleReset = async () => {
+    if (await confirmAction({ title: 'Reset układu kokpitu', message: 'Czy na pewno chcesz zresetować układ kokpitu do domyślnych ustawień fabrycznych?', confirmLabel: 'Zresetuj', variant: 'danger' })) {
       resetBentoToDefault();
       toastStore.info('Przywrócono domyślny układ Bento');
     }

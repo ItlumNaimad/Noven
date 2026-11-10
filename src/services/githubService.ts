@@ -2,11 +2,14 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
   GitHubAuthStatus,
   GitHubRepoInfo,
+  GitHubProjectV2Info,
+  GitHubProjectV2StatusField,
   GitHubIntegration,
   GitHubColumnMappingInput,
   GitHubIntegrationWithMappings,
   GitHubSyncSummary,
   GitHubTaskLink,
+  GitHubConflictDetail,
 } from '../types/github';
 
 export const githubService = {
@@ -22,6 +25,16 @@ export const githubService = {
     return invoke<GitHubRepoInfo[]>('list_github_repos');
   },
 
+  async listProjectsV2(): Promise<GitHubProjectV2Info[]> {
+    return invoke<GitHubProjectV2Info[]>('list_github_projects_v2');
+  },
+
+  async getProjectV2Statuses(projectNodeId: string): Promise<GitHubProjectV2StatusField | null> {
+    return invoke<GitHubProjectV2StatusField | null>('get_github_project_v2_statuses', {
+      projectNodeId,
+    });
+  },
+
   async getProjectIntegration(projectId: string): Promise<GitHubIntegrationWithMappings | null> {
     return invoke<GitHubIntegrationWithMappings | null>('get_project_github_integration', {
       projectId,
@@ -33,7 +46,13 @@ export const githubService = {
     repoOwner: string,
     repoName: string,
     columnMappings: GitHubColumnMappingInput[],
-    syncDirection: 'bidirectional' | 'pull_only' | 'push_only' = 'bidirectional'
+    syncDirection: 'bidirectional' | 'pull_only' | 'push_only' = 'bidirectional',
+    options?: {
+      projectV2Number?: number | null;
+      projectV2NodeId?: string | null;
+      autoSyncIntervalMins?: number;
+      syncMilestones?: boolean;
+    }
   ): Promise<GitHubIntegration> {
     return invoke<GitHubIntegration>('setup_project_github_integration', {
       projectId,
@@ -41,6 +60,10 @@ export const githubService = {
       repoName,
       columnMappings,
       syncDirection,
+      projectV2Number: options?.projectV2Number ?? null,
+      projectV2NodeId: options?.projectV2NodeId ?? null,
+      autoSyncIntervalMins: options?.autoSyncIntervalMins ?? 0,
+      syncMilestones: options?.syncMilestones ?? true,
     });
   },
 
@@ -54,6 +77,14 @@ export const githubService = {
 
   async getProjectLinks(projectId: string): Promise<GitHubTaskLink[]> {
     return invoke<GitHubTaskLink[]>('get_project_github_links', { projectId });
+  },
+
+  async getConflicts(projectId: string): Promise<GitHubConflictDetail[]> {
+    return invoke<GitHubConflictDetail[]>('get_github_conflicts', { projectId });
+  },
+
+  async resolveConflict(taskId: string, resolution: 'keep_local' | 'use_github'): Promise<void> {
+    return invoke<void>('resolve_github_conflict', { taskId, resolution });
   },
 
   async openExternalUrl(url: string): Promise<void> {

@@ -41,7 +41,20 @@ export const NovenLiteModal: Component<NovenLiteModalProps> = (props) => {
   const [title, setTitle] = createSignal(props.initialTitle || 'Dokument Bez Tytułu');
   const [content, setContent] = createSignal(
     props.initialContent ||
-      `# Witaj w Noven Lite\\n\\nLekki, zero-overhead czytnik i edytor formatu Markdown oraz aktywnego NovumText (.nvt).\\n\\nbox{label="Zero-Alloc Tryb Czytnika", border=#6366f1, bg=#1e1b4b, icon="⚡", color="#c0c1ff"}\\nTen tryb pozwala na przeglądanie dokumentów z minimalnym narzutem pamięci RAM (~12MB) oraz natychmiastową walidacją AST.\\nbox{}\\n\\n## Możliwości Noven Lite\\n- Płynny odczyt dokumentacji i notatek projektowych\\n- Pełne wsparcie dla bloków box{}, kanban{} oraz @task{}\\n- Przełącznik typografii i krojów pisma (Sans, Serif, Mono)\\n- Natychmiastowa telemetria tokenów i parsowania JIT\\n`
+      `# Witaj w Noven Lite
+
+Lekki, zero-overhead czytnik i edytor formatu Markdown oraz aktywnego NovumText (.nvt).
+
+box{label="Zero-Alloc Tryb Czytnika", border=#6366f1, bg=#1e1b4b, icon="zap", color="#c0c1ff"}
+Ten tryb pozwala na przeglądanie dokumentów z minimalnym narzutem pamięci RAM (~12MB) oraz natychmiastową walidacją AST.
+box{}
+
+## Możliwości Noven Lite
+- Płynny odczyt dokumentacji i notatek projektowych
+- Pełne wsparcie dla bloków box{}, kanban{} oraz @task{}
+- Przełącznik typografii i krojów pisma (Sans, Serif, Mono)
+- Natychmiastowa telemetria tokenów i parsowania JIT
+`
   );
   const [renderedHtml, setRenderedHtml] = createSignal('');
   const [viewMode, setViewMode] = createSignal<'read' | 'edit' | 'split'>('read');

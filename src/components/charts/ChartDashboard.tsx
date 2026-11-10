@@ -414,8 +414,9 @@ export const ChartDashboard: Component<{ projectId: string }> = (props) => {
               <div 
                 class="modal-content"
                 style={{ 
-                  width: '680px', 
-                  'max-height': '80vh', 
+                  width: 'min(680px, 94vw)',
+                  'max-width': '94vw',
+                  'max-height': '84vh', 
                   display: 'flex', 
                   'flex-direction': 'column', 
                   background: 'var(--surface-elevated, #14141e)', 

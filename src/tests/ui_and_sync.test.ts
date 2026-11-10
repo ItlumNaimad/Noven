@@ -1,0 +1,147 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const invokeMock = vi.fn();
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: (...args: any[]) => invokeMock(...args),
+}));
+
+import { confirmAction, confirmState, resolveConfirm } from '../stores/confirmStore';
+import { getContrastTextColor } from '../utils/colorContrast';
+import { cockpitService } from '../services/cockpitService';
+import { githubStore } from '../stores/githubStore';
+
+describe('Confirm Store (Custom Modal Replacement)', () => {
+  beforeEach(() => {
+    resolveConfirm(false);
+  });
+
+  it('opens confirmation state and resolves true on accept', async () => {
+    const promise = confirmAction({
+      title: 'Usuń zadanie',
+      message: 'Czy na pewno?',
+      confirmLabel: 'Usuń',
+      variant: 'danger',
+    });
+
+    const state = confirmState();
+    expect(state).not.toBeNull();
+    expect(state?.options.title).toBe('Usuń zadanie');
+    expect(state?.options.variant).toBe('danger');
+
+    resolveConfirm(true);
+    await expect(promise).resolves.toBe(true);
+    expect(confirmState()).toBeNull();
+  });
+
+  it('resolves false on cancel', async () => {
+    const promise = confirmAction('Potwierdź akcję');
+    expect(confirmState()?.options.message).toBe('Potwierdź akcję');
+
+    resolveConfirm(false);
+    await expect(promise).resolves.toBe(false);
+    expect(confirmState()).toBeNull();
+  });
+});
+
+describe('Color Contrast Helper', () => {
+  it('returns white text for dark or saturated colors', () => {
+    expect(getContrastTextColor('#6366f1')).toBe('#ffffff');
+    expect(getContrastTextColor('#ef4444')).toBe('#ffffff');
+    expect(getContrastTextColor('#000000')).toBe('#ffffff');
+  });
+
+  it('returns dark text for bright pastel/cyan/amber backgrounds', () => {
+    expect(getContrastTextColor('#38bdf8')).toBe('#0f172a');
+    expect(getContrastTextColor('#fbbf24')).toBe('#0f172a');
+    expect(getContrastTextColor('#fff')).toBe('#0f172a');
+  });
+
+  it('handles invalid/empty inputs gracefully', () => {
+    expect(getContrastTextColor('')).toBe('#ffffff');
+    expect(getContrastTextColor(null)).toBe('#ffffff');
+  });
+});
+
+describe('Cockpit Service & ICS Import', () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  it('invokes pick_and_import_ics and import_ics_content properly', async () => {
+    invokeMock.mockResolvedValueOnce(3);
+    const count = await cockpitService.pickAndImportIcs('proj-1');
+    expect(count).toBe(3);
+    expect(invokeMock).toHaveBeenCalledWith('pick_and_import_ics', { projectId: 'proj-1' });
+
+    invokeMock.mockResolvedValueOnce(2);
+    const count2 = await cockpitService.importIcsContent('BEGIN:VCALENDAR', undefined);
+    expect(count2).toBe(2);
+    expect(invokeMock).toHaveBeenCalledWith('import_ics_content', {
+      icsContent: 'BEGIN:VCALENDAR',
+      projectId: null,
+    });
+  });
+});
+
+describe('GitHub Store (Phase 2 Links & Conflicts)', () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  it('tracks linked tasks and counts conflicts accurately', async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'get_project_github_integration') {
+        return Promise.resolve({
+          integration: {
+            id: 'int-1',
+            project_id: 'p-1',
+            repo_owner: 'ItlumNaimad',
+            repo_name: 'Noven',
+            sync_direction: 'bidirectional',
+            auto_sync_interval_mins: 0,
+            sync_labels: true,
+            sync_milestones: true,
+            created_at: '2026-11-10',
+            updated_at: '2026-11-10',
+          },
+          mappings: [],
+        });
+      }
+      if (cmd === 'get_project_github_links') {
+        return Promise.resolve([
+          {
+            task_id: 't-1',
+            integration_id: 'int-1',
+            github_issue_id: 101,
+            github_issue_number: 12,
+            github_node_id: 'node-1',
+            github_html_url: 'https://github.com/ItlumNaimad/Noven/issues/12',
+            github_updated_at: '2026-11-10',
+            local_hash_at_sync: 'abc',
+            last_synced_at: '2026-11-10',
+            sync_status: 'synced',
+          },
+          {
+            task_id: 't-2',
+            integration_id: 'int-1',
+            github_issue_id: 102,
+            github_issue_number: 13,
+            github_node_id: 'node-2',
+            github_html_url: 'https://github.com/ItlumNaimad/Noven/issues/13',
+            github_updated_at: '2026-11-10',
+            local_hash_at_sync: 'def',
+            last_synced_at: '2026-11-10',
+            sync_status: 'conflict',
+          },
+        ]);
+      }
+      return Promise.resolve(null);
+    });
+
+    await githubStore.loadForProject('p-1');
+    expect(githubStore.integration()?.integration.repo_name).toBe('Noven');
+    expect(githubStore.getLinkForTask('t-1')?.github_issue_number).toBe(12);
+    expect(githubStore.conflictCount()).toBe(1);
+  });
+});

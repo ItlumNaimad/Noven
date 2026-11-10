@@ -55,4 +55,17 @@ export const cockpitService = {
   async quickCompleteTask(taskId: string): Promise<Task> {
     return await invoke<Task>('quick_complete_task', { taskId });
   },
+
+  async pickAndImportIcs(projectId?: string): Promise<number> {
+    return await invoke<number>('pick_and_import_ics', {
+      projectId: projectId || null,
+    });
+  },
+
+  async importIcsContent(icsContent: string, projectId?: string): Promise<number> {
+    return await invoke<number>('import_ics_content', {
+      icsContent,
+      projectId: projectId || null,
+    });
+  },
 };

@@ -1,7 +1,8 @@
 import { type Component, createSignal, For, Show } from 'solid-js';
+import { toastStore } from '../../services/toastStore';
 import { Portal } from 'solid-js/web';
 import { invoke } from '@tauri-apps/api/core';
-import { FolderPlus } from 'lucide-solid';
+import { FolderPlus, FolderOpen, X } from 'lucide-solid';
 import '../../styles/modal.css';
 
 interface CreateProjectModalProps {
@@ -87,7 +88,7 @@ export const CreateProjectModal: Component<CreateProjectModalProps> = (props) =>
       props.onClose();
     } catch (err) {
       console.error('Failed to create project:', err);
-      alert('Błąd podczas tworzenia projektu');
+      toastStore.error('Błąd podczas tworzenia projektu');
     }
   };
 
@@ -114,7 +115,7 @@ export const CreateProjectModal: Component<CreateProjectModalProps> = (props) =>
                 <FolderPlus size={18} color="var(--accent, #6366f1)" />
                 <span>Nowy Projekt</span>
               </h3>
-              <button class="modal-close" onClick={props.onClose}>✕</button>
+              <button class="modal-close-btn" onClick={props.onClose} aria-label="Zamknij"><X size={16} /></button>
             </div>
             <form onSubmit={handleSubmit} style="display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden;">
               <div class="modal-body" style="display: flex; flex-direction: column; gap: 14px; overflow-y: auto; flex: 1; min-height: 0; padding: 18px 24px;">
@@ -264,7 +265,7 @@ export const CreateProjectModal: Component<CreateProjectModalProps> = (props) =>
 
                 <div class="form-group" style="margin: 0;">
                   <label style="display: flex; justify-content: space-between; align-items: center;">
-                    <span>📁 Katalog Projektu (Vault / Git / Dropbox)</span>
+                    <span style="display: inline-flex; align-items: center; gap: 6px;"><FolderOpen size={13} /> Katalog Projektu (Vault / Git / Dropbox)</span>
                     <span style="font-size: 10px; color: var(--accent); font-weight: normal;">Opcjonalne</span>
                   </label>
                   <div style="display: flex; gap: 8px;">

@@ -356,14 +356,15 @@
 
 /* Nagłówek karty */
 .bento-card-header {
-  padding: 14px 18px;
+  padding: 14px 16px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   cursor: grab;
   user-select: none;
+  min-width: 0;
 }
 
 .bento-card-wrapper.canvas-mode.is-dragging .bento-card-header {
@@ -373,8 +374,10 @@
 .bento-header-info {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  flex: 1;
   min-width: 0;
+  overflow: hidden;
 }
 
 .bento-header-icon {
@@ -390,7 +393,9 @@
 .bento-header-text {
   display: flex;
   flex-direction: column;
+  flex: 1;
   min-width: 0;
+  overflow: hidden;
 }
 
 .bento-header-title {
@@ -400,6 +405,19 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.bento-header-title > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.bento-badge {
+  flex-shrink: 0;
   white-space: nowrap;
 }
 

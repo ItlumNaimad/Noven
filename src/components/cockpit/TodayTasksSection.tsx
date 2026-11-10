@@ -7,7 +7,9 @@ import {
   Flame, 
   Clock, 
   FolderKanban,
-  CheckCircle2
+  CheckCircle2,
+  CircleDot,
+  Zap
 } from 'lucide-solid';
 import type { Task } from '../../types/kanban';
 import type { CockpitProjectSummary } from '../../types/cockpit';
@@ -140,8 +142,8 @@ export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
         />
         <Show when={props.projects.length > 0}>
           <select
-            class="form-input"
-            style={{ width: '160px', padding: '4px 8px', 'font-size': '11px', background: 'rgba(255,255,255,0.06)' }}
+            class="form-select form-select-sm"
+            style={{ width: '175px', 'flex-shrink': 0 }}
             value={selectedQuickProject() || props.selectedProjectId || props.projects[0]?.id}
             onChange={(e) => setSelectedQuickProject(e.currentTarget.value)}
           >
@@ -160,7 +162,7 @@ export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
             {/* Column 1: Do zrobienia */}
             <div class="mini-kanban-col">
               <div class="mini-col-header">
-                <span>📌 DO ZROBIENIA</span>
+                <span style={{ display: "inline-flex", "align-items": "center", gap: "5px" }}><CircleDot size={12} color="#94a3b8" /> DO ZROBIENIA</span>
                 <span>{filteredTasks().filter((t) => !t.completed_at && !t.actual_hours).length}</span>
               </div>
               <div class="mini-kanban-cards">
@@ -188,7 +190,7 @@ export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
             {/* Column 2: W trakcie */}
             <div class="mini-kanban-col">
               <div class="mini-col-header">
-                <span>⚡ W TRAKCIE</span>
+                <span style={{ display: "inline-flex", "align-items": "center", gap: "5px" }}><Zap size={12} color="#f59e0b" /> W TRAKCIE</span>
                 <span>{filteredTasks().filter((t) => !t.completed_at && (t.actual_hours || 0) > 0).length}</span>
               </div>
               <div class="mini-kanban-cards">
@@ -216,7 +218,7 @@ export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
             {/* Column 3: Zrobione dzisiaj */}
             <div class="mini-kanban-col">
               <div class="mini-col-header">
-                <span>✅ UKOŃCZONE</span>
+                <span style={{ display: "inline-flex", "align-items": "center", gap: "5px" }}><CheckCircle2 size={12} color="#10b981" /> UKOŃCZONE</span>
                 <span>{filteredTasks().filter((t) => !!t.completed_at).length}</span>
               </div>
               <div class="mini-kanban-cards">

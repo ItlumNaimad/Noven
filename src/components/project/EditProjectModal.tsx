@@ -1,7 +1,7 @@
 import { type Component, createSignal, createEffect, For, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { invoke } from '@tauri-apps/api/core';
-import { Settings, FolderOpen, Palette, Image as ImageIcon, Trash2 } from 'lucide-solid';
+import { Settings, FolderOpen, Palette, Image as ImageIcon, Trash2, X } from 'lucide-solid';
 import type { Project } from '../../types/kanban';
 import { COVER_PRESETS } from './CreateProjectModal';
 import { toastStore } from '../../services/toastStore';
@@ -152,7 +152,7 @@ export const EditProjectModal: Component<EditProjectModalProps> = (props) => {
                 <Settings size={18} class="text-accent" />
                 <span>Edycja Projektu</span>
               </h3>
-              <button class="modal-close" onClick={props.onClose}>✕</button>
+              <button class="modal-close-btn" onClick={props.onClose} aria-label="Zamknij"><X size={16} /></button>
             </div>
             <form onSubmit={handleSubmit} style="display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden;">
               <div class="modal-body" style="display: flex; flex-direction: column; gap: 14px; overflow-y: auto; flex: 1; min-height: 0; padding: 18px 24px;">

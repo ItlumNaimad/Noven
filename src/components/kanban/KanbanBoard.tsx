@@ -1,4 +1,5 @@
 import { type Component, createSignal, createEffect, onMount, onCleanup, For } from 'solid-js';
+import { confirmAction } from '../../stores/confirmStore';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Task, KanbanColumn } from '../../types/kanban';
@@ -7,6 +8,7 @@ import { KanbanHeader } from './KanbanHeader';
 import { TaskModal } from './TaskModal';
 import { CreateTaskModal } from './CreateTaskModal';
 import { GitHubProjectModal } from '../github/GitHubProjectModal';
+import { SyncConflictModal } from '../github/SyncConflictModal';
 import { githubStore } from '../../stores/githubStore';
 import { MemberWorkloadWidget } from './MemberWorkloadWidget';
 import { toastStore } from '../../services/toastStore';
@@ -25,6 +27,7 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
   const [isCreateTaskModalOpen, setIsCreateTaskModalOpen] = createSignal(false);
   const [createTaskColumnId, setCreateTaskColumnId] = createSignal<string>('');
   const [isGitHubModalOpen, setIsGitHubModalOpen] = createSignal(false);
+  const [isConflictModalOpen, setIsConflictModalOpen] = createSignal(false);
 
   const fetchData = async () => {
     try {
@@ -33,6 +36,7 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
       
       setColumns(cols);
       setTasks(t);
+      githubStore.registerSyncCallback(fetchData);
       githubStore.loadForProject(props.projectId);
     } catch (e: any) {
       console.error('Failed to load board data:', e);
@@ -164,7 +168,7 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
   };
 
   const handleDeleteTask = async (taskId: string) => {
-    if (!confirm('Czy na pewno chcesz usunąć ten atom zadania?')) return;
+    if (!(await confirmAction({ title: 'Usuń atom', message: 'Czy na pewno chcesz usunąć ten atom zadania?', confirmLabel: 'Usuń', variant: 'danger' }))) return;
     try {
       await invoke('delete_task', { taskId });
       fetchData();
@@ -203,6 +207,8 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
         onSelectPriority={setSelectedPriority}
         onQuickTask={() => openCreateTaskModal()}
         onOpenGitHubModal={() => setIsGitHubModalOpen(true)}
+        onOpenConflicts={() => setIsConflictModalOpen(true)}
+        onSyncCompleted={fetchData}
       />
       <div class="kanban-board">
         <For each={columns()}>
@@ -247,6 +253,14 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
         columns={columns()}
         onClose={() => setIsGitHubModalOpen(false)}
         onSyncCompleted={fetchData}
+        onOpenConflicts={() => setIsConflictModalOpen(true)}
+      />
+
+      <SyncConflictModal
+        isOpen={isConflictModalOpen()}
+        projectId={props.projectId}
+        onClose={() => setIsConflictModalOpen(false)}
+        onResolved={fetchData}
       />
     </div>
   );

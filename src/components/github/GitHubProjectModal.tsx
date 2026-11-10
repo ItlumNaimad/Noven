@@ -1,10 +1,19 @@
-import { type Component, createSignal, onMount, For, Show } from 'solid-js';
-import { X, RefreshCw, Check, Key } from 'lucide-solid';
+import { type Component, createSignal, createEffect, For, Show } from 'solid-js';
+import { RefreshCw, Check, Key, AlertTriangle, KanbanSquare, Milestone, Clock } from 'lucide-solid';
 import { githubStore } from '../../stores/githubStore';
 import { githubService } from '../../services/githubService';
 import { toastStore } from '../../services/toastStore';
+import { confirmAction } from '../../stores/confirmStore';
+import { Modal } from '../common/Modal';
 import type { KanbanColumn } from '../../types/kanban';
-import type { GitHubRepoInfo, GitHubColumnMappingInput, GitHubColumnMapping } from '../../types/github';
+import type {
+  GitHubRepoInfo,
+  GitHubProjectV2Info,
+  GitHubProjectV2StatusField,
+  GitHubColumnMappingInput,
+  GitHubColumnMapping,
+} from '../../types/github';
+import '../../styles/github.css';
 
 interface GitHubProjectModalProps {
   projectId: string;
@@ -13,24 +22,29 @@ interface GitHubProjectModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSyncCompleted?: () => void;
+  onOpenConflicts?: () => void;
 }
 
 export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) => {
   const [patInput, setPatInput] = createSignal('');
   const [isVerifyingAuth, setIsVerifyingAuth] = createSignal(false);
   const [repos, setRepos] = createSignal<GitHubRepoInfo[]>([]);
+  const [projectsV2, setProjectsV2] = createSignal<GitHubProjectV2Info[]>([]);
+  const [v2StatusField, setV2StatusField] = createSignal<GitHubProjectV2StatusField | null>(null);
 
-
-  const [selectedRepo, setSelectedRepo] = createSignal(''); // "owner/repo"
+  const [selectedRepo, setSelectedRepo] = createSignal('');
+  const [selectedProjectV2NodeId, setSelectedProjectV2NodeId] = createSignal('');
   const [syncDirection, setSyncDirection] = createSignal<'bidirectional' | 'pull_only' | 'push_only'>('bidirectional');
-  const [mappings, setMappings] = createSignal<Record<string, { state: 'open' | 'closed'; statusLabel: string }>>({});
+  const [autoSyncMins, setAutoSyncMins] = createSignal<number>(0);
+  const [syncMilestones, setSyncMilestones] = createSignal<boolean>(true);
+  const [mappings, setMappings] = createSignal<Record<string, { state: 'open' | 'closed'; statusLabel: string; fieldOptionId: string }>>({});
   const [isSaving, setIsSaving] = createSignal(false);
 
   const integration = () => githubStore.integration()?.integration;
 
   const initMappings = () => {
     const existing = githubStore.integration()?.mappings || [];
-    const map: Record<string, { state: 'open' | 'closed'; statusLabel: string }> = {};
+    const map: Record<string, { state: 'open' | 'closed'; statusLabel: string; fieldOptionId: string }> = {};
 
     for (const col of props.columns) {
       const found = existing.find((m: GitHubColumnMapping) => m.column_id === col.id);
@@ -38,6 +52,7 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
         map[col.id] = {
           state: found.github_state,
           statusLabel: found.status_label || '',
+          fieldOptionId: found.github_field_option_id || '',
         };
       } else {
         const isDone = col.is_done;
@@ -52,10 +67,60 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
         map[col.id] = {
           state: isDone ? 'closed' : 'open',
           statusLabel: defaultLabel,
+          fieldOptionId: '',
         };
       }
     }
     setMappings(map);
+  };
+
+  const loadProjectsV2Options = async (nodeId: string) => {
+    if (!nodeId) {
+      setV2StatusField(null);
+      return;
+    }
+    try {
+      const field = await githubService.getProjectV2Statuses(nodeId);
+      setV2StatusField(field);
+      if (field) {
+        // Automatycznie dopasuj kolumny po nazwie, jeśli jeszcze nie przypisano ID opcji
+        setMappings((prev) => {
+          const next = { ...prev };
+          for (const col of props.columns) {
+            const cur = next[col.id];
+            if (cur && !cur.fieldOptionId) {
+              const colNorm = col.name.toLowerCase();
+              const matched = field.options.find(
+                (o) =>
+                  o.name.toLowerCase() === colNorm ||
+                  (col.is_done && o.name.toLowerCase().includes('done')) ||
+                  (colNorm.includes('w trakcie') && o.name.toLowerCase().includes('progress'))
+              );
+              if (matched) {
+                next[col.id] = { ...cur, fieldOptionId: matched.id };
+              }
+            }
+          }
+          return next;
+        });
+      }
+    } catch (e) {
+      console.warn('Could not load Project v2 status options:', e);
+      setV2StatusField(null);
+    }
+  };
+
+  const loadAccountLists = async () => {
+    try {
+      const [r, p2] = await Promise.all([
+        githubService.listRepos(),
+        githubService.listProjectsV2().catch(() => [] as GitHubProjectV2Info[]),
+      ]);
+      setRepos(r);
+      setProjectsV2(p2);
+    } catch (e) {
+      console.warn('Could not load repos/projects:', e);
+    }
   };
 
   const loadData = async () => {
@@ -68,19 +133,17 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
       if (integ) {
         setSelectedRepo(`${integ.repo_owner}/${integ.repo_name}`);
         setSyncDirection(integ.sync_direction);
+        setAutoSyncMins(integ.auto_sync_interval_mins || 0);
+        setSyncMilestones(integ.sync_milestones ?? true);
+        setSelectedProjectV2NodeId(integ.project_v2_node_id || '');
       }
 
       initMappings();
 
       if (auth?.is_authenticated) {
-        // loading repos
-        try {
-          const r = await githubService.listRepos();
-          setRepos(r);
-        } catch (e) {
-          console.warn('Could not load user repos:', e);
-        } finally {
-          // loaded repos
+        await loadAccountLists();
+        if (integ?.project_v2_node_id) {
+          await loadProjectsV2Options(integ.project_v2_node_id);
         }
       }
     } finally {
@@ -88,7 +151,7 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
     }
   };
 
-  onMount(() => {
+  createEffect(() => {
     if (props.isOpen) {
       loadData();
     }
@@ -103,10 +166,7 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
       if (status.is_authenticated) {
         toastStore.success(`Zalogowano pomyślnie jako ${status.username}!`);
         setPatInput('');
-        // loading repos
-        const r = await githubService.listRepos();
-        setRepos(r);
-        // loaded repos
+        await loadAccountLists();
       } else {
         toastStore.error(status.error || 'Błąd autoryzacji tokena GitHub');
       }
@@ -130,21 +190,30 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
     try {
       const currentMaps = mappings();
       const colInputs: GitHubColumnMappingInput[] = props.columns.map((col) => {
-        const m = currentMaps[col.id] || { state: col.is_done ? 'closed' : 'open', statusLabel: '' };
+        const m = currentMaps[col.id] || { state: col.is_done ? 'closed' : 'open', statusLabel: '', fieldOptionId: '' };
         return {
           column_id: col.id,
           github_status_name: col.name,
           github_state: m.state,
           status_label: m.statusLabel.trim() ? m.statusLabel.trim() : null,
+          github_field_option_id: m.fieldOptionId || null,
         };
       });
+
+      const pv2 = projectsV2().find((p) => p.id === selectedProjectV2NodeId());
 
       await githubService.setupProjectIntegration(
         props.projectId,
         owner,
         name,
         colInputs,
-        syncDirection()
+        syncDirection(),
+        {
+          projectV2Number: pv2?.number ?? integration()?.project_v2_number ?? null,
+          projectV2NodeId: selectedProjectV2NodeId() || null,
+          autoSyncIntervalMins: autoSyncMins(),
+          syncMilestones: syncMilestones(),
+        }
       );
 
       await githubStore.loadForProject(props.projectId);
@@ -159,492 +228,353 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
   const handleSyncNow = async () => {
     try {
       await githubStore.sync(props.projectId);
-      if (props.onSyncCompleted) {
-        props.onSyncCompleted();
-      }
-    } catch (e) {
+      props.onSyncCompleted?.();
+    } catch {
       // toast shown in store
     }
   };
 
   const handleDisconnect = async () => {
-    if (!confirm('Czy na pewno chcesz odłączyć to repozytorium? Lokalne zadania pozostaną nienaruszone.')) return;
+    const confirmed = await confirmAction({
+      title: 'Odłącz repozytorium GitHub',
+      message: 'Czy na pewno chcesz odłączyć to repozytorium? Lokalne zadania i notatki w Novenie pozostaną nienaruszone.',
+      confirmLabel: 'Odłącz repozytorium',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+
     try {
       await githubService.disconnectProject(props.projectId);
       await githubStore.loadForProject(props.projectId);
+      setSelectedRepo('');
+      setSelectedProjectV2NodeId('');
       toastStore.info('Odłączono integrację z GitHub.');
     } catch (e) {
       toastStore.error(`Błąd odłączania: ${e}`);
     }
   };
 
-  const updateMapping = (colId: string, state: 'open' | 'closed', statusLabel: string) => {
-    setMappings((prev) => ({
-      ...prev,
-      [colId]: { state, statusLabel },
-    }));
+  const updateMapping = (colId: string, patch: Partial<{ state: 'open' | 'closed'; statusLabel: string; fieldOptionId: string }>) => {
+    setMappings((prev) => {
+      const cur = prev[colId] || { state: 'open', statusLabel: '', fieldOptionId: '' };
+      return {
+        ...prev,
+        [colId]: { ...cur, ...patch },
+      };
+    });
   };
 
-  if (!props.isOpen) return null;
-
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: '0',
-        'z-index': 1000,
-        background: 'rgba(0, 0, 0, 0.75)',
-        'backdrop-filter': 'blur(4px)',
-        display: 'flex',
-        'align-items': 'center',
-        'justify-content': 'center',
-        padding: '20px',
-      }}
-      onClick={props.onClose}
-    >
-      <div
-        style={{
-          background: '#16161d',
-          border: '1px solid rgba(255, 255, 255, 0.12)',
-          'border-radius': '14px',
-          width: '680px',
-          'max-width': '95vw',
-          'max-height': '90vh',
-          display: 'flex',
-          'flex-direction': 'column',
-          'box-shadow': '0 20px 40px rgba(0, 0, 0, 0.6)',
-          overflow: 'hidden',
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div
-          style={{
-            padding: '16px 20px',
-            'border-bottom': '1px solid rgba(255, 255, 255, 0.08)',
-            display: 'flex',
-            'align-items': 'center',
-            'justify-content': 'space-between',
-            background: 'rgba(255, 255, 255, 0.02)',
-          }}
-        >
-          <div style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}>
-            <div
-              style={{
-                width: '32px',
-                height: '32px',
-                'border-radius': '8px',
-                background: 'rgba(255, 255, 255, 0.1)',
-                display: 'flex',
-                'align-items': 'center',
-                'justify-content': 'center',
-              }}
-            >
-              <svg width="18" height="18" viewBox="0 0 16 16" fill="white">
-                <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>
-              </svg>
-            </div>
-            <div>
-              <h2 style={{ margin: 0, 'font-size': '16px', 'font-weight': '600', color: '#f8fafc' }}>
-                Integracja z GitHub Issues
-              </h2>
-              <div style={{ 'font-size': '12px', color: '#94a3b8' }}>
-                Projekt: <strong style={{ color: '#cbd5e1' }}>{props.projectName}</strong>
-              </div>
-            </div>
-          </div>
-
-          <button
-            onClick={props.onClose}
-            style={{
-              background: 'none',
-              border: 'none',
-              color: '#94a3b8',
-              cursor: 'pointer',
-              padding: '6px',
-              'border-radius': '6px',
-            }}
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        {/* Content */}
-        <div style={{ padding: '20px', 'overflow-y': 'auto', flex: 1, display: 'flex', 'flex-direction': 'column', gap: '20px' }}>
-          {/* Auth section */}
-          <div
-            style={{
-              padding: '14px 16px',
-              'border-radius': '10px',
-              background: 'rgba(255, 255, 255, 0.03)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-            }}
-          >
-            <div style={{ display: 'flex', 'align-items': 'center', 'justify-content': 'space-between', 'margin-bottom': '10px' }}>
-              <span style={{ 'font-size': '13px', 'font-weight': '600', color: '#e2e8f0' }}>Status Konta GitHub</span>
-              <Show when={githubStore.authStatus()?.is_authenticated}>
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    'align-items': 'center',
-                    gap: '4px',
-                    'font-size': '11px',
-                    color: '#10b981',
-                    background: 'rgba(16, 185, 129, 0.1)',
-                    padding: '2px 8px',
-                    'border-radius': '12px',
-                  }}
-                >
-                  <Check size={12} /> Zalogowano
-                </span>
-              </Show>
-            </div>
-
-            <Show
-              when={githubStore.authStatus()?.is_authenticated}
-              fallback={
-                <div>
-                  <p style={{ 'font-size': '12px', color: '#94a3b8', 'margin-bottom': '12px' }}>
-                    Podaj Personal Access Token (PAT) z uprawnieniami <code>repo</code> lub zaloguj się w terminalu przez <code>gh auth login</code>.
-                  </p>
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    <input
-                      type="password"
-                      placeholder="github_pat_... lub ghp_..."
-                      value={patInput()}
-                      onInput={(e) => setPatInput(e.currentTarget.value)}
-                      style={{
-                        flex: 1,
-                        background: 'rgba(0, 0, 0, 0.4)',
-                        border: '1px solid rgba(255, 255, 255, 0.15)',
-                        'border-radius': '6px',
-                        padding: '8px 12px',
-                        color: 'white',
-                        'font-size': '13px',
-                      }}
-                    />
-                    <button
-                      onClick={handleSavePat}
-                      disabled={isVerifyingAuth() || !patInput().trim()}
-                      style={{
-                        padding: '8px 16px',
-                        background: '#6366f1',
-                        color: 'white',
-                        border: 'none',
-                        'border-radius': '6px',
-                        'font-size': '12px',
-                        'font-weight': '600',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        'align-items': 'center',
-                        gap: '6px',
-                      }}
-                    >
-                      <Key size={14} /> Połącz
-                    </button>
-                  </div>
-                </div>
-              }
-            >
-              <div style={{ display: 'flex', 'align-items': 'center', 'justify-content': 'space-between' }}>
-                <div style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}>
-                  <Show when={githubStore.authStatus()?.avatar_url}>
-                    <img
-                      src={githubStore.authStatus()!.avatar_url!}
-                      alt="Avatar"
-                      style={{ width: '32px', height: '32px', 'border-radius': '50%' }}
-                    />
-                  </Show>
-                  <div>
-                    <div style={{ 'font-size': '13px', 'font-weight': '600', color: '#f1f5f9' }}>
-                      @{githubStore.authStatus()?.username}
-                    </div>
-                    <div style={{ 'font-size': '11px', color: '#64748b' }}>
-                      Metoda: {githubStore.authStatus()?.auth_method === 'cli' ? 'GitHub CLI (gh)' : 'Token PAT'}
-                    </div>
-                  </div>
-                </div>
-                <button
-                  onClick={async () => {
-                    await githubService.savePat(null);
-                    await githubStore.refreshAuth();
-                  }}
-                  style={{
-                    background: 'transparent',
-                    border: '1px solid rgba(255, 255, 255, 0.15)',
-                    color: '#94a3b8',
-                    padding: '4px 10px',
-                    'border-radius': '6px',
-                    'font-size': '11px',
-                    cursor: 'pointer',
-                  }}
-                >
-                  Zmień token
-                </button>
-              </div>
-            </Show>
-          </div>
-
-          {/* Repo selector & Direction */}
-          <div style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
-            <label style={{ 'font-size': '13px', 'font-weight': '600', color: '#e2e8f0' }}>
-              Repozytorium GitHub
-            </label>
-            <div style={{ display: 'flex', gap: '10px' }}>
-              <Show
-                when={repos().length > 0}
-                fallback={
-                  <input
-                    type="text"
-                    placeholder="np. ItlumNaimad/moj-projekt"
-                    value={selectedRepo()}
-                    onInput={(e) => setSelectedRepo(e.currentTarget.value)}
-                    style={{
-                      flex: 1,
-                      background: 'rgba(0, 0, 0, 0.3)',
-                      border: '1px solid rgba(255, 255, 255, 0.15)',
-                      'border-radius': '6px',
-                      padding: '8px 12px',
-                      color: 'white',
-                      'font-size': '13px',
-                    }}
-                  />
-                }
-              >
-                <select
-                  value={selectedRepo()}
-                  onChange={(e) => setSelectedRepo(e.currentTarget.value)}
-                  style={{
-                    flex: 1,
-                    background: '#1e1e28',
-                    border: '1px solid rgba(255, 255, 255, 0.15)',
-                    'border-radius': '6px',
-                    padding: '8px 12px',
-                    color: 'white',
-                    'font-size': '13px',
-                  }}
-                >
-                  <option value="">-- Wybierz repozytorium z konta --</option>
-                  <For each={repos()}>
-                    {(r) => (
-                      <option value={r.full_name}>
-                        {r.full_name} {r.is_private ? '🔒' : ''} ({r.open_issues_count} open)
-                      </option>
-                    )}
-                  </For>
-                </select>
-              </Show>
-
-              <select
-                value={syncDirection()}
-                onChange={(e) => setSyncDirection(e.currentTarget.value as any)}
-                style={{
-                  background: '#1e1e28',
-                  border: '1px solid rgba(255, 255, 255, 0.15)',
-                  'border-radius': '6px',
-                  padding: '8px 12px',
-                  color: 'white',
-                  'font-size': '13px',
-                  width: '180px',
-                }}
-              >
-                <option value="bidirectional">Dwukierunkowa</option>
-                <option value="pull_only">Tylko pobieraj (PULL)</option>
-                <option value="push_only">Tylko wysyłaj (PUSH)</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Column mappings */}
-          <div>
-            <div style={{ 'font-size': '13px', 'font-weight': '600', color: '#e2e8f0', 'margin-bottom': '4px' }}>
-              Mapowanie Kolumn Kanbanu i Etykiet Statusu
-            </div>
-            <div style={{ 'font-size': '12px', color: '#94a3b8', 'margin-bottom': '12px' }}>
-              Ustal, czy dana kolumna oznacza zamknięcie zadania oraz jaka etykieta GitHub jest do niej przypisywana.
-            </div>
-
-            <div
-              style={{
-                display: 'flex',
-                'flex-direction': 'column',
-                gap: '8px',
-                background: 'rgba(0, 0, 0, 0.25)',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-                'border-radius': '8px',
-                padding: '12px',
-              }}
-            >
-              <For each={props.columns}>
-                {(col) => {
-                  const m = () => mappings()[col.id] || { state: col.is_done ? 'closed' : 'open', statusLabel: '' };
-                  return (
-                    <div
-                      style={{
-                        display: 'flex',
-                        'align-items': 'center',
-                        'justify-content': 'space-between',
-                        gap: '12px',
-                        padding: '6px 0',
-                        'border-bottom': '1px solid rgba(255, 255, 255, 0.04)',
-                      }}
-                    >
-                      <div style={{ width: '140px', 'font-size': '13px', color: '#f1f5f9', 'font-weight': '500' }}>
-                        {col.name}
-                      </div>
-
-                      {/* State switch */}
-                      <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
-                        <select
-                          value={m().state}
-                          onChange={(e) => updateMapping(col.id, e.currentTarget.value as any, m().statusLabel)}
-                          style={{
-                            background: '#121218',
-                            border: '1px solid rgba(255, 255, 255, 0.1)',
-                            'border-radius': '4px',
-                            color: m().state === 'closed' ? '#10b981' : '#38bdf8',
-                            padding: '4px 8px',
-                            'font-size': '12px',
-                          }}
-                        >
-                          <option value="open">Issue Open</option>
-                          <option value="closed">Issue Closed (Zrobione)</option>
-                        </select>
-                      </div>
-
-                      {/* Status label input */}
-                      <div style={{ flex: 1, display: 'flex', 'align-items': 'center', gap: '6px' }}>
-                        <input
-                          type="text"
-                          placeholder="np. status:in-progress (opcjonalnie)"
-                          value={m().statusLabel}
-                          onInput={(e) => updateMapping(col.id, m().state, e.currentTarget.value)}
-                          style={{
-                            width: '100%',
-                            background: 'rgba(255, 255, 255, 0.04)',
-                            border: '1px solid rgba(255, 255, 255, 0.1)',
-                            'border-radius': '4px',
-                            padding: '4px 8px',
-                            color: '#cbd5e1',
-                            'font-size': '12px',
-                            'font-family': 'monospace',
-                          }}
-                        />
-                      </div>
-                    </div>
-                  );
-                }}
-              </For>
-            </div>
-          </div>
-
-          {/* Sync Stats if already linked */}
-          <Show when={integration()}>
-            {(integ) => (
-              <div
-                style={{
-                  padding: '12px 16px',
-                  'border-radius': '8px',
-                  background: 'rgba(99, 102, 241, 0.08)',
-                  border: '1px solid rgba(99, 102, 241, 0.2)',
-                  display: 'flex',
-                  'align-items': 'center',
-                  'justify-content': 'space-between',
-                }}
-              >
-                <div>
-                  <div style={{ 'font-size': '12px', color: '#c7d2fe', 'font-weight': '600' }}>
-                    Połączono: {integ().repo_owner}/{integ().repo_name}
-                  </div>
-                  <div style={{ 'font-size': '11px', color: '#94a3b8' }}>
-                    Ostatnia synchronizacja: {integ().last_synced_at ? new Date(integ().last_synced_at!).toLocaleString() : 'Nigdy'}
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <button
-                    onClick={handleSyncNow}
-                    disabled={githubStore.isSyncing()}
-                    style={{
-                      padding: '6px 12px',
-                      background: '#6366f1',
-                      color: 'white',
-                      border: 'none',
-                      'border-radius': '6px',
-                      'font-size': '12px',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      'align-items': 'center',
-                      gap: '6px',
-                    }}
-                  >
-                    <RefreshCw size={12} class={githubStore.isSyncing() ? 'spin' : ''} />
-                    Synchronizuj teraz
-                  </button>
-
-                  <button
-                    onClick={handleDisconnect}
-                    style={{
-                      padding: '6px 12px',
-                      background: 'rgba(239, 68, 68, 0.1)',
-                      border: '1px solid rgba(239, 68, 68, 0.3)',
-                      color: '#f87171',
-                      'border-radius': '6px',
-                      'font-size': '12px',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Odłącz
-                  </button>
-                </div>
-              </div>
-            )}
-          </Show>
-        </div>
-
-        {/* Footer */}
-        <div
-          style={{
-            padding: '14px 20px',
-            'border-top': '1px solid rgba(255, 255, 255, 0.08)',
-            display: 'flex',
-            'justify-content': 'flex-end',
-            gap: '10px',
-            background: 'rgba(255, 255, 255, 0.02)',
-          }}
-        >
-          <button
-            onClick={props.onClose}
-            style={{
-              padding: '8px 16px',
-              background: 'transparent',
-              border: '1px solid rgba(255, 255, 255, 0.15)',
-              color: '#cbd5e1',
-              'border-radius': '6px',
-              'font-size': '13px',
-              cursor: 'pointer',
-            }}
-          >
+    <Modal
+      isOpen={props.isOpen}
+      onClose={props.onClose}
+      title={`Integracja GitHub — ${props.projectName}`}
+      headerIcon={
+        <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>
+        </svg>
+      }
+      width="740px"
+      footer={
+        <>
+          <button type="button" class="btn btn-secondary" onClick={props.onClose}>
             Zamknij
           </button>
           <button
+            type="button"
+            class="btn btn-primary"
             onClick={handleSaveIntegration}
             disabled={isSaving()}
-            style={{
-              padding: '8px 18px',
-              background: '#6366f1',
-              color: 'white',
-              border: 'none',
-              'border-radius': '6px',
-              'font-size': '13px',
-              'font-weight': '600',
-              cursor: 'pointer',
-            }}
           >
-            Zapisz i Połącz
+            {isSaving() ? 'Zapisywanie...' : 'Zapisz i Połącz'}
           </button>
+        </>
+      }
+    >
+      {/* 1. Autoryzacja GitHub */}
+      <div class="gh-section-card">
+        <div class="gh-section-header">
+          <span class="gh-section-title">Status Konta GitHub</span>
+          <Show when={githubStore.authStatus()?.is_authenticated}>
+            <span class="gh-auth-badge">
+              <Check size={12} /> Zalogowano
+            </span>
+          </Show>
+        </div>
+
+        <Show
+          when={githubStore.authStatus()?.is_authenticated}
+          fallback={
+            <div>
+              <p style={{ 'font-size': '12px', color: 'var(--text-muted)', 'margin-bottom': '10px' }}>
+                Podaj Personal Access Token (PAT) z uprawnieniami <code>repo</code> oraz <code>project</code> lub zaloguj się w terminalu przez <code>gh auth login</code>.
+              </p>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <input
+                  type="password"
+                  class="form-input"
+                  placeholder="github_pat_... lub ghp_..."
+                  value={patInput()}
+                  onInput={(e) => setPatInput(e.currentTarget.value)}
+                />
+                <button
+                  type="button"
+                  class="btn btn-primary"
+                  onClick={handleSavePat}
+                  disabled={isVerifyingAuth() || !patInput().trim()}
+                >
+                  <Key size={14} /> Połącz
+                </button>
+              </div>
+            </div>
+          }
+        >
+          <div class="gh-user-row">
+            <div class="gh-user-meta">
+              <Show when={githubStore.authStatus()?.avatar_url}>
+                <img src={githubStore.authStatus()!.avatar_url!} alt="Avatar" class="gh-avatar" />
+              </Show>
+              <div>
+                <div style={{ 'font-size': '13px', 'font-weight': '600', color: 'var(--text-primary)' }}>
+                  @{githubStore.authStatus()?.username}
+                </div>
+                <div style={{ 'font-size': '11px', color: 'var(--text-muted)' }}>
+                  Metoda: {githubStore.authStatus()?.auth_method === 'cli' ? 'GitHub CLI (gh)' : 'Token PAT'}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              onClick={async () => {
+                await githubService.savePat(null);
+                await githubStore.refreshAuth();
+              }}
+            >
+              Zmień token
+            </button>
+          </div>
+        </Show>
+      </div>
+
+      {/* 2. Repozytorium & Kierunek Syncu */}
+      <div class="form-group">
+        <label class="form-label">Repozytorium GitHub i Kierunek Synchronizacji</label>
+        <div class="gh-grid-2">
+          <Show
+            when={repos().length > 0}
+            fallback={
+              <input
+                type="text"
+                class="form-input"
+                placeholder="np. ItlumNaimad/Noven"
+                value={selectedRepo()}
+                onInput={(e) => setSelectedRepo(e.currentTarget.value)}
+              />
+            }
+          >
+            <select
+              class="form-select"
+              value={selectedRepo()}
+              onChange={(e) => setSelectedRepo(e.currentTarget.value)}
+            >
+              <option value="">-- Wybierz repozytorium z konta --</option>
+              <For each={repos()}>
+                {(r) => (
+                  <option value={r.full_name}>
+                    {r.full_name} {r.is_private ? '[Prywatne]' : ''} ({r.open_issues_count} open)
+                  </option>
+                )}
+              </For>
+            </select>
+          </Show>
+
+          <select
+            class="form-select"
+            value={syncDirection()}
+            onChange={(e) => setSyncDirection(e.currentTarget.value as any)}
+          >
+            <option value="bidirectional">Dwukierunkowa</option>
+            <option value="pull_only">Tylko pobieraj (PULL)</option>
+            <option value="push_only">Tylko wysyłaj (PUSH)</option>
+          </select>
         </div>
       </div>
-    </div>
+
+      {/* 3. Opcje Fazy 2: GitHub Projects v2, Milestones <-> Sprinty, Auto-Sync */}
+      <div class="gh-section-card">
+        <div class="gh-section-header">
+          <span class="gh-section-title" style={{ display: 'inline-flex', 'align-items': 'center', gap: '6px' }}>
+            <KanbanSquare size={15} color="var(--accent)" />
+            GitHub Projects v2 (GraphQL) i Automatyzacja
+          </span>
+        </div>
+
+        <div class="gh-options-grid">
+          <div class="form-group">
+            <label class="form-label">Tablica Projects v2 (opcjonalnie)</label>
+            <select
+              class="form-select form-select-sm"
+              value={selectedProjectV2NodeId()}
+              onChange={(e) => {
+                const val = e.currentTarget.value;
+                setSelectedProjectV2NodeId(val);
+                loadProjectsV2Options(val);
+              }}
+            >
+              <option value="">(Tylko repozytorium Issues)</option>
+              <For each={projectsV2()}>
+                {(p) => (
+                  <option value={p.id}>
+                    #{p.number} {p.title} ({p.owner_login})
+                  </option>
+                )}
+              </For>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">
+              <Clock size={12} /> Auto-sync w tle
+            </label>
+            <select
+              class="form-select form-select-sm"
+              value={String(autoSyncMins())}
+              onChange={(e) => setAutoSyncMins(Number(e.currentTarget.value) || 0)}
+            >
+              <option value="0">Wyłączony (tylko ręcznie)</option>
+              <option value="5">Co 5 minut</option>
+              <option value="10">Co 10 minut</option>
+              <option value="30">Co 30 minut</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="gh-toggle-row" style={{ 'margin-top': '10px' }}>
+          <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '8px', 'font-size': '12.5px', color: 'var(--text-secondary)' }}>
+            <Milestone size={14} color="var(--accent)" />
+            Synchronizuj GitHub Milestones jako Sprinty (Iskry) w Novenie
+          </span>
+          <input
+            type="checkbox"
+            checked={syncMilestones()}
+            onChange={(e) => setSyncMilestones(e.currentTarget.checked)}
+          />
+        </label>
+      </div>
+
+      {/* 4. Mapowanie kolumn Kanbanu */}
+      <div class="form-group">
+        <label class="form-label">Mapowanie Kolumn Kanbanu, Etykiet i Opcji Projects v2</label>
+        <div class="gh-mapping-table">
+          <For each={props.columns}>
+            {(col) => {
+              const m = () => mappings()[col.id] || { state: col.is_done ? 'closed' : 'open', statusLabel: '', fieldOptionId: '' };
+              return (
+                <div class="gh-mapping-row">
+                  <div class="gh-mapping-col-name" title={col.name}>{col.name}</div>
+
+                  <select
+                    class="form-select form-select-sm"
+                    style={{ width: '165px' }}
+                    value={m().state}
+                    onChange={(e) => updateMapping(col.id, { state: e.currentTarget.value as 'open' | 'closed' })}
+                  >
+                    <option value="open">Issue Open</option>
+                    <option value="closed">Issue Closed (Done)</option>
+                  </select>
+
+                  <input
+                    type="text"
+                    class="form-input"
+                    style={{ flex: 1, 'min-width': '160px', padding: '5px 10px', 'font-size': '12px', 'font-family': 'var(--font-mono)' }}
+                    placeholder="np. status:in-progress"
+                    value={m().statusLabel}
+                    onInput={(e) => updateMapping(col.id, { statusLabel: e.currentTarget.value })}
+                  />
+
+                  <Show when={v2StatusField()}>
+                    {(field) => (
+                      <select
+                        class="form-select form-select-sm"
+                        style={{ width: '160px' }}
+                        value={m().fieldOptionId}
+                        onChange={(e) => updateMapping(col.id, { fieldOptionId: e.currentTarget.value })}
+                        title={`Kolumna w tablicy GitHub (${field().field_name})`}
+                      >
+                        <option value="">-- Project v2 --</option>
+                        <For each={field().options}>
+                          {(opt) => <option value={opt.id}>{opt.name}</option>}
+                        </For>
+                      </select>
+                    )}
+                  </Show>
+                </div>
+              );
+            }}
+          </For>
+        </div>
+      </div>
+
+      {/* 5. Baner aktywnej integracji + Akcje Sync / Konflikty */}
+      <Show when={integration()}>
+        {(integ) => (
+          <div class="gh-sync-status-banner">
+            <div>
+              <div style={{ 'font-size': '12.5px', color: 'var(--text-primary)', 'font-weight': '600' }}>
+                Połączono: {integ().repo_owner}/{integ().repo_name}
+                <Show when={integ().project_v2_number}>
+                  <span style={{ 'margin-left': '8px', 'font-size': '11px', color: 'var(--accent)' }}>
+                    • Project #{integ().project_v2_number}
+                  </span>
+                </Show>
+              </div>
+              <div style={{ 'font-size': '11px', color: 'var(--text-muted)' }}>
+                Ostatnia synchronizacja: {integ().last_synced_at ? new Date(integ().last_synced_at!).toLocaleString() : 'Nigdy'}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', 'flex-wrap': 'wrap' }}>
+              <Show when={githubStore.conflictCount() > 0 && props.onOpenConflicts}>
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  style={{
+                    background: 'rgba(245, 158, 11, 0.16)',
+                    border: '1px solid rgba(245, 158, 11, 0.45)',
+                    color: '#fbbf24',
+                  }}
+                  onClick={() => {
+                    props.onClose();
+                    props.onOpenConflicts?.();
+                  }}
+                >
+                  <AlertTriangle size={12} />
+                  Konflikty ({githubStore.conflictCount()})
+                </button>
+              </Show>
+
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                onClick={handleSyncNow}
+                disabled={githubStore.isSyncing()}
+              >
+                <RefreshCw size={12} class={githubStore.isSyncing() ? 'spin' : ''} />
+                Synchronizuj teraz
+              </button>
+
+              <button
+                type="button"
+                class="btn btn-danger btn-sm"
+                onClick={handleDisconnect}
+              >
+                Odłącz
+              </button>
+            </div>
+          </div>
+        )}
+      </Show>
+    </Modal>
   );
 };

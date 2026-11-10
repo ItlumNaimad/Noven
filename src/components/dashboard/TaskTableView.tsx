@@ -1,5 +1,7 @@
 import { type Component, createSignal, onMount, For, Show, createMemo } from 'solid-js';
+import { confirmAction } from '../../stores/confirmStore';
 import { invoke } from '@tauri-apps/api/core';
+import { Download, Check } from 'lucide-solid';
 import type { Task, Priority, Project } from '../../types/kanban';
 import { teamMembers, loadTeamMembers, getTeamMember, getInitials } from '../../stores/teamStore';
 import { TaskModal } from '../kanban/TaskModal';
@@ -180,7 +182,7 @@ export const TaskTableView: Component<TaskTableViewProps> = (props) => {
 
   const handleDeleteTask = async (taskId: string, e: MouseEvent) => {
     e.stopPropagation();
-    if (confirm('Czy na pewno chcesz usunąć to zadanie?')) {
+    if (await confirmAction({ title: 'Usuń zadanie', message: 'Czy na pewno chcesz usunąć to zadanie?', confirmLabel: 'Usuń', variant: 'danger' })) {
       try {
         await invoke('delete_task', { taskId });
         setTasks((prev) => prev.filter((t) => t.id !== taskId));
@@ -314,7 +316,7 @@ export const TaskTableView: Component<TaskTableViewProps> = (props) => {
           onClick={handleExportCsv}
           title="Pobierz tabelę w formacie CSV"
         >
-          <span>📥</span>
+          <Download size={14} />
           <span>Eksportuj CSV</span>
         </button>
       </div>
@@ -328,7 +330,7 @@ export const TaskTableView: Component<TaskTableViewProps> = (props) => {
           <table class="task-data-table">
             <thead>
               <tr>
-                <th style="width: 40px; text-align: center;">✓</th>
+                <th style="width: 40px; text-align: center;"><Check size={13} style={{ display: "inline" }} /></th>
                 <th style="width: 80px;" onClick={() => toggleSort('id')}>
                   ID {sortField() === 'id' ? (sortOrder() === 'asc' ? '↑' : '↓') : ''}
                 </th>

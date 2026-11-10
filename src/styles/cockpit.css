@@ -931,3 +931,28 @@
   margin: 0;
   font-size: 13px;
 }
+
+.weekly-day-col.drag-over {
+  border-color: var(--accent, #6366f1);
+  background: rgba(99, 102, 241, 0.08);
+  box-shadow: 0 0 18px rgba(99, 102, 241, 0.25);
+}
+
+.weekly-task-card[draggable="true"] {
+  cursor: grab;
+}
+
+.weekly-task-card[draggable="true"]:active {
+  cursor: grabbing;
+}
+
+@media (max-width: 960px) {
+  .cockpit-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .cockpit-header-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+}

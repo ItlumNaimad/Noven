@@ -1,5 +1,5 @@
 import { type Component, Show } from 'solid-js';
-import { Atom, Flame, Plus, Search, RefreshCw } from 'lucide-solid';
+import { Atom, Flame, Plus, Search, RefreshCw, AlertTriangle } from 'lucide-solid';
 import { githubStore } from '../../stores/githubStore';
 import type { Task } from '../../types/kanban';
 import { activeSprint } from '../../stores/sprintStore';
@@ -13,6 +13,8 @@ interface KanbanHeaderProps {
   onSelectPriority?: (priority: string) => void;
   onQuickTask?: () => void;
   onOpenGitHubModal?: () => void;
+  onOpenConflicts?: () => void;
+  onSyncCompleted?: () => void;
 }
 
 export const KanbanHeader: Component<KanbanHeaderProps> = (props) => {
@@ -245,11 +247,36 @@ export const KanbanHeader: Component<KanbanHeaderProps> = (props) => {
             </Show>
           </button>
 
+          <Show when={githubStore.conflictCount() > 0 && props.onOpenConflicts}>
+            <button
+              type="button"
+              onClick={() => props.onOpenConflicts?.()}
+              title="Wykryto konflikty synchronizacji z GitHubem — kliknij, aby rozstrzygnąć"
+              style={{
+                padding: '7px 10px',
+                'border-radius': '8px',
+                'font-size': '12px',
+                'font-weight': '600',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                'align-items': 'center',
+                gap: '5px',
+                background: 'rgba(245, 158, 11, 0.16)',
+                border: '1px solid rgba(245, 158, 11, 0.45)',
+                color: '#fbbf24',
+              }}
+            >
+              <AlertTriangle size={13} />
+              <span>{githubStore.conflictCount()}</span>
+            </button>
+          </Show>
+
           <Show when={githubStore.integration()}>
             <button
               type="button"
               onClick={async () => {
                 await githubStore.sync(props.projectId);
+                props.onSyncCompleted?.();
               }}
               disabled={githubStore.isSyncing()}
               title="Synchronizuj z GitHub Issues"

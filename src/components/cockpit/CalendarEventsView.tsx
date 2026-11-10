@@ -6,7 +6,8 @@ import {
   Plus, 
   Clock, 
   Flag, 
-  Trash2
+  Trash2,
+  Upload
 } from 'lucide-solid';
 import type { CalendarEvent, CockpitProjectSummary } from '../../types/cockpit';
 
@@ -15,6 +16,7 @@ interface CalendarEventsViewProps {
   projects: CockpitProjectSummary[];
   onAddEvent: (date?: string) => void;
   onDeleteEvent: (id: string) => void;
+  onImportIcs?: () => void;
 }
 
 export const CalendarEventsView: Component<CalendarEventsViewProps> = (props) => {
@@ -147,10 +149,21 @@ export const CalendarEventsView: Component<CalendarEventsViewProps> = (props) =>
           </div>
 
           <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
-            <button type="button" class="btn btn-secondary" style={{ padding: '6px' }} onClick={prevMonth}>
+            <Show when={props.onImportIcs}>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                onClick={props.onImportIcs}
+                title="Importuj wydarzenia z pliku kalendarza (.ics)"
+              >
+                <Upload size={13} />
+                Importuj .ics
+              </button>
+            </Show>
+            <button type="button" class="btn btn-secondary btn-icon" onClick={prevMonth} title="Poprzedni miesiąc">
               <ChevronLeft size={16} />
             </button>
-            <button type="button" class="btn btn-secondary" style={{ padding: '6px' }} onClick={nextMonth}>
+            <button type="button" class="btn btn-secondary btn-icon" onClick={nextMonth} title="Następny miesiąc">
               <ChevronRight size={16} />
             </button>
           </div>

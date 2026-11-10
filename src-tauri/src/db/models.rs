@@ -297,6 +297,10 @@ pub struct GitHubIntegration {
     pub project_id: String,
     pub repo_owner: String,
     pub repo_name: String,
+    #[serde(default)]
+    pub project_v2_number: Option<i64>,
+    #[serde(default)]
+    pub project_v2_node_id: Option<String>,
     #[serde(default = "default_sync_direction")]
     pub sync_direction: String,
     #[serde(default)]
@@ -323,6 +327,8 @@ pub struct GitHubColumnMapping {
     pub github_state: String,
     #[serde(default)]
     pub status_label: Option<String>,
+    #[serde(default)]
+    pub github_field_option_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -332,6 +338,8 @@ pub struct GitHubTaskLink {
     pub github_issue_id: i64,
     pub github_issue_number: i64,
     pub github_node_id: String,
+    #[serde(default)]
+    pub github_project_item_id: Option<String>,
     pub github_html_url: String,
     pub github_updated_at: String,
     pub local_hash_at_sync: String,
@@ -369,4 +377,19 @@ pub struct GitHubSyncSummary {
     pub closed_issues: usize,
     pub conflicts: usize,
     pub message: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct GitHubConflictDetail {
+    pub task_id: String,
+    pub github_issue_number: i64,
+    pub github_html_url: String,
+    pub local_title: String,
+    pub local_description: String,
+    pub local_column_name: String,
+    pub local_updated_at: String,
+    pub remote_title: String,
+    pub remote_description: String,
+    pub remote_state: String,
+    pub remote_updated_at: String,
 }

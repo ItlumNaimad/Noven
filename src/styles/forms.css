@@ -1,0 +1,265 @@
+/* ==========================================================================
+   Global Form Controls, Unified Selects & Button Primitives (Noven UI System)
+   ========================================================================== */
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.form-label,
+.form-group > label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  color: var(--text-muted, #94a3b8);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 4px;
+}
+
+.form-input,
+.form-control,
+.form-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background-color: var(--bg-tertiary, #1a1a24);
+  color: var(--text-primary, #f1f5f9);
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.form-input::placeholder,
+.form-control::placeholder,
+.form-textarea::placeholder {
+  color: var(--text-muted, #64748b);
+  opacity: 0.85;
+}
+
+.form-input:hover:not(:disabled),
+.form-control:hover:not(:disabled),
+.form-textarea:hover:not(:disabled) {
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+.form-input:focus,
+.form-control:focus,
+.form-textarea:focus {
+  outline: none;
+  border-color: var(--border-focus, #6366f1);
+  box-shadow: 0 0 0 2px var(--accent-subtle, rgba(99, 102, 241, 0.2));
+}
+
+.form-input:disabled,
+.form-control:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+textarea.form-input,
+textarea.form-control,
+.form-textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+
+/* Native date & time pickers alignment */
+input[type="date"].form-input,
+input[type="time"].form-input,
+input[type="date"].form-control,
+input[type="time"].form-control {
+  padding: 8px 10px;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="time"]::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.75;
+  transition: opacity 0.15s ease;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator:hover,
+input[type="time"]::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+}
+
+/* Unified Select System across all modules */
+.form-select,
+select.form-input,
+select.form-control,
+.bento-select,
+.bento-dock-select,
+.chart-select,
+.novus-scope-select,
+.table-filter-select,
+.timeline-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--bg-tertiary, #1a1a24);
+  color: var(--text-primary, #f1f5f9);
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
+  border-radius: 8px;
+  padding: 8px 32px 8px 12px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.35;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px 14px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.form-select-sm {
+  padding: 5px 28px 5px 10px;
+  font-size: 12px;
+  background-position: right 8px center;
+}
+
+.form-select:hover:not(:disabled),
+select.form-input:hover:not(:disabled),
+select.form-control:hover:not(:disabled) {
+  border-color: rgba(148, 163, 184, 0.4);
+}
+
+.form-select:focus,
+select.form-input:focus,
+select.form-control:focus {
+  outline: none;
+  border-color: var(--border-focus, #6366f1);
+  box-shadow: 0 0 0 2px var(--accent-subtle, rgba(99, 102, 241, 0.2));
+}
+
+select option {
+  background-color: var(--bg-secondary, #1f1f26);
+  color: var(--text-primary, #f1f5f9);
+  padding: 6px 10px;
+}
+
+/* Global Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none !important;
+}
+
+.btn-sm {
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+
+.btn-icon {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 4px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, var(--accent, #6366f1) 0%, #4f46e5 100%);
+  border: 1px solid rgba(199, 210, 254, 0.35);
+  box-shadow: 0 0 14px var(--accent-subtle, rgba(99, 102, 241, 0.35));
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 0 20px var(--accent-subtle, rgba(99, 102, 241, 0.5));
+}
+
+.btn-secondary {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
+  color: var(--text-secondary, #cbd5e1);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.11);
+  color: var(--text-primary, #ffffff);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.btn-danger {
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.28);
+  color: #ffffff;
+  border-color: #ef4444;
+}
+
+.btn-danger-solid {
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+  border: 1px solid rgba(254, 202, 202, 0.35);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.35);
+}
+
+.btn-danger-solid:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 0 20px rgba(239, 68, 68, 0.55);
+}
+
+.btn-ghost {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted, #94a3b8);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-primary, #ffffff);
+}
+
+.modal-close-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid transparent;
+  color: var(--text-muted, #94a3b8);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.modal-close-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-primary, #ffffff);
+  border-color: var(--border, rgba(255, 255, 255, 0.12));
+}

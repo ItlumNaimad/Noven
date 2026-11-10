@@ -1,5 +1,5 @@
 import { type Component, For, createSignal, Show } from 'solid-js';
-import { Calendar, ArrowUpRight, Filter, AlertTriangle } from 'lucide-solid';
+import { Calendar, ArrowUpRight, Filter, AlertTriangle, Check, X } from 'lucide-solid';
 import type { CockpitProjectSummary } from '../../types/cockpit';
 
 interface ProjectProgressCardsProps {
@@ -81,27 +81,35 @@ export const ProjectProgressCards: Component<ProjectProgressCardsProps> = (props
                 <Show
                   when={editingTargetDateProjectId() !== project.id}
                   fallback={
-                    <div style={{ display: 'flex', 'align-items': 'center', gap: '4px' }}>
+                    <div style={{ display: 'flex', 'align-items': 'center', gap: '4px' }} onClick={(e) => e.stopPropagation()}>
                       <input
                         type="date"
                         class="form-input"
-                        style={{ padding: '2px 6px', 'font-size': '11px', width: '120px' }}
+                        style={{ padding: '4px 8px', 'font-size': '12px', width: '138px' }}
                         value={inputDate()}
                         onInput={(e) => setInputDate(e.currentTarget.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleSaveDate(project.id);
+                          if (e.key === 'Escape') setEditingTargetDateProjectId(null);
+                        }}
                       />
-                      <button 
-                        class="btn btn-primary" 
-                        style={{ padding: '2px 6px', 'font-size': '10px' }}
+                      <button
+                        type="button"
+                        class="btn btn-primary btn-sm btn-icon"
                         onClick={() => handleSaveDate(project.id)}
+                        title="Zapisz deadline"
+                        aria-label="Zapisz deadline"
                       >
-                        ✓
+                        <Check size={14} />
                       </button>
-                      <button 
-                        class="btn btn-secondary" 
-                        style={{ padding: '2px 6px', 'font-size': '10px' }}
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-sm btn-icon"
                         onClick={() => setEditingTargetDateProjectId(null)}
+                        title="Anuluj"
+                        aria-label="Anuluj"
                       >
-                        ✕
+                        <X size={14} />
                       </button>
                     </div>
                   }

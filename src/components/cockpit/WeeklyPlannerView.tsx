@@ -1,9 +1,5 @@
-import { type Component, For, Show } from 'solid-js';
-import { 
-  Clock, 
-  Plus, 
-  Flag 
-} from 'lucide-solid';
+import { type Component, createSignal, For, Show } from 'solid-js';
+import { Clock, Plus, Flag } from 'lucide-solid';
 import type { DaySchedule, CockpitProjectSummary } from '../../types/cockpit';
 
 interface WeeklyPlannerViewProps {
@@ -16,6 +12,9 @@ interface WeeklyPlannerViewProps {
 }
 
 export const WeeklyPlannerView: Component<WeeklyPlannerViewProps> = (props) => {
+  const [draggedTaskId, setDraggedTaskId] = createSignal<string | null>(null);
+  const [dragOverDate, setDragOverDate] = createSignal<string | null>(null);
+
   const getProject = (projectId?: string | null) => {
     if (!projectId) return undefined;
     return props.projects.find((p) => p.id === projectId);
@@ -35,17 +34,41 @@ export const WeeklyPlannerView: Component<WeeklyPlannerViewProps> = (props) => {
       <div class="weekly-days-grid">
         <For each={props.weekSchedule}>
           {(day) => (
-            <div class="weekly-day-col" classList={{ 'is-today': day.is_today }}>
+            <div
+              class="weekly-day-col"
+              classList={{
+                'is-today': day.is_today,
+                'drag-over': dragOverDate() === day.date,
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (dragOverDate() !== day.date) setDragOverDate(day.date);
+              }}
+              onDragLeave={() => {
+                if (dragOverDate() === day.date) setDragOverDate(null);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setDragOverDate(null);
+                const dtId = e.dataTransfer?.getData('text/plain');
+                const tid = draggedTaskId() || dtId;
+                setDraggedTaskId(null);
+                if (tid) {
+                  props.onPostponeTask(tid, day.date);
+                }
+              }}
+            >
               {/* Day Header */}
               <div class="weekly-day-header">
                 <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center' }}>
                   <span class="weekly-day-name">{day.day_name}</span>
                   <Show when={day.is_today}>
-                    <span 
-                      style={{ 
-                        'font-size': '10px', 
-                        'font-weight': '800', 
-                        color: '#38bdf8', 
+                    <span
+                      style={{
+                        'font-size': '10px',
+                        'font-weight': '800',
+                        color: '#38bdf8',
                         background: 'rgba(56, 189, 248, 0.15)',
                         padding: '1px 6px',
                         'border-radius': '4px',
@@ -63,7 +86,7 @@ export const WeeklyPlannerView: Component<WeeklyPlannerViewProps> = (props) => {
                 {/* Events & Deadlines in this day */}
                 <For each={day.events}>
                   {(event) => (
-                    <div 
+                    <div
                       class="weekly-event-pill"
                       classList={{ deadline: event.event_type === 'deadline' }}
                       style={{
@@ -71,10 +94,7 @@ export const WeeklyPlannerView: Component<WeeklyPlannerViewProps> = (props) => {
                       }}
                       title={event.description || event.title}
                     >
-                      <Show 
-                        when={event.event_type === 'deadline'}
-                        fallback={<Clock size={11} />}
-                      >
+                      <Show when={event.event_type === 'deadline'} fallback={<Clock size={11} />}>
                         <Flag size={11} color="#ef4444" />
                       </Show>
                       <span style={{ 'white-space': 'nowrap', overflow: 'hidden', 'text-overflow': 'ellipsis' }}>
@@ -84,21 +104,31 @@ export const WeeklyPlannerView: Component<WeeklyPlannerViewProps> = (props) => {
                   )}
                 </For>
 
-                {/* Tasks scheduled for this day */}
+                {/* Tasks scheduled for this day (Draggable between days) */}
                 <For each={day.tasks}>
                   {(task) => {
                     const proj = getProject(task.project_id);
                     const isCompleted = () => !!task.completed_at;
 
                     return (
-                      <div 
+                      <div
                         class="weekly-task-card"
+                        draggable={true}
+                        onDragStart={(e) => {
+                          setDraggedTaskId(task.id);
+                          e.dataTransfer?.setData('text/plain', task.id);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedTaskId(null);
+                          setDragOverDate(null);
+                        }}
                         style={{
-                          opacity: isCompleted() ? 0.5 : 1,
+                          opacity: isCompleted() ? 0.5 : draggedTaskId() === task.id ? 0.4 : 1,
                           'border-left': `3px solid ${proj?.color || '#94a3b8'}`,
                         }}
+                        title="Przeciągnij na inny dzień tygodnia lub kliknij tytuł, aby ukończyć"
                       >
-                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center' }}>
+                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center', 'pointer-events': 'none' }}>
                           <span style={{ 'font-size': '10px', color: proj?.color, 'font-weight': '600' }}>
                             {proj?.name}
                           </span>
@@ -107,10 +137,10 @@ export const WeeklyPlannerView: Component<WeeklyPlannerViewProps> = (props) => {
                           </span>
                         </div>
 
-                        <div 
-                          style={{ 
-                            'font-size': '12px', 
-                            'font-weight': '500', 
+                        <div
+                          style={{
+                            'font-size': '12px',
+                            'font-weight': '500',
                             color: '#f1f5f9',
                             'text-decoration': isCompleted() ? 'line-through' : 'none',
                             cursor: 'pointer',

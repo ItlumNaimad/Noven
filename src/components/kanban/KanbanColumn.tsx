@@ -1,4 +1,5 @@
 import { type Component, createSignal, For, Show } from 'solid-js';
+import { Inbox } from 'lucide-solid';
 import type { KanbanColumn, Task } from '../../types/kanban';
 import { TaskCard } from './TaskCard';
 import { draggedTaskId } from '../../stores/kanbanDragStore';
@@ -96,7 +97,7 @@ export const KanbanColumnView: Component<KanbanColumnProps> = (props) => {
           when={props.tasks.length > 0} 
           fallback={
             <div class="empty-column-dropzone">
-              <span class="empty-dropzone-icon">📥</span>
+              <span class="empty-dropzone-icon"><Inbox size={26} color="#64748b" /></span>
               <span class="empty-dropzone-text">Brak atomów zadań</span>
               <span class="empty-dropzone-sub">Przeciągnij zadanie tutaj</span>
             </div>

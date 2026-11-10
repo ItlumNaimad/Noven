@@ -1,4 +1,5 @@
 import { type Component, createResource, Show, For } from 'solid-js';
+import { confirmAction } from '../../stores/confirmStore';
 import { Flame, CheckCircle2, Circle, Calendar, Flag, Sparkles, Target, Clock } from 'lucide-solid';
 import { activeSprint, endSprint, fetchSprintTasks } from '../../stores/sprintStore';
 import { SprintTimer } from './SprintTimer';
@@ -29,11 +30,15 @@ export const SprintView: Component<{ projectId: string }> = (props) => {
 
     const completed = completedTasks().length;
     const total = totalTasks();
-    const confirmed = confirm(
-      `Czy na pewno chcesz zakończyć ${sprint.name}?\n` +
-      `Ukończono ${completed} z ${total} zadań.\n` +
-      `Prędkość (Velocity) zostanie obliczona automatycznie.`
-    );
+    const confirmed = await confirmAction({
+      title: 'Zakończ sprint',
+      message:
+        `Czy na pewno chcesz zakończyć ${sprint.name}?\n` +
+        `Ukończono ${completed} z ${total} zadań.\n` +
+        `Prędkość (Velocity) zostanie obliczona automatycznie.`,
+      confirmLabel: 'Zakończ sprint',
+      variant: 'primary',
+    });
 
     if (confirmed) {
       await endSprint(sprint.id, props.projectId, completed);

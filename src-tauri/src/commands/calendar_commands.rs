@@ -66,3 +66,34 @@ pub fn set_project_target_date(
     crate::db::projects::set_project_target_date(&db, &project_id, target_date.as_deref())
         .map_err(|e| e.to_string())
 }
+
+#[tauri::command]
+pub fn import_ics_content(
+    db: State<'_, Database>,
+    ics_content: String,
+    project_id: Option<String>,
+) -> Result<usize, String> {
+    calendar::import_ics_events(&db, &ics_content, project_id.as_deref()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn pick_and_import_ics(
+    db: State<'_, Database>,
+    project_id: Option<String>,
+) -> Result<usize, String> {
+    let file = tokio::task::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Importuj kalendarz (.ics)")
+            .add_filter("Pliki kalendarza iCalendar", &["ics"])
+            .pick_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let Some(path) = file else {
+        return Ok(0);
+    };
+
+    let content = std::fs::read_to_string(&path).map_err(|e| format!("Nie udało się odczytać pliku .ics: {e}"))?;
+    calendar::import_ics_events(&db, &content, project_id.as_deref()).map_err(|e| e.to_string())
+}

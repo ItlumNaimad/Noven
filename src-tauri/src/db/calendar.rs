@@ -323,6 +323,152 @@ pub fn get_daily_cockpit_data(db: &Database) -> Result<DailyCockpitData, rusqlit
     })
 }
 
+
+fn unescape_ics_text(raw: &str) -> String {
+    raw.replace("\\n", "\n")
+        .replace("\\N", "\n")
+        .replace("\\,", ",")
+        .replace("\\;", ";")
+        .replace("\\\\", "\\")
+}
+
+fn parse_ics_datetime(raw: &str) -> Option<(String, bool)> {
+    let val = raw.trim().trim_end_matches('Z');
+    if val.len() >= 8 && val[..8].chars().all(|c| c.is_ascii_digit()) {
+        let yyyy = &val[0..4];
+        let mm = &val[4..6];
+        let dd = &val[6..8];
+        if val.len() >= 15 && val.as_bytes()[8] == b'T' && val[9..13].chars().all(|c| c.is_ascii_digit()) {
+            let hh = &val[9..11];
+            let min = &val[11..13];
+            return Some((format!("{yyyy}-{mm}-{dd} {hh}:{min}"), false));
+        }
+        return Some((format!("{yyyy}-{mm}-{dd}"), true));
+    }
+    None
+}
+
+/// Parsuje zawartość pliku iCalendar (.ics, RFC 5545) na listę wydarzeń Noven
+pub fn parse_ics_events(ics_content: &str, project_id: Option<&str>) -> Vec<CalendarEvent> {
+    let normalized = ics_content.replace("\r\n", "\n").replace('\r', "\n");
+    // Unfold wrapped lines per RFC 5545 (continuation line starts with space or tab)
+    let mut unfolded_lines: Vec<String> = Vec::new();
+    for line in normalized.lines() {
+        if (line.starts_with(' ') || line.starts_with('\t')) && !unfolded_lines.is_empty() {
+            if let Some(last) = unfolded_lines.last_mut() {
+                last.push_str(&line[1..]);
+            }
+        } else {
+            unfolded_lines.push(line.to_string());
+        }
+    }
+
+    let mut events = Vec::new();
+    let mut in_event = false;
+    let mut title = String::new();
+    let mut description = String::new();
+    let mut event_date: Option<String> = None;
+    let mut end_date: Option<String> = None;
+    let mut all_day = true;
+
+    for line in unfolded_lines {
+        let trimmed = line.trim();
+        if trimmed == "BEGIN:VEVENT" {
+            in_event = true;
+            title.clear();
+            description.clear();
+            event_date = None;
+            end_date = None;
+            all_day = true;
+            continue;
+        }
+        if trimmed == "END:VEVENT" {
+            if in_event && !title.is_empty() {
+                if let Some(dt) = event_date.take() {
+                    let evt_type = if title.to_lowercase().contains("deadline")
+                        || title.to_lowercase().contains("oddanie")
+                    {
+                        "deadline".to_string()
+                    } else if title.to_lowercase().contains("spotkanie")
+                        || title.to_lowercase().contains("meeting")
+                        || title.to_lowercase().contains("call")
+                    {
+                        "meeting".to_string()
+                    } else {
+                        "event".to_string()
+                    };
+                    let color = match evt_type.as_str() {
+                        "deadline" => "#ef4444",
+                        "meeting" => "#38bdf8",
+                        _ => "#6366f1",
+                    };
+                    events.push(CalendarEvent {
+                        id: String::new(),
+                        project_id: project_id.map(|s| s.to_string()),
+                        title: title.clone(),
+                        description: description.clone(),
+                        event_date: dt,
+                        end_date: end_date.take(),
+                        event_type: evt_type,
+                        color: color.to_string(),
+                        all_day,
+                        created_at: String::new(),
+                        updated_at: String::new(),
+                    });
+                }
+            }
+            in_event = false;
+            continue;
+        }
+        if !in_event {
+            continue;
+        }
+        if let Some((prop_raw, val)) = trimmed.split_once(':') {
+            let prop_name = prop_raw.split(';').next().unwrap_or(prop_raw).to_uppercase();
+            match prop_name.as_str() {
+                "SUMMARY" => title = unescape_ics_text(val),
+                "DESCRIPTION" => description = unescape_ics_text(val),
+                "DTSTART" => {
+                    if let Some((dt, is_all_day)) = parse_ics_datetime(val) {
+                        event_date = Some(dt);
+                        all_day = is_all_day;
+                    }
+                }
+                "DTEND" => {
+                    if let Some((dt, _)) = parse_ics_datetime(val) {
+                        end_date = Some(dt);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    events
+}
+
+pub fn import_ics_events(
+    db: &Database,
+    ics_content: &str,
+    project_id: Option<&str>,
+) -> Result<usize, rusqlite::Error> {
+    let parsed = parse_ics_events(ics_content, project_id);
+    if parsed.is_empty() {
+        return Ok(0);
+    }
+
+    let mut imported = 0;
+    let existing = list_calendar_events(db, None, None, None)?;
+    for ev in parsed {
+        let already_exists = existing.iter().any(|e| e.title == ev.title && e.event_date == ev.event_date);
+        if !already_exists {
+            create_calendar_event(db, ev)?;
+            imported += 1;
+        }
+    }
+    Ok(imported)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,5 +507,21 @@ mod tests {
         delete_calendar_event(&db, &created.id).unwrap();
         let remaining = list_calendar_events(&db, None, None, None).unwrap();
         assert_eq!(remaining.len(), 0);
+    }
+
+    #[test]
+    fn test_ics_parsing_and_import_dedup() {
+        let db = Database::new_in_memory().unwrap();
+        let sample_ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Spotkanie z promotorem\r\nDESCRIPTION:Omówienie rozdziału\\, testy\r\nDTSTART;TZID=Europe/Warsaw:20261120T103000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:Deadline oddania\r\nDTSTART;VALUE=DATE:20261128\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let first = import_ics_events(&db, sample_ics, None).unwrap();
+        assert_eq!(first, 2);
+        let second = import_ics_events(&db, sample_ics, None).unwrap();
+        assert_eq!(second, 0, "Powtórny import tego samego .ics nie powinien tworzyć duplikatów");
+        let all = list_calendar_events(&db, None, None, None).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].event_date, "2026-11-20 10:30");
+        assert!(!all[0].all_day);
+        assert_eq!(all[1].event_date, "2026-11-28");
+        assert!(all[1].all_day);
     }
 }

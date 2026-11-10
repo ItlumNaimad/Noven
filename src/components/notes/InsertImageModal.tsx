@@ -8,6 +8,7 @@ import {
   AlignCenter,
   AlignRight,
   Check,
+  X,
 } from 'lucide-solid';
 import '../../styles/modal.css';
 
@@ -137,7 +138,7 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
               <ImageIcon size={18} class="text-accent" />
               <span>Wstawianie Obrazka NVT</span>
             </h3>
-            <button class="modal-close" onClick={props.onClose}>✕</button>
+            <button class="modal-close-btn" onClick={props.onClose} aria-label="Zamknij"><X size={16} /></button>
           </div>
 
           {/* Formularz ze scrollowalnym ciałem */}

@@ -1,4 +1,5 @@
 import { type Component, createSignal, createEffect, For, Show, createMemo } from 'solid-js';
+import { confirmAction } from '../../stores/confirmStore';
 import { invoke } from '@tauri-apps/api/core';
 import {
   FilePlus,
@@ -287,7 +288,7 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
   };
 
   const handleDeleteNote = async (noteId: string, title: string) => {
-    if (!confirm(`Czy na pewno chcesz usunąć notatkę "${title}"?`)) return;
+    if (!(await confirmAction({ title: 'Usuń notatkę', message: `Czy na pewno chcesz usunąć notatkę "${title}"?`, confirmLabel: 'Usuń', variant: 'danger' }))) return;
     try {
       await invoke('delete_note', { noteId });
       setNoteList((prev) => prev.filter((n) => n.id !== noteId));
