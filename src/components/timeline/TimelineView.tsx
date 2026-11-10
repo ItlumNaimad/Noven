@@ -1,4 +1,4 @@
-import { type Component, createSignal, onMount, For, Show, createMemo } from 'solid-js';
+import { type Component, createSignal, createEffect, onMount, For, Show, createMemo } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import {
   ChevronLeft,
@@ -62,10 +62,13 @@ export const TimelineView: Component<TimelineViewProps> = (props) => {
   };
 
   onMount(() => {
-    // Start timeline 3 days before today for good context
     const d = new Date();
     d.setDate(d.getDate() - 3);
     setStartDate(d);
+  });
+
+  createEffect(() => {
+    setSelectedProjectId(props.projectId || 'all');
     loadData();
   });
 

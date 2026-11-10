@@ -1,4 +1,4 @@
-import { type Component, createSignal, onMount, For, Show, createMemo } from 'solid-js';
+import { type Component, createSignal, createEffect, For, Show, createMemo } from 'solid-js';
 import { confirmAction } from '../../stores/confirmStore';
 import { invoke } from '@tauri-apps/api/core';
 import { Download, Check } from 'lucide-solid';
@@ -54,7 +54,8 @@ export const TaskTableView: Component<TaskTableViewProps> = (props) => {
     }
   };
 
-  onMount(() => {
+  createEffect(() => {
+    setSelectedProjectId(props.projectId || 'all');
     loadData();
   });
 

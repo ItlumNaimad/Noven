@@ -58,7 +58,7 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
 
     try {
       unlistenMoved = await listen('task-moved', (event: any) => {
-        const movedTask: any = event.payload;
+        const movedTask: any = event.payload?.task || event.payload;
         if (movedTask && movedTask.project_id === props.projectId) {
           setTasks((prev) => {
             const idx = prev.findIndex((t) => t.id === movedTask.id || (movedTask.short_id && t.short_id === movedTask.short_id));

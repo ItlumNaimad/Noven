@@ -145,3 +145,37 @@ describe('GitHub Store (Phase 2 Links & Conflicts)', () => {
     expect(githubStore.conflictCount()).toBe(1);
   });
 });
+
+import { sprints, activeSprint, loadSprints } from '../stores/sprintStore';
+
+describe('Sprint Store (Project Switch Race Safety)', () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  it('clears previous project sprint immediately and loads new project active sprint', async () => {
+    invokeMock.mockResolvedValueOnce([
+      {
+        id: 'sp-a',
+        project_id: 'proj-a',
+        name: 'Sprint Testowy',
+        goal: '',
+        start_date: '2026-11-01',
+        end_date: '2026-11-10',
+        is_active: true,
+        is_completed: false,
+        velocity: null,
+        created_at: '2026-11-01',
+      },
+    ]);
+    await loadSprints('proj-a');
+    expect(activeSprint()?.id).toBe('sp-a');
+
+    invokeMock.mockResolvedValueOnce([]);
+    const switchPromise = loadSprints('proj-b');
+    expect(activeSprint()).toBeNull();
+    expect(sprints()).toEqual([]);
+    await switchPromise;
+    expect(activeSprint()).toBeNull();
+  });
+});

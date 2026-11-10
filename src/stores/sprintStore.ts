@@ -6,11 +6,26 @@ import type { Task } from '../types/kanban';
 export const [sprints, setSprints] = createSignal<Sprint[]>([]);
 export const [activeSprint, setActiveSprint] = createSignal<Sprint | null>(null);
 
+let latestSprintProjectId: string | null = null;
+
 export async function loadSprints(projectId: string) {
+  if (!projectId) {
+    setSprints([]);
+    setActiveSprint(null);
+    return;
+  }
+  const switching = latestSprintProjectId !== projectId;
+  latestSprintProjectId = projectId;
+  if (switching) {
+    // Wyczyść poprzedni projekt natychmiast, aby uniknąć migotania starych sprintów
+    setSprints([]);
+    setActiveSprint(null);
+  }
   try {
     const data = await invoke<Sprint[]>('list_sprints', { projectId });
+    if (latestSprintProjectId !== projectId) return;
     setSprints(data);
-    setActiveSprint(data.find(s => s.is_active) || null);
+    setActiveSprint(data.find((s) => s.is_active) || null);
   } catch (error) {
     console.error('Failed to load sprints:', error);
   }

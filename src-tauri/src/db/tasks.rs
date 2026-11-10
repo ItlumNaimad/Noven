@@ -429,15 +429,44 @@ pub fn log_task_work(db: &Database, task_id: &str, hours: f64) -> Result<Task, r
 pub fn quick_complete_task(db: &Database, task_id: &str) -> Result<Task, rusqlite::Error> {
     let task = get_task(db, task_id)?;
     let conn = db.writer.lock().unwrap();
-    let done_col_id: Option<String> = conn.query_row(
-        "SELECT id FROM kanban_columns WHERE project_id = ?1 AND is_done = 1 ORDER BY sort_order DESC LIMIT 1",
-        [&task.project_id],
-        |row| row.get(0),
-    ).ok();
+
+    let is_currently_done_col: bool = conn.query_row(
+        "SELECT is_done FROM kanban_columns WHERE id = ?1",
+        [&task.column_id],
+        |row| Ok(row.get::<_, i32>(0)? == 1),
+    ).unwrap_or(false);
+
+    let is_done = is_currently_done_col || task.completed_at.is_some();
+
+    let target_col_id: Option<String> = if is_done {
+        conn.query_row(
+            "SELECT id FROM kanban_columns WHERE project_id = ?1 ORDER BY is_done ASC, is_start DESC, sort_order ASC LIMIT 1",
+            [&task.project_id],
+            |row| row.get(0),
+        ).ok()
+    } else {
+        conn.query_row(
+            "SELECT id FROM kanban_columns WHERE project_id = ?1 ORDER BY is_done DESC, sort_order DESC LIMIT 1",
+            [&task.project_id],
+            |row| row.get(0),
+        ).ok()
+    };
     drop(conn);
 
-    if let Some(col_id) = done_col_id {
-        move_task(db, &task.id, &col_id, 0, "pomodoro")
+    if let Some(col_id) = target_col_id {
+        let mut updated = move_task(db, &task.id, &col_id, 0, "ui")?;
+        // Gdy projekt ma kolumny bez flagi is_done = 1, wymuś spójność completed_at przy ręcznym odhaczeniu
+        if !is_done && updated.completed_at.is_none() {
+            let now = chrono::Utc::now().to_rfc3339();
+            let conn = db.writer.lock().unwrap();
+            let _ = conn.execute(
+                "UPDATE tasks SET completed_at = ?1, updated_at = ?1 WHERE id = ?2",
+                params![now, updated.id],
+            );
+            updated.completed_at = Some(now.clone());
+            updated.updated_at = now;
+        }
+        Ok(updated)
     } else {
         Ok(task)
     }
@@ -649,6 +678,61 @@ mod tests {
         let loose_content = "+[] Other task mentioning @task-abc-123 @task{id=other-task}\n";
         let untouched = sync_checkbox_in_note_text(loose_content, "task-abc-123", true);
         assert_eq!(untouched, loose_content);
+    }
+
+    #[test]
+    fn test_quick_complete_task_toggles_and_moves_kanban_column() {
+        let db = Database::new_in_memory().unwrap();
+        let conn = db.writer.lock().unwrap();
+        conn.execute(
+            "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p-qc', 'Kokpit Toggle', '2026-11-11', '2026-11-11')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO kanban_columns (id, project_id, name, sort_order, is_start, is_done, created_at) VALUES ('col-todo', 'p-qc', 'To Do', 0, 1, 0, '2026-11-11')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO kanban_columns (id, project_id, name, sort_order, is_start, is_done, created_at) VALUES ('col-done', 'p-qc', 'Done', 1, 0, 1, '2026-11-11')",
+            [],
+        ).unwrap();
+        drop(conn);
+
+        let task = Task {
+            id: "task-qc-1".to_string(),
+            short_id: None,
+            project_id: "p-qc".to_string(),
+            column_id: "col-todo".to_string(),
+            sprint_id: None,
+            title: "Test z kokpitu".to_string(),
+            description: String::new(),
+            priority: Priority::Medium,
+            sort_order: 0,
+            created_at: "2026-11-11T00:00:00Z".to_string(),
+            updated_at: "2026-11-11T00:00:00Z".to_string(),
+            completed_at: None,
+            due_date: None,
+            estimated_hours: None,
+            actual_hours: None,
+            is_active: false,
+            nvt_source_id: None,
+            nvt_checkbox_id: None,
+            source: "ui".to_string(),
+            sync_status: "synced".to_string(),
+            assignee_id: None,
+            scheduled_date: None,
+        };
+        create_task(&db, task).unwrap();
+
+        // 1. Zaznaczenie -> przenosi do Done i ustawia completed_at
+        let completed = quick_complete_task(&db, "task-qc-1").unwrap();
+        assert_eq!(completed.column_id, "col-done");
+        assert!(completed.completed_at.is_some());
+
+        // 2. Ponowne kliknięcie -> cofa do To Do i czyści completed_at
+        let reopened = quick_complete_task(&db, "task-qc-1").unwrap();
+        assert_eq!(reopened.column_id, "col-todo");
+        assert!(reopened.completed_at.is_none());
     }
 }
 

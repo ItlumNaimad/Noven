@@ -1,4 +1,5 @@
-import { type Component, createSignal, onMount, onCleanup } from 'solid-js';
+import { type Component, createSignal, createEffect, onMount, onCleanup } from 'solid-js';
+import { Clock } from 'lucide-solid';
 import { popoutTimerWindow } from '../../stores/timerStore';
 
 interface SprintTimerProps {
@@ -61,6 +62,13 @@ export const SprintTimer: Component<SprintTimerProps> = (props) => {
   };
 
   let interval: any;
+  createEffect(() => {
+    props.startDate;
+    props.endDate;
+    props.sprintId;
+    calculateTime();
+  });
+
   onMount(() => {
     calculateTime();
     interval = setInterval(calculateTime, 1000);
@@ -71,7 +79,7 @@ export const SprintTimer: Component<SprintTimerProps> = (props) => {
 
   return (
     <div class={`sprint-timer-badge ${timeLeft().isExpired ? 'expired' : ''} ${props.compact ? 'compact' : ''}`}>
-      <span class="timer-icon">⏱</span>
+      <span class="timer-icon" style="display: inline-flex; align-items: center;"><Clock size={14} /></span>
       {timeLeft().isExpired ? (
         <span class="timer-text expired-text">Sprint zakończony (upłynął termin)</span>
       ) : (

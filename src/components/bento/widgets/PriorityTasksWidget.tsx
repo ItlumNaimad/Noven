@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { Atom, FolderKanban, Plus, Columns3, ChevronUp, ChevronDown, X } from 'lucide-solid';
 import type { Task, Priority } from '../../../types/kanban';
 import type { Project } from '../../../types/kanban';
+import { toastStore } from '../../../services/toastStore';
 
 interface PriorityTasksWidgetProps {
   projects: Project[];
@@ -37,14 +38,16 @@ export const PriorityTasksWidget: Component<PriorityTasksWidgetProps> = (props) 
 
   const handleToggleTask = async (task: Task) => {
     try {
-      const updatedTask: Task = {
-        ...task,
-        completed_at: task.completed_at ? null : new Date().toISOString(),
-      };
-      await invoke('update_task', { task: updatedTask });
+      const updated = await invoke<Task>('quick_complete_task', { taskId: task.id });
+      toastStore.success(
+        updated.completed_at
+          ? `Ukończono atom: ${task.title}`
+          : `Przywrócono atom do otwartych: ${task.title}`
+      );
       refetch();
     } catch (e) {
       console.error('Failed to toggle task:', e);
+      toastStore.error(`Nie udało się zmienić statusu zadania: ${e}`);
     }
   };
 

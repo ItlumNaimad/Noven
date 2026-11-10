@@ -117,6 +117,10 @@ const NovusBubbleContent: Component<{ content: string; projectId?: string }> = (
 
 export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
   const [selectedProjectId, setSelectedProjectId] = createSignal<string>(props.projectId || 'all');
+
+  createEffect(() => {
+    setSelectedProjectId(props.projectId || 'all');
+  });
   const [inputText, setInputText] = createSignal('');
   const [activeSpectrum, setActiveSpectrum] = createSignal<SpectrumMode>('all');
   const isGemActive = () => activeSpectrum() !== 'all';
