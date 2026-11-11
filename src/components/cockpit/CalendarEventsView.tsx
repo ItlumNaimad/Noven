@@ -1,20 +1,28 @@
 import { type Component, createSignal, For, Show } from 'solid-js';
-import { 
-  ChevronLeft, 
-  ChevronRight, 
-  Calendar as CalendarIcon, 
-  Plus, 
-  Clock, 
-  Flag, 
+import {
+  ChevronLeft,
+  ChevronRight,
+  Calendar as CalendarIcon,
+  Plus,
+  Clock,
+  Flag,
   Trash2,
-  Upload
+  Upload,
+  MapPin,
 } from 'lucide-solid';
 import type { CalendarEvent, CockpitProjectSummary } from '../../types/cockpit';
+import { confirmAction } from '../../stores/confirmStore';
+import {
+  eventCoversDate,
+  formatEventTimeRange,
+  formatLocalDate,
+} from '../../utils/calendarLayout';
 
 interface CalendarEventsViewProps {
   events: CalendarEvent[];
   projects: CockpitProjectSummary[];
   onAddEvent: (date?: string) => void;
+  onEditEvent?: (event: CalendarEvent) => void;
   onDeleteEvent: (id: string) => void;
   onImportIcs?: () => void;
 }
@@ -22,7 +30,7 @@ interface CalendarEventsViewProps {
 export const CalendarEventsView: Component<CalendarEventsViewProps> = (props) => {
   const [currentYear, setCurrentYear] = createSignal(new Date().getFullYear());
   const [currentMonth, setCurrentMonth] = createSignal(new Date().getMonth()); // 0-11
-  const [selectedDate, setSelectedDate] = createSignal(new Date().toISOString().split('T')[0]);
+  const [selectedDate, setSelectedDate] = createSignal(formatLocalDate(new Date()));
 
   const monthNames = [
     'Styczeń', 'Luty', 'Marzec', 'Kwiecień', 'Maj', 'Czerwiec',
@@ -53,7 +61,7 @@ export const CalendarEventsView: Component<CalendarEventsViewProps> = (props) =>
     const now = new Date();
     setCurrentYear(now.getFullYear());
     setCurrentMonth(now.getMonth());
-    setSelectedDate(now.toISOString().split('T')[0]);
+    setSelectedDate(formatLocalDate(now));
   };
 
   // Generate calendar days for current month view
@@ -68,7 +76,7 @@ export const CalendarEventsView: Component<CalendarEventsViewProps> = (props) =>
     const daysInPrevMonth = new Date(year, month, 0).getDate();
 
     const days: { dateStr: string; dayNum: number; isCurrentMonth: boolean; isToday: boolean }[] = [];
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = formatLocalDate(new Date());
 
     // Previous month padding
     for (let i = startOffset - 1; i >= 0; i--) {
@@ -114,6 +122,7 @@ export const CalendarEventsView: Component<CalendarEventsViewProps> = (props) =>
           event_type: 'deadline',
           color: '#ef4444',
           all_day: true,
+          location: '',
         });
       }
     }
@@ -122,7 +131,7 @@ export const CalendarEventsView: Component<CalendarEventsViewProps> = (props) =>
   };
 
   const getEventsForDate = (dateStr: string) => {
-    return allEventsCombined().filter((e) => e.event_date.startsWith(dateStr));
+    return allEventsCombined().filter((e) => eventCoversDate(e, dateStr));
   };
 
   const selectedDateEvents = () => {
@@ -256,18 +265,51 @@ export const CalendarEventsView: Component<CalendarEventsViewProps> = (props) =>
                 const isVirtualDeadline = ev.id.startsWith('proj-deadline-');
 
                 return (
-                  <div 
+                  <div
                     class="agenda-item-card"
-                    style={{ 'border-left': `4px solid ${ev.color || '#6366f1'}` }}
+                    style={{
+                      'border-left': `4px solid ${ev.color || '#6366f1'}`,
+                      cursor: !isVirtualDeadline && props.onEditEvent ? 'pointer' : undefined,
+                    }}
+                    onClick={() => {
+                      if (!isVirtualDeadline && props.onEditEvent) {
+                        props.onEditEvent(ev);
+                      }
+                    }}
                   >
-                    <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start' }}>
-                      <span class="agenda-item-title">{ev.title}</span>
+                    <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start', gap: '8px' }}>
+                      <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'min-width': 0 }}>
+                        <span class="agenda-item-title">{ev.title}</span>
+                        <Show when={ev.short_id}>
+                          <span
+                            style={{
+                              'font-size': '10px',
+                              padding: '1px 5px',
+                              'border-radius': '4px',
+                              background: 'rgba(255, 255, 255, 0.06)',
+                              color: '#94a3b8',
+                              'font-family': "'JetBrains Mono', monospace",
+                            }}
+                          >
+                            @{ev.short_id}
+                          </span>
+                        </Show>
+                      </div>
                       <Show when={!isVirtualDeadline}>
                         <button
                           type="button"
                           class="project-card-action-btn"
                           style={{ padding: '2px 4px', border: 'none' }}
-                          onClick={() => props.onDeleteEvent(ev.id)}
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            const ok = await confirmAction({
+                              title: 'Usuń wydarzenie',
+                              message: `Czy na pewno chcesz usunąć „${ev.title}”?`,
+                              confirmLabel: 'Usuń',
+                              variant: 'danger',
+                            });
+                            if (ok) props.onDeleteEvent(ev.id);
+                          }}
                           title="Usuń wydarzenie"
                         >
                           <Trash2 size={12} color="#94a3b8" />
@@ -275,12 +317,19 @@ export const CalendarEventsView: Component<CalendarEventsViewProps> = (props) =>
                       </Show>
                     </div>
 
-                    <div class="agenda-item-meta">
+                    <div class="agenda-item-meta" style={{ 'flex-wrap': 'wrap' }}>
                       <Clock size={11} />
-                      <span>{ev.all_day ? 'Cały dzień' : ev.event_date.split('T')[1] || ''}</span>
+                      <span>{formatEventTimeRange(ev)}</span>
+
+                      <Show when={ev.location}>
+                        <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '3px', color: '#cbd5e1', 'margin-left': '6px' }}>
+                          <MapPin size={10} />
+                          {ev.location}
+                        </span>
+                      </Show>
 
                       <Show when={proj}>
-                        <span style={{ color: proj?.color, 'margin-left': '8px', 'font-weight': '600' }}>
+                        <span style={{ color: proj?.color, 'margin-left': '6px', 'font-weight': '600' }}>
                           • {proj?.name}
                         </span>
                       </Show>

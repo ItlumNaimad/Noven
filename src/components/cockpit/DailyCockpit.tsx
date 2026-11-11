@@ -1,11 +1,11 @@
 import { type Component, createSignal, onMount, Show, Switch, Match } from 'solid-js';
-import { 
-  Sun, 
-  CalendarDays, 
-  Calendar, 
-  Plus, 
+import {
+  Sun,
+  CalendarDays,
+  Calendar,
+  Plus,
   Target,
-  RefreshCw
+  RefreshCw,
 } from 'lucide-solid';
 import { ProjectProgressCards } from './ProjectProgressCards';
 import { TodayTasksSection } from './TodayTasksSection';
@@ -14,8 +14,9 @@ import { CalendarEventsView } from './CalendarEventsView';
 import { CreateEventModal } from './CreateEventModal';
 import { cockpitService } from '../../services/cockpitService';
 import { toastStore } from '../../services/toastStore';
+import { formatLocalDate, getMondayOfWeek, shiftDateDays } from '../../utils/calendarLayout';
 import { invoke } from '@tauri-apps/api/core';
-import type { DailyCockpitData, CalendarEvent } from '../../types/cockpit';
+import type { DailyCockpitData, CalendarEvent, DaySchedule } from '../../types/cockpit';
 import type { Task, KanbanColumn } from '../../types/kanban';
 import '../../styles/cockpit.css';
 
@@ -26,22 +27,47 @@ interface DailyCockpitProps {
 
 export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
   const [cockpitData, setCockpitData] = createSignal<DailyCockpitData | null>(null);
+  const [allEvents, setAllEvents] = createSignal<CalendarEvent[]>([]);
+  const [weekStart, setWeekStart] = createSignal<string>(getMondayOfWeek());
+  const [weekSchedule, setWeekSchedule] = createSignal<DaySchedule[]>([]);
   const [activeSubTab, setActiveSubTab] = createSignal<'my_day' | 'week' | 'calendar'>('my_day');
   const [selectedProjectId, setSelectedProjectId] = createSignal<string | null>(null);
   const [isEventModalOpen, setIsEventModalOpen] = createSignal(false);
   const [modalDefaultDate, setModalDefaultDate] = createSignal<string | undefined>();
+  const [modalDefaultTime, setModalDefaultTime] = createSignal<string | undefined>();
+  const [editingEvent, setEditingEvent] = createSignal<CalendarEvent | null>(null);
   const [isLoading, setIsLoading] = createSignal(false);
 
   const fetchCockpit = async () => {
     setIsLoading(true);
     try {
-      const data = await cockpitService.getCockpitData();
+      const [data, eventsList, weekData] = await Promise.all([
+        cockpitService.getCockpitData(),
+        cockpitService.listCalendarEvents(),
+        cockpitService.getWeekSchedule(weekStart()),
+      ]);
       setCockpitData(data);
+      setAllEvents(eventsList);
+      setWeekSchedule(weekData);
     } catch (e: any) {
       console.error('Failed to load cockpit data:', e);
       toastStore.error('Nie udało się załadować danych Kokpitu Dnia');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleNavigateWeek = async (target: 'prev' | 'today' | 'next') => {
+    const nextStart =
+      target === 'today'
+        ? getMondayOfWeek()
+        : shiftDateDays(weekStart(), target === 'prev' ? -7 : 7);
+    setWeekStart(nextStart);
+    try {
+      const weekData = await cockpitService.getWeekSchedule(nextStart);
+      setWeekSchedule(weekData);
+    } catch (e: any) {
+      toastStore.error(`Błąd zmiany tygodnia: ${e}`);
     }
   };
 
@@ -92,7 +118,7 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
         return;
       }
 
-      const todayStr = new Date().toISOString().split('T')[0];
+      const todayStr = formatLocalDate(new Date());
 
       await invoke<Task>('create_task', {
         projectId,
@@ -115,15 +141,35 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
     }
   };
 
-  const handleCreateEvent = async (eventPayload: Partial<CalendarEvent>) => {
+  const handleSaveEvent = async (eventPayload: Partial<CalendarEvent>) => {
     try {
-      await cockpitService.createCalendarEvent(eventPayload);
-      toastStore.success('Dodano nowe wydarzenie');
+      if (eventPayload.id) {
+        await cockpitService.updateCalendarEvent(eventPayload as CalendarEvent);
+        toastStore.success('Zaktualizowano wydarzenie');
+      } else {
+        await cockpitService.createCalendarEvent(eventPayload);
+        toastStore.success('Dodano nowe wydarzenie');
+      }
+      setEditingEvent(null);
       fetchCockpit();
     } catch (e: any) {
-      console.error('Failed to create event:', e);
-      toastStore.error(`Błąd tworzenia wydarzenia: ${e}`);
+      console.error('Failed to save event:', e);
+      toastStore.error(`Błąd zapisu wydarzenia: ${e}`);
     }
+  };
+
+  const openNewEventModal = (date?: string, time?: string) => {
+    setEditingEvent(null);
+    setModalDefaultDate(date);
+    setModalDefaultTime(time);
+    setIsEventModalOpen(true);
+  };
+
+  const openEditEventModal = (ev: CalendarEvent) => {
+    setEditingEvent(ev);
+    setModalDefaultDate(undefined);
+    setModalDefaultTime(undefined);
+    setIsEventModalOpen(true);
   };
 
   const handleImportIcs = async () => {
@@ -213,10 +259,7 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
           <button
             type="button"
             class="cockpit-action-btn"
-            onClick={() => {
-              setModalDefaultDate(undefined);
-              setIsEventModalOpen(true);
-            }}
+            onClick={() => openNewEventModal()}
           >
             <Plus size={15} />
             Wydarzenie / Spotkanie
@@ -272,33 +315,27 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
             </section>
           </Match>
 
-          {/* 2. UKŁAD TYGODNIA (Weekly Board) */}
+          {/* 2. UKŁAD TYGODNIA (Weekly Timetable) */}
           <Match when={activeSubTab() === 'week'}>
             <WeeklyPlannerView
-              weekSchedule={cockpitData()!.week_schedule}
+              weekSchedule={weekSchedule().length > 0 ? weekSchedule() : cockpitData()!.week_schedule}
               projects={cockpitData()!.projects}
               onToggleCompleteTask={handleToggleComplete}
               onPostponeTask={handleScheduleTask}
-              onAddTaskForDay={(date) => {
-                setModalDefaultDate(date);
-                setIsEventModalOpen(true);
-              }}
-              onAddEventForDay={(date) => {
-                setModalDefaultDate(date);
-                setIsEventModalOpen(true);
-              }}
+              onAddTaskForDay={(date) => openNewEventModal(date)}
+              onAddEventForDay={(date, time) => openNewEventModal(date, time)}
+              onEditEvent={openEditEventModal}
+              onNavigateWeek={handleNavigateWeek}
             />
           </Match>
 
           {/* 3. KALENDARZ & WYDARZENIA (Calendar Grid) */}
           <Match when={activeSubTab() === 'calendar'}>
             <CalendarEventsView
-              events={cockpitData()!.upcoming_events}
+              events={allEvents()}
               projects={cockpitData()!.projects}
-              onAddEvent={(date) => {
-                setModalDefaultDate(date);
-                setIsEventModalOpen(true);
-              }}
+              onAddEvent={(date) => openNewEventModal(date)}
+              onEditEvent={openEditEventModal}
               onDeleteEvent={handleDeleteEvent}
               onImportIcs={handleImportIcs}
             />
@@ -306,13 +343,19 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
         </Switch>
       </Show>
 
-      {/* Modal: Create Event */}
+      {/* Modal: Create / Edit Event */}
       <CreateEventModal
         isOpen={isEventModalOpen()}
         projects={cockpitData()?.projects || []}
         defaultDate={modalDefaultDate()}
-        onClose={() => setIsEventModalOpen(false)}
-        onSave={handleCreateEvent}
+        defaultTime={modalDefaultTime()}
+        editingEvent={editingEvent()}
+        onClose={() => {
+          setIsEventModalOpen(false);
+          setEditingEvent(null);
+        }}
+        onSave={handleSaveEvent}
+        onDelete={handleDeleteEvent}
       />
     </div>
   );

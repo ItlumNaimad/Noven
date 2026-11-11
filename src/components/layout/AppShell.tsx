@@ -2,6 +2,7 @@ import { type Component, createSignal, onMount, onCleanup, Switch, Match } from 
 import { Sidebar } from './Sidebar';
 import { HomeScreen } from './HomeScreen';
 import { DailyCockpit } from '../cockpit/DailyCockpit';
+import { ProjectCalendarView } from '../cockpit/ProjectCalendarView';
 import { KanbanBoard } from '../kanban/KanbanBoard';
 import { TaskTableView } from '../dashboard/TaskTableView';
 import { TimelineView } from '../timeline/TimelineView';
@@ -247,6 +248,14 @@ export const AppShell: Component = () => {
                 </Match>
                 <Match when={activeTab() === 'sprints'}>
                   <SprintDashboard projectId={activeProjectId()!} />
+                </Match>
+                <Match when={activeTab() === 'calendar'}>
+                  <ProjectCalendarView
+                    projectId={activeProjectId()!}
+                    project={activeProject()}
+                    projects={projects()}
+                    onProjectsChange={() => fetchProjects()}
+                  />
                 </Match>
                 <Match when={activeTab() === 'charts'}>
                   <ChartDashboard projectId={activeProjectId()!} />

@@ -18,6 +18,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/projects/:pid/tasks", get(list_tasks).post(create_task))
         .route("/api/projects/:pid/tasks/:tid", get(get_task).put(update_task).delete(delete_task))
         .route("/api/projects/:pid/tasks/:tid/move", post(move_task))
+        .route("/api/projects/:pid/tasks/:tid/schedule", post(schedule_task_handler))
+        .route("/api/projects/:pid/tasks/:tid/complete", post(complete_task_handler))
 }
 
 #[derive(Deserialize)]
@@ -60,6 +62,7 @@ pub struct CreateTaskPayload {
     pub description: Option<String>,
     pub estimated_hours: Option<f64>,
     pub due_date: Option<String>,
+    pub scheduled_date: Option<String>,
     pub sprint_id: Option<String>,
     pub source: Option<String>,
 }
@@ -120,7 +123,7 @@ async fn create_task(
         source: source.to_string(),
         sync_status: "synced".to_string(),
         assignee_id: None,
-        scheduled_date: None,
+        scheduled_date: payload.scheduled_date.filter(|s| !s.trim().is_empty()),
     };
 
     let created = TaskService::create_task(&state.db, &state.event_bus, task, source)?;
@@ -134,6 +137,8 @@ pub struct UpdateTaskPayload {
     pub priority: Option<String>,
     pub sprint_id: Option<String>,
     pub due_date: Option<String>,
+    pub scheduled_date: Option<String>,
+    pub column_id: Option<String>,
     pub estimated_hours: Option<f64>,
     pub actual_hours: Option<f64>,
     pub assignee_id: Option<String>,
@@ -160,10 +165,17 @@ async fn update_task(
         task.priority = Priority::from_str(&p).unwrap_or(Priority::None);
     }
     if let Some(s) = payload.sprint_id {
-        task.sprint_id = Some(s);
+        task.sprint_id = if s.trim().is_empty() || s.eq_ignore_ascii_case("none") {
+            None
+        } else {
+            Some(s)
+        };
     }
     if let Some(dd) = payload.due_date {
-        task.due_date = Some(dd);
+        task.due_date = if dd.trim().is_empty() { None } else { Some(dd) };
+    }
+    if let Some(sd) = payload.scheduled_date {
+        task.scheduled_date = if sd.trim().is_empty() { None } else { Some(sd) };
     }
     if let Some(eh) = payload.estimated_hours {
         task.estimated_hours = Some(eh);
@@ -172,7 +184,7 @@ async fn update_task(
         task.actual_hours = Some(ah);
     }
     if let Some(aid) = payload.assignee_id {
-        task.assignee_id = Some(aid);
+        task.assignee_id = if aid.trim().is_empty() { None } else { Some(aid) };
     }
 
     let source = payload
@@ -182,12 +194,21 @@ async fn update_task(
         .parse::<Source>()
         .unwrap_or(Source::Mcp);
 
-    let updated = TaskService::update_task(&state.db, &state.event_bus, task, source)?;
+    let new_col = payload.column_id.filter(|c| !c.trim().is_empty());
+    let should_move = new_col.as_deref().is_some_and(|c| c != task.column_id);
+
+    let mut updated = TaskService::update_task(&state.db, &state.event_bus, task, source)?;
+    if should_move {
+        if let Some(target_col) = new_col {
+            updated = TaskService::move_task(&state.db, &state.event_bus, &updated.id, &target_col, updated.sort_order, source)?;
+        }
+    }
     Ok(Json(updated))
 }
 
 #[derive(Deserialize)]
 pub struct MoveTaskPayload {
+    #[serde(alias = "new_column_id")]
     pub target_column_id: Option<String>,
     pub target_column_name: Option<String>,
     pub sort_order: Option<i32>,
@@ -238,4 +259,37 @@ async fn delete_task(
 ) -> Result<impl IntoResponse, ApiError> {
     TaskService::delete_task(&state.db, &state.event_bus, &tid, Some(&pid), Source::Mcp)?;
     Ok(Json(serde_json::json!({ "success": true })))
+}
+
+#[derive(Deserialize)]
+pub struct ScheduleTaskPayload {
+    pub scheduled_date: Option<String>,
+}
+
+async fn schedule_task_handler(
+    State(state): State<AppState>,
+    Path((pid, tid)): Path<(String, String)>,
+    Json(payload): Json<ScheduleTaskPayload>,
+) -> Result<impl IntoResponse, ApiError> {
+    let existing = TaskService::get_task(&state.db, &tid)?;
+    if existing.project_id != pid {
+        return Err(ApiError::NotFound("Zadanie nie należy do projektu".to_string()));
+    }
+    let clean_date = payload.scheduled_date.filter(|s| !s.trim().is_empty());
+    let updated = crate::db::tasks::schedule_task(&state.db, &existing.id, clean_date.as_deref())?;
+    state.event_bus.publish(crate::events::DomainEvent::TaskUpdated(updated.clone()), Source::Mcp);
+    Ok(Json(updated))
+}
+
+async fn complete_task_handler(
+    State(state): State<AppState>,
+    Path((pid, tid)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    let existing = TaskService::get_task(&state.db, &tid)?;
+    if existing.project_id != pid {
+        return Err(ApiError::NotFound("Zadanie nie należy do projektu".to_string()));
+    }
+    let updated = crate::db::tasks::quick_complete_task(&state.db, &existing.id)?;
+    state.event_bus.publish(crate::events::DomainEvent::TaskUpdated(updated.clone()), Source::Mcp);
+    Ok(Json(updated))
 }

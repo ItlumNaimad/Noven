@@ -47,6 +47,7 @@ pub enum AstNode {
         widget_type: String,
         params: String,
     },
+    LiveEvent(String),
     PointLink(String),
     RawBlock(String),
     ModuleHeader(String),

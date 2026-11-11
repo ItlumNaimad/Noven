@@ -466,6 +466,20 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         )?;
     }
 
+    if current_version < 12 {
+        apply_migration(
+            conn,
+            12,
+            "
+            -- Rozszerzenie wydarzeń kalendarza o short_id (referencje @event{}) oraz lokalizację
+            ALTER TABLE calendar_events ADD COLUMN short_id TEXT;
+            ALTER TABLE calendar_events ADD COLUMN location TEXT DEFAULT '';
+            UPDATE calendar_events SET short_id = lower(substr(id, 1, 4)) WHERE short_id IS NULL OR short_id = '';
+            CREATE INDEX IF NOT EXISTS idx_calendar_events_short_id ON calendar_events(short_id);
+            "
+        )?;
+    }
+
     Ok(())
 }
 
@@ -486,7 +500,7 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(version, 11);
+        assert_eq!(version, 12);
     }
 
     #[test]
@@ -535,7 +549,7 @@ mod tests {
         run_migrations(&mut conn).unwrap();
 
         // Próba migracji z błędem w SQL
-        let res = apply_migration(&mut conn, 12,
+        let res = apply_migration(&mut conn, 13,
             "
             CREATE TABLE test_partial (id TEXT PRIMARY KEY);
             THIS_IS_INVALID_SQL_THAT_FAILS;
@@ -543,7 +557,7 @@ mod tests {
         );
         assert!(res.is_err());
 
-        // Wersja 10 nie powinna zostać zarejestrowana (stan bazy pozostaje na v9)
+        // Wersja 13 nie powinna zostać zarejestrowana (stan bazy pozostaje na v12)
         let version: i32 = conn
             .query_row(
                 "SELECT COALESCE(MAX(version), 0) FROM schema_version",
@@ -551,7 +565,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 11);
+        assert_eq!(version, 12);
 
         // Tabela test_partial nie powinna istnieć w bazie (wycofana przez rollback transakcji)
         let table_exists: bool = conn

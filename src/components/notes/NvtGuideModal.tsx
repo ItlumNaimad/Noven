@@ -23,7 +23,7 @@ interface NvtPreset {
 
 interface NvtCardItem {
   id: string;
-  category: 'tasks' | 'callouts' | 'formatting' | 'tables' | 'charts' | 'graph';
+  category: 'tasks' | 'callouts' | 'formatting' | 'tables' | 'charts' | 'graph' | 'calendar';
   title: string;
   syntax: string;
   badge: string;
@@ -546,11 +546,31 @@ Przejdź do pliku: p{baza-danych.nvt}
 Przejdź do sekcji: p{architektura#backend | Backend Architektury}
 Lokalny skok w dokumencie: p{#backend}`,
   },
+  {
+    id: 'card_event_ref',
+    category: 'calendar',
+    title: 'Odnośnik do Wydarzenia @event{}',
+    syntax: '@event{short_id} | @event{tytuł} | @event{id|alias}',
+    badge: 'Live Calendar Ref',
+    description: 'Wstawia interaktywny chip wydarzenia z bazy SQLite (tytuł, przedział godzin lub wielodniowy zakres oraz lokalizację). Kliknięcie chipa pozwala na jego edycję.',
+    code: `- Najbliższe konsultacje: @event{ev01}
+- Z własną etykietą: @event{ev01|Konsultacje Semestralne}`,
+  },
+  {
+    id: 'card_calendar_widget',
+    category: 'calendar',
+    title: 'Osadzony Widget Harmonogramu calendar{}',
+    syntax: 'calendar{days=14, project="current"|"all", limit=8}',
+    badge: 'Live Schedule Block',
+    description: 'Generuje na żywo listę nadchodzących wydarzeń z kalendarza projektu lub wszystkich projektów na podstawie bazy danych.',
+    code: `calendar{days=14, project="current", title="Nadchodzące wydarzenia projektu"}`,
+  },
 ];
 
 const CATEGORIES = [
   { id: 'all', label: 'Wszystkie' },
   { id: 'tasks', label: 'Zadania & Atomy' },
+  { id: 'calendar', label: 'Kalendarz & @event{}' },
   { id: 'callouts', label: 'Wyróżnienia & Ramki' },
   { id: 'formatting', label: 'Formatowanie & Listy' },
   { id: 'tables', label: 'Tabele' },

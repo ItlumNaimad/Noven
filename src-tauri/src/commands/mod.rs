@@ -92,6 +92,8 @@ pub fn get_handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         ai_commands::ai_extract_tasks_from_note,
         ai_commands::ai_novus_analyze,
         calendar_commands::get_daily_cockpit_data,
+        calendar_commands::get_week_schedule,
+        calendar_commands::get_calendar_event,
         calendar_commands::list_calendar_events,
         calendar_commands::create_calendar_event,
         calendar_commands::update_calendar_event,

@@ -432,6 +432,9 @@ impl Renderer {
             AstNode::LiveWidget { widget_type, params } => {
                 render_widget_with_db(widget_type, params, db, project_id)
             }
+            AstNode::LiveEvent(raw) => {
+                render_live_event(raw, db)
+            }
             AstNode::PointLink(raw) => {
                 let (target_raw, display_raw) = if let Some((t, d)) = raw.split_once('|') {
                     (t.trim(), d.trim())
@@ -544,6 +547,8 @@ impl Renderer {
             "folder-kanban" | "folder" => "<path d=\"M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z\"/><path d=\"M8 10v4\"/><path d=\"M12 10v2\"/><path d=\"M16 10v6\"/>",
             "package" | "box" => "<path d=\"M16.5 9.4 7.55 4.24a1.78 1.78 0 0 0-2.5 1.55v8.42a1.78 1.78 0 0 0 .89 1.55l8.95 5.16a1.78 1.78 0 0 0 2.5-1.55V10.95a1.78 1.78 0 0 0-.89-1.55Z\"/><polyline points=\"3.29 7 12 12.01 20.71 7\"/><line x1=\"12\" y1=\"22.08\" x2=\"12\" y2=\"12\"/>",
             "pin" => "<line x1=\"12\" y1=\"17\" x2=\"12\" y2=\"22\"/><path d=\"M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z\"/>",
+            "calendar" => "<path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/>",
+            "clock" => "<circle cx=\"12\" cy=\"12\" r=\"10\"/><polyline points=\"12 6 12 12 16 14\"/>",
             _ => return html_escape(name),
         };
 
@@ -722,6 +727,7 @@ pub fn render_widget_with_db(
         "burndown" => render_burndown_with_db(&p_map, db, project_id),
         "velocity" => render_velocity_with_db(&p_map, db, project_id),
         "kanban" => render_kanban_preview(&p_map),
+        "calendar" => render_calendar_widget_with_db(&p_map, db, project_id),
         _ => {
             let widget_name = match widget_type {
                 "task_list" => "Lista zadań",
@@ -1609,6 +1615,232 @@ pub fn render_image(p_map: &HashMap<String, String>, raw_params: &str) -> String
     )
 }
 
+fn split_event_date_time(raw: &str) -> (&str, Option<&str>) {
+    let trimmed = raw.trim();
+    if let Some((d, t)) = trimmed.split_once('T') {
+        (d, Some(t.get(..5).unwrap_or(t)))
+    } else if let Some((d, t)) = trimmed.split_once(' ') {
+        (d, Some(t.get(..5).unwrap_or(t)))
+    } else {
+        (trimmed.get(..10).unwrap_or(trimmed), None)
+    }
+}
+
+fn format_event_when(ev: &crate::db::models::CalendarEvent) -> String {
+    let (s_day, s_time) = split_event_date_time(&ev.event_date);
+    let end_raw = ev.end_date.as_deref().filter(|s| !s.trim().is_empty());
+    match (ev.all_day, end_raw) {
+        (true, Some(er)) => {
+            let (e_day, _) = split_event_date_time(er);
+            if e_day > s_day {
+                format!("{s_day} → {e_day} (Cały dzień)")
+            } else {
+                format!("{s_day} (Cały dzień)")
+            }
+        }
+        (true, None) => format!("{s_day} (Cały dzień)"),
+        (false, Some(er)) => {
+            let (e_day, e_time) = split_event_date_time(er);
+            let st = s_time.unwrap_or("00:00");
+            let et = e_time.unwrap_or("23:59");
+            if e_day == s_day {
+                format!("{s_day} • {st}–{et}")
+            } else {
+                format!("{s_day} {st} → {e_day} {et}")
+            }
+        }
+        (false, None) => {
+            if let Some(st) = s_time {
+                format!("{s_day} • {st}")
+            } else {
+                s_day.to_string()
+            }
+        }
+    }
+}
+
+fn render_live_event(raw: &str, db: Option<&Database>) -> String {
+    let (query_raw, custom_alias) = if let Some((q, a)) = raw.split_once('|') {
+        (q.trim(), Some(a.trim()))
+    } else {
+        (raw.trim(), None)
+    };
+    let p_map = parse_widget_params(query_raw);
+    let lookup_query = p_map
+        .get("id")
+        .or_else(|| p_map.get("event"))
+        .or_else(|| p_map.get("title"))
+        .map(|s| s.as_str())
+        .unwrap_or(query_raw)
+        .trim();
+
+    if let Some(db_ref) = db {
+        if let Ok(Some(ev)) = crate::db::calendar::get_calendar_event(db_ref, lookup_query) {
+            let title_display = custom_alias
+                .filter(|a| !a.is_empty())
+                .unwrap_or(&ev.title);
+            let when_text = format_event_when(&ev);
+            let safe_color = resolve_nvt_color(&ev.color);
+            let loc_html = if !ev.location.trim().is_empty() {
+                format!(
+                    "<span class=\"nvt-event-chip-loc\">{}</span>",
+                    html_escape(ev.location.trim())
+                )
+            } else {
+                String::new()
+            };
+            let title_attr = if !ev.description.trim().is_empty() {
+                format!("{when_text} — {}", ev.description.trim())
+            } else {
+                when_text.clone()
+            };
+            let ev_id_esc = html_escape(&ev.id);
+            let short_esc = html_escape(ev.short_id.as_deref().unwrap_or(""));
+            let date_esc = html_escape(&ev.event_date);
+            let title_esc = html_escape(title_display);
+            let when_esc = html_escape(&when_text);
+            let attr_esc = html_escape(&title_attr);
+
+            return format!(
+                "<span class=\"nvt-event-chip\" data-event-id=\"{ev_id_esc}\" data-short-id=\"{short_esc}\" data-event-date=\"{date_esc}\" title=\"{attr_esc}\" style=\"--nvt-event-color: {safe_color};\">\
+                    <span class=\"nvt-event-chip-dot\"></span>\
+                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"nvt-event-chip-icon\"><path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/></svg>\
+                    <span class=\"nvt-event-chip-title\">{title_esc}</span>\
+                    <span class=\"nvt-event-chip-when\">{when_esc}</span>\
+                    {loc_html}\
+                </span>"
+            );
+        }
+    }
+
+    let fallback_text = custom_alias
+        .filter(|a| !a.is_empty())
+        .unwrap_or(lookup_query);
+    let q_esc = html_escape(lookup_query);
+    let text_esc = html_escape(fallback_text);
+    format!(
+        "<span class=\"nvt-event-chip nvt-event-chip-unresolved\" data-event-query=\"{q_esc}\" title=\"Wydarzenie kalendarza: {q_esc}\">\
+            <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"nvt-event-chip-icon\"><path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/></svg>\
+            <span class=\"nvt-event-chip-title\">@event: {text_esc}</span>\
+        </span>"
+    )
+}
+
+pub fn render_calendar_widget_with_db(
+    params: &HashMap<String, String>,
+    db: Option<&Database>,
+    project_id: Option<&str>,
+) -> String {
+    let title = params
+        .get("title")
+        .cloned()
+        .unwrap_or_else(|| "Nadchodzący harmonogram".to_string());
+    let days: i64 = params
+        .get("days")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(14)
+        .clamp(1, 90);
+    let limit: usize = params
+        .get("limit")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(8)
+        .clamp(1, 50);
+
+    let today = chrono::Local::now().naive_local().date();
+    let start_day = params
+        .get("from")
+        .filter(|s| s.len() >= 10)
+        .map(|s| s[..10].to_string())
+        .unwrap_or_else(|| today.format("%Y-%m-%d").to_string());
+    let end_day = params
+        .get("to")
+        .filter(|s| s.len() >= 10)
+        .map(|s| s[..10].to_string())
+        .unwrap_or_else(|| (today + chrono::Duration::days(days)).format("%Y-%m-%d").to_string());
+
+    let proj_filter: Option<&str> = match params.get("project").map(|s| s.trim()) {
+        Some("all") | Some("*") => None,
+        Some("current") | None => project_id,
+        Some(custom) => Some(custom),
+    };
+
+    let events = if let Some(db_ref) = db {
+        crate::db::calendar::list_calendar_events(db_ref, Some(&start_day), Some(&end_day), proj_filter)
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    let title_esc = html_escape(&title);
+    let range_esc = html_escape(&format!("{start_day} → {end_day}"));
+
+    if events.is_empty() {
+        return format!(
+            "<div class=\"nvt-widget nvt-widget-calendar\" data-widget=\"calendar\">\
+                <div class=\"nvt-widget-header\">\
+                    <span class=\"nvt-widget-title\">{} {title_esc}</span>\
+                    <span class=\"nvt-badge\">{range_esc}</span>\
+                </div>\
+                <div class=\"nvt-widget-placeholder\">\
+                    <span>Brak zaplanowanych wydarzeń w wybranym oknie czasowym.</span>\
+                </div>\
+            </div>",
+            Renderer::render_icon_svg("calendar")
+        );
+    }
+
+    let items_html: String = events
+        .iter()
+        .take(limit)
+        .map(|ev| {
+            let color = resolve_nvt_color(&ev.color);
+            let when = format_event_when(ev);
+            let ev_id_esc = html_escape(&ev.id);
+            let ev_date_esc = html_escape(&ev.event_date);
+            let title_i_esc = html_escape(&ev.title);
+            let when_i_esc = html_escape(&when);
+            let short_badge = ev
+                .short_id
+                .as_deref()
+                .map(|s| format!("<span class=\"nvt-cal-row-id\">@{}</span>", html_escape(s)))
+                .unwrap_or_default();
+            let loc_badge = if !ev.location.trim().is_empty() {
+                format!("<span class=\"nvt-cal-row-loc\">{}</span>", html_escape(ev.location.trim()))
+            } else {
+                String::new()
+            };
+
+            format!(
+                "<div class=\"nvt-cal-row\" data-event-id=\"{ev_id_esc}\" data-event-date=\"{ev_date_esc}\">\
+                    <span class=\"nvt-cal-row-bar\" style=\"background: {color};\"></span>\
+                    <div class=\"nvt-cal-row-main\">\
+                        <div class=\"nvt-cal-row-top\">\
+                            <span class=\"nvt-cal-row-title\">{title_i_esc}</span>\
+                            {short_badge}\
+                        </div>\
+                        <div class=\"nvt-cal-row-meta\">\
+                            <span class=\"nvt-cal-row-when\">{when_i_esc}</span>\
+                            {loc_badge}\
+                        </div>\
+                    </div>\
+                </div>"
+            )
+        })
+        .collect();
+
+    let count = events.len().min(limit);
+    format!(
+        "<div class=\"nvt-widget nvt-widget-calendar\" data-widget=\"calendar\">\
+            <div class=\"nvt-widget-header\">\
+                <span class=\"nvt-widget-title\">{} {title_esc}</span>\
+                <span class=\"nvt-badge\">{count} wydarzeń • {range_esc}</span>\
+            </div>\
+            <div class=\"nvt-cal-list\">{items_html}</div>\
+        </div>",
+        Renderer::render_icon_svg("calendar")
+    )
+}
+
 pub fn resolve_nvt_color(c: &str) -> String {
     let trimmed = c.trim().trim_matches('"').trim_matches('\'');
     match trimmed.to_lowercase().as_str() {
@@ -1678,6 +1910,38 @@ mod tests {
         assert!(!output.contains("onerror=\"alert(1)\""));
         assert!(output.contains("alt=\"x&quot; onerror=&quot;alert(1)\""));
         assert!(output.contains("src=\"#\""));
+    }
+
+    #[test]
+    fn test_live_event_and_calendar_widget_with_db() {
+        let db = Database::new_in_memory().unwrap();
+        let created = crate::db::calendar::create_calendar_event(&db, crate::db::models::CalendarEvent {
+            id: "ev-nvt-001".to_string(),
+            short_id: Some("ev01".to_string()),
+            project_id: None,
+            title: "Obrona Projektu".to_string(),
+            description: "Prezentacja końcowa".to_string(),
+            event_date: "2026-11-15T10:00".to_string(),
+            end_date: Some("2026-11-15T11:30".to_string()),
+            event_type: "exam".to_string(),
+            color: "#fbbf24".to_string(),
+            all_day: false,
+            location: "Sala A1".to_string(),
+            created_at: String::new(),
+            updated_at: String::new(),
+        }).unwrap();
+
+        let src = format!("Spotkanie: @event{{{}}} oraz całość:\ncalendar{{from=\"2026-11-01\", to=\"2026-11-30\", project=\"all\"}}", created.short_id.unwrap());
+        let mut lexer = super::super::lexer::Lexer::new(&src);
+        let ast = super::super::parser::Parser::parse(lexer.tokenize());
+        let html = Renderer::render_with_db(&ast, Some(&db), None);
+
+        assert!(html.contains("nvt-event-chip"));
+        assert!(html.contains("Obrona Projektu"));
+        assert!(html.contains("10:00–11:30"));
+        assert!(html.contains("Sala A1"));
+        assert!(html.contains("nvt-widget-calendar"));
+        assert!(html.contains("@ev01"));
     }
 }
 

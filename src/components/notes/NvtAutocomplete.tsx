@@ -19,11 +19,12 @@ import {
   Code,
   Image as ImageIcon,
   Package,
+  Calendar,
 } from 'lucide-solid';
 
 export interface AutocompleteItem {
   id: string;
-  type: 'note' | 'heading' | 'task' | 'slash';
+  type: 'note' | 'heading' | 'task' | 'slash' | 'event';
   title: string;
   subtitle?: string;
   badge?: string;
@@ -46,7 +47,8 @@ export interface AutocompleteItem {
     | 'chart'
     | 'code'
     | 'image'
-    | 'box';
+    | 'box'
+    | 'calendar';
   level?: number;
   insertTarget: string; // Tekst wstawiany do linku / komendy
   action?: () => void;  // Opcjonalna akcja otwierająca modal (np. CustomBoxModal, ImageModal)
@@ -58,8 +60,8 @@ export interface NvtAutocompleteProps {
   selectedIndex: number;
   position: { top: number; left: number };
   query: string;
-  mode: 'notes' | 'headings' | 'tasks' | 'slash';
-  triggerType: 'p' | 'wiki' | 'task' | 'slash';
+  mode: 'notes' | 'headings' | 'tasks' | 'slash' | 'events';
+  triggerType: 'p' | 'wiki' | 'task' | 'slash' | 'event';
   targetNoteTitle?: string;
   onSelect: (item: AutocompleteItem) => void;
   onClose: () => void;
@@ -128,6 +130,9 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
             <Show when={props.mode === 'slash'}>
               <Sparkles size={13} color="#f59e0b" />
             </Show>
+            <Show when={props.mode === 'events'}>
+              <Calendar size={13} color="#38bdf8" />
+            </Show>
 
             <span
               style={{
@@ -140,6 +145,8 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
                     ? '#818cf8'
                     : props.mode === 'slash'
                     ? '#fbbf24'
+                    : props.mode === 'events'
+                    ? '#38bdf8'
                     : '#7dd3fc',
                 'text-transform': 'uppercase',
                 'letter-spacing': '0.5px',
@@ -151,6 +158,8 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
                 ? 'Atrybuty Zadania @task{}'
                 : props.mode === 'slash'
                 ? 'Szybkie Komendy NovumText /'
+                : props.mode === 'events'
+                ? 'Wydarzenia Kalendarza @event{}'
                 : props.triggerType === 'p'
                 ? 'Odnośnik p{} — Wybierz Notatkę'
                 : 'Wikilink [[...]] — Wybierz Notatkę'}
@@ -172,6 +181,8 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
               ? `${props.items.length} nagłówków`
               : props.mode === 'tasks'
               ? 'Kolumny • Priorytety'
+              : props.mode === 'events'
+              ? 'ID / Tytuł wydarzenia'
               : 'Wyróżnienia • Wykresy'}
           </span>
         </div>
@@ -301,6 +312,9 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
                         </Show>
                         <Show when={item.iconType === 'box'}>
                           <Package size={14} color="#c084fc" />
+                        </Show>
+                        <Show when={item.iconType === 'calendar'}>
+                          <Calendar size={14} color="#38bdf8" />
                         </Show>
                       </div>
 

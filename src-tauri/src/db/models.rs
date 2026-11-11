@@ -227,6 +227,8 @@ fn default_all_day() -> bool {
 pub struct CalendarEvent {
     pub id: String,
     #[serde(default)]
+    pub short_id: Option<String>,
+    #[serde(default)]
     pub project_id: Option<String>,
     pub title: String,
     #[serde(default)]
@@ -240,6 +242,8 @@ pub struct CalendarEvent {
     pub color: String,
     #[serde(default = "default_all_day")]
     pub all_day: bool,
+    #[serde(default)]
+    pub location: String,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]

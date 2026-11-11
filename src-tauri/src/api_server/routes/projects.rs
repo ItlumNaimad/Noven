@@ -16,6 +16,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/projects", get(list_projects).post(create_project))
         .route("/api/projects/:pid", get(get_project).put(update_project).delete(delete_project))
+        .route("/api/projects/:pid/target-date", axum::routing::put(set_target_date))
         .route("/api/projects/:pid/columns", get(list_columns))
         .route("/api/projects/:pid/board", get(get_kanban_board))
 }
@@ -40,7 +41,9 @@ pub struct CreateProjectPayload {
     pub name: String,
     pub short_desc: Option<String>,
     pub color: Option<String>,
+    pub has_sprints: Option<bool>,
     pub project_dir: Option<String>,
+    pub target_date: Option<String>,
 }
 
 async fn create_project(
@@ -54,7 +57,7 @@ async fn create_project(
         icon_path: None,
         color: payload.color.unwrap_or_else(|| "#6366f1".to_string()),
         detailed_doc: None,
-        has_sprints: false,
+        has_sprints: payload.has_sprints.unwrap_or(false),
         created_at: String::new(),
         updated_at: String::new(),
         last_opened_at: None,
@@ -62,10 +65,11 @@ async fn create_project(
         is_archived: false,
         cover_image: None,
         project_dir: payload.project_dir,
-        target_date: None,
+        target_date: payload.target_date.filter(|s| !s.trim().is_empty()),
     };
 
     let created = ProjectService::create_project(&state.db, &state.event_bus, project, Source::Mcp)?;
+    crate::db::columns::create_default_columns(&state.db, &created.id)?;
     Ok((StatusCode::CREATED, Json(created)))
 }
 
@@ -74,7 +78,9 @@ pub struct UpdateProjectPayload {
     pub name: Option<String>,
     pub short_desc: Option<String>,
     pub color: Option<String>,
+    pub has_sprints: Option<bool>,
     pub project_dir: Option<String>,
+    pub target_date: Option<String>,
 }
 
 async fn update_project(
@@ -92,11 +98,38 @@ async fn update_project(
     if let Some(c) = payload.color {
         project.color = c;
     }
+    if let Some(hs) = payload.has_sprints {
+        project.has_sprints = hs;
+    }
     if let Some(dir) = payload.project_dir {
-        project.project_dir = Some(dir);
+        project.project_dir = if dir.trim().is_empty() { None } else { Some(dir) };
+    }
+    if let Some(td) = payload.target_date {
+        project.target_date = if td.trim().is_empty() { None } else { Some(td) };
     }
 
     let updated = ProjectService::update_project(&state.db, &state.event_bus, project, Source::Mcp)?;
+    Ok(Json(updated))
+}
+
+#[derive(Deserialize)]
+pub struct SetTargetDatePayload {
+    pub target_date: Option<String>,
+}
+
+async fn set_target_date(
+    State(state): State<AppState>,
+    Path(pid): Path<String>,
+    Json(payload): Json<SetTargetDatePayload>,
+) -> Result<impl IntoResponse, ApiError> {
+    let clean = payload.target_date.filter(|s| !s.trim().is_empty());
+    crate::db::projects::set_project_target_date(&state.db, &pid, clean.as_deref())?;
+    let updated = ProjectService::get_project(&state.db, &pid)?;
+    state.emit_event(crate::events::NovenEvent::new(
+        "project.updated",
+        serde_json::to_value(&updated).unwrap_or_default(),
+        "mcp",
+    ));
     Ok(Json(updated))
 }
 

@@ -86,9 +86,10 @@ pub struct EndSprintPayload {
 async fn end_sprint(
     State(state): State<AppState>,
     Path((pid, sid)): Path<(String, String)>,
-    Json(payload): Json<EndSprintPayload>,
+    payload: Option<Json<EndSprintPayload>>,
 ) -> Result<impl IntoResponse, ApiError> {
-    SprintService::end_sprint(&state.db, &state.event_bus, &sid, &pid, payload.velocity, Source::Mcp)?;
+    let velocity = payload.and_then(|p| p.0.velocity);
+    SprintService::end_sprint(&state.db, &state.event_bus, &sid, &pid, velocity, Source::Mcp)?;
     Ok(Json(serde_json::json!({ "success": true })))
 }
 
@@ -96,6 +97,11 @@ async fn assign_task_to_sprint(
     State(state): State<AppState>,
     Path((_pid, sid, tid)): Path<(String, String, String)>,
 ) -> Result<impl IntoResponse, ApiError> {
-    crate::db::sprints::assign_task_to_sprint(&state.db, &tid, Some(&sid))?;
+    let target_sprint = if sid.eq_ignore_ascii_case("none") || sid.eq_ignore_ascii_case("null") {
+        None
+    } else {
+        Some(sid.as_str())
+    };
+    crate::db::sprints::assign_task_to_sprint(&state.db, &tid, target_sprint)?;
     Ok(Json(serde_json::json!({ "success": true })))
 }

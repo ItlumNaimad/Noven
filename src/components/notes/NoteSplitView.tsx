@@ -41,6 +41,8 @@ import {
   AlignJustify,
   Workflow,
   Loader2,
+  Calendar,
+  CalendarDays,
 } from 'lucide-solid';
 import { NvtGuideModal } from './NvtGuideModal';
 import { CustomBoxModal } from './CustomBoxModal';
@@ -48,6 +50,10 @@ import { ChartBuilderModal } from './ChartBuilderModal';
 import { InsertImageModal } from './InsertImageModal';
 import { CustomSlashCommandsModal } from './CustomSlashCommandsModal';
 import { NvtAutocomplete, type AutocompleteItem } from './NvtAutocomplete';
+import { CreateEventModal } from '../cockpit/CreateEventModal';
+import { cockpitService } from '../../services/cockpitService';
+import type { CalendarEvent, CockpitProjectSummary } from '../../types/cockpit';
+import { formatEventTimeRange } from '../../utils/calendarLayout';
 import { getAllSlashCommands } from '../../stores/customCommandsStore';
 import { sprints, loadSprints } from '../../stores/sprintStore';
 import { getCaretCoordinates } from '../../lib/caretPosition';
@@ -84,15 +90,21 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
   const [splitRatio, setSplitRatio] = createSignal<number>(50); // % dla edytora kodu
   const [isResizing, setIsResizing] = createSignal(false);
 
-  // IntelliSense & Autocomplete dla linków p{}, wikilinków [[]], atrybutów @task{} i komend /
+  // IntelliSense & Autocomplete dla linków p{}, wikilinków [[]], atrybutów @task{}, @event{} i komend /
   const [projectNotes, setProjectNotes] = createSignal<any[]>([]);
   const [projectColumns, setProjectColumns] = createSignal<any[]>([]);
+  const [calendarEvents, setCalendarEvents] = createSignal<CalendarEvent[]>([]);
+  const [cockpitProjects, setCockpitProjects] = createSignal<CockpitProjectSummary[]>([]);
+  const [editingNoteEvent, setEditingNoteEvent] = createSignal<CalendarEvent | null>(null);
+  const [isNoteEventModalOpen, setIsNoteEventModalOpen] = createSignal(false);
+  const [pendingEventRange, setPendingEventRange] = createSignal<{ start: number; end: number } | null>(null);
+  const [nvtRefreshNonce, setNvtRefreshNonce] = createSignal(0);
   const [isAutocompleteOpen, setIsAutocompleteOpen] = createSignal(false);
   const [autocompleteItems, setAutocompleteItems] = createSignal<AutocompleteItem[]>([]);
   const [autocompleteIndex, setAutocompleteIndex] = createSignal(0);
   const [autocompletePos, setAutocompletePos] = createSignal<{ top: number; left: number }>({ top: 0, left: 0 });
-  const [autocompleteMode, setAutocompleteMode] = createSignal<'notes' | 'headings' | 'tasks' | 'slash'>('notes');
-  const [autocompleteTrigger, setAutocompleteTrigger] = createSignal<'p' | 'wiki' | 'task' | 'slash'>('p');
+  const [autocompleteMode, setAutocompleteMode] = createSignal<'notes' | 'headings' | 'tasks' | 'slash' | 'events'>('notes');
+  const [autocompleteTrigger, setAutocompleteTrigger] = createSignal<'p' | 'wiki' | 'task' | 'slash' | 'event'>('p');
   const [autocompleteQuery, setAutocompleteQuery] = createSignal('');
   const [autocompleteTargetNoteTitle, setAutocompleteTargetNoteTitle] = createSignal<string>('');
   const [autocompleteTriggerStart, setAutocompleteTriggerStart] = createSignal<number>(0);
@@ -130,7 +142,21 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
     }
   };
 
+  const fetchCalendarEventsForEditor = async () => {
+    try {
+      const [evList, cockpit] = await Promise.all([
+        cockpitService.listCalendarEvents(),
+        cockpitService.getCockpitData().catch(() => null),
+      ]);
+      setCalendarEvents(evList || []);
+      if (cockpit?.projects) setCockpitProjects(cockpit.projects);
+    } catch (e) {
+      console.error('Failed to fetch calendar events for autocomplete:', e);
+    }
+  };
+
   createEffect(() => {
+    fetchCalendarEventsForEditor();
     if (props.projectId) {
       fetchProjectNotes();
       fetchProjectColumns();
@@ -343,6 +369,7 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
   // Renderowanie NVT (Debounced)
   createEffect(() => {
     const text = content();
+    void nvtRefreshNonce();
     if (loading()) return;
     const timer = setTimeout(() => {
       invoke<string>('parse_nvt_content', { content: text, projectId: props.projectId })
@@ -616,6 +643,73 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
       return;
     }
 
+    // 1b. Sprawdzamy referencje wydarzeń kalendarza @event{...} na bieżącej linii
+    const eventMatch = currentLineBefore.match(/(?:^|[^\w_])@event\{([^}\n]*)$/);
+    if (eventMatch) {
+      const q = eventMatch[1].trim().toLowerCase();
+      const triggerLen = 7; // "@event{"
+      const tagStart = cursorPos - eventMatch[1].length - triggerLen;
+
+      setAutocompleteTrigger('event');
+      setAutocompleteMode('events');
+      setAutocompleteTriggerStart(tagStart);
+      setAutocompleteTargetNoteTitle('');
+      setAutocompleteQuery(q);
+
+      const evItems: AutocompleteItem[] = calendarEvents()
+        .filter((ev) => {
+          if (!q) return true;
+          return (
+            ev.title.toLowerCase().includes(q) ||
+            (ev.short_id || '').toLowerCase().includes(q) ||
+            (ev.location || '').toLowerCase().includes(q) ||
+            ev.event_date.toLowerCase().includes(q)
+          );
+        })
+        .sort((a, b) => {
+          // Preferuj wydarzenia z bieżącego projektu na górze listy
+          const aMatch = a.project_id === props.projectId ? 0 : 1;
+          const bMatch = b.project_id === props.projectId ? 0 : 1;
+          if (aMatch !== bMatch) return aMatch - bMatch;
+          return a.event_date.localeCompare(b.event_date);
+        })
+        .map((ev) => ({
+          id: `ev-${ev.id}`,
+          type: 'event',
+          title: ev.title,
+          subtitle: `${formatEventTimeRange(ev)}${ev.location ? ` • ${ev.location}` : ''}`,
+          badge: ev.short_id ? `@${ev.short_id}` : ev.event_date.slice(0, 10),
+          badgeColor: '56, 189, 248',
+          iconType: 'calendar',
+          insertTarget: ev.short_id || ev.id,
+        }));
+
+      const newEvAction: AutocompleteItem = {
+        id: 'act-new-event',
+        type: 'event',
+        title: '+ Utwórz nowe wydarzenie w kalendarzu...',
+        subtitle: 'Otwórz modal dodawania wydarzenia z zakresem godzin lub wielodniowym',
+        badge: 'Nowe',
+        badgeColor: '16, 185, 129',
+        iconType: 'calendar',
+        insertTarget: '',
+        action: () => {
+          setPendingEventRange({
+            start: tagStart,
+            end: cursorPos + (text.substring(cursorPos).startsWith('}') ? 1 : 0),
+          });
+          setEditingNoteEvent(null);
+          setIsNoteEventModalOpen(true);
+        },
+      };
+
+      setAutocompleteItems([...evItems, newEvAction]);
+      setAutocompleteIndex(0);
+      positionAutocompletePopup(cursorPos);
+      setIsAutocompleteOpen(true);
+      return;
+    }
+
     // 2. Sprawdzamy szybkie komendy Slash / na początku linii lub po białym znaku
     const slashMatch = currentLineBefore.match(/(?:^|\s)\/([a-zA-Z0-9_-]*)$/);
     if (slashMatch) {
@@ -874,6 +968,29 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
       return;
     }
 
+    if (trigger === 'event') {
+      setIsAutocompleteOpen(false);
+      if (item.action) {
+        item.action();
+        return;
+      }
+      const hasClosing = afterCursor.startsWith('}');
+      const replacement = `@event{${item.insertTarget}}`;
+      const end = cursorPos + (hasClosing ? 1 : 0);
+      const updated = text.substring(0, start) + replacement + text.substring(end);
+      setContent(updated);
+
+      setTimeout(() => {
+        if (textareaRef) {
+          textareaRef.focus();
+          const newPos = start + replacement.length;
+          textareaRef.selectionStart = newPos;
+          textareaRef.selectionEnd = newPos;
+        }
+      }, 0);
+      return;
+    }
+
     // Dla p{} oraz [[...]]
     const hasClosingP = trigger === 'p' && afterCursor.startsWith('}');
     const hasClosingWiki = trigger === 'wiki' && afterCursor.startsWith(']]');
@@ -989,6 +1106,27 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
       // Link do innej notatki lub nagłówka w innej notatce
       if (props.onNavigateNote) {
         props.onNavigateNote(noteSlug || targetSlug, headingSlug);
+      }
+      return;
+    }
+
+    // 1b. Sprawdź kliknięcie w referencję wydarzenia kalendarza (.nvt-event-chip lub .nvt-cal-row)
+    const eventChip = target.closest('.nvt-event-chip, .nvt-cal-row') as HTMLElement | null;
+    if (eventChip) {
+      const evId = eventChip.getAttribute('data-event-id') || eventChip.getAttribute('data-event-query') || '';
+      if (evId) {
+        try {
+          const ev = await cockpitService.getCalendarEvent(evId);
+          if (ev) {
+            setPendingEventRange(null);
+            setEditingNoteEvent(ev);
+            setIsNoteEventModalOpen(true);
+          } else {
+            toastStore.warning(`Nie znaleziono wydarzenia „${evId}” w kalendarzu`);
+          }
+        } catch (err) {
+          console.error('Failed to fetch event from NVT chip:', err);
+        }
       }
       return;
     }
@@ -1531,6 +1669,23 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
         <button class="toolbar-btn" onClick={() => insertSnippet('\nprogress_bar{sprint="active"}\n')} title="Wstaw pasek postępu aktywnego sprintu">
           <Percent size={13} /> Postęp
         </button>
+        <button
+          class="toolbar-btn"
+          onClick={() => {
+            insertSnippet('@event{', '}');
+            setTimeout(() => checkAutocomplete(), 20);
+          }}
+          title="Osadź odnośnik do wydarzenia z kalendarza (@event{short_id})"
+        >
+          <Calendar size={13} color="#38bdf8" /> Wydarzenie
+        </button>
+        <button
+          class="toolbar-btn"
+          onClick={() => insertSnippet('\ncalendar{days=14, project="current"}\n')}
+          title="Osadź listę nadchodzących wydarzeń z kalendarza (calendar{})"
+        >
+          <CalendarDays size={13} color="#38bdf8" /> Harmonogram
+        </button>
         <button class="toolbar-btn" onClick={() => insertSnippet('[[', ']]')} title="Wstaw wikilink / połączenie grafu ([[Tytuł Notatki]])">
           <Network size={13} /> Wikilink
         </button>
@@ -1580,6 +1735,50 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
       <CustomSlashCommandsModal
         isOpen={isCustomSlashModalOpen()}
         onClose={() => setIsCustomSlashModalOpen(false)}
+      />
+
+      <CreateEventModal
+        isOpen={isNoteEventModalOpen()}
+        projects={cockpitProjects()}
+        defaultProjectId={props.projectId || null}
+        editingEvent={editingNoteEvent()}
+        onClose={() => {
+          setIsNoteEventModalOpen(false);
+          setEditingNoteEvent(null);
+          setPendingEventRange(null);
+        }}
+        onSave={async (payload) => {
+          try {
+            if (payload.id) {
+              await cockpitService.updateCalendarEvent(payload as CalendarEvent);
+              toastStore.success('Zaktualizowano wydarzenie');
+            } else {
+              const created = await cockpitService.createCalendarEvent(payload);
+              toastStore.success('Utworzono wydarzenie w kalendarzu');
+              const range = pendingEventRange();
+              if (range) {
+                const refId = created.short_id || created.id;
+                const cur = content();
+                setContent(cur.substring(0, range.start) + `@event{${refId}}` + cur.substring(range.end));
+                setPendingEventRange(null);
+              }
+            }
+            await fetchCalendarEventsForEditor();
+            setNvtRefreshNonce((n) => n + 1);
+          } catch (err: any) {
+            toastStore.error(`Błąd zapisu wydarzenia: ${err}`);
+          }
+        }}
+        onDelete={async (eventId) => {
+          try {
+            await cockpitService.deleteCalendarEvent(eventId);
+            toastStore.info('Usunięto wydarzenie');
+            await fetchCalendarEventsForEditor();
+            setNvtRefreshNonce((n) => n + 1);
+          } catch (err: any) {
+            toastStore.error(`Błąd usuwania wydarzenia: ${err}`);
+          }
+        }}
       />
 
       {/* Pływające menu IntelliSense & Autouzupełnianie (p{} oraz [[...]]) */}

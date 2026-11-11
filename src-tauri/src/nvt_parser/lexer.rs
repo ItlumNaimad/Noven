@@ -662,8 +662,8 @@ impl<'a> Lexer<'a> {
                     }
                 }
 
-                // Live Widgets: image{...}, img{...}, bar_graph{...}, circle_graph{...}, progress_bar{...}, burndown{...}, velocity{...}, kanban{...}, task_list{...}
-                let widget_prefix = ["image{", "img{", "bar_graph{", "circle_graph{", "progress_bar{", "burndown{", "velocity{", "kanban{", "task_list{"]
+                // Live Widgets: image{...}, img{...}, bar_graph{...}, circle_graph{...}, progress_bar{...}, burndown{...}, velocity{...}, kanban{...}, task_list{...}, calendar{...}
+                let widget_prefix = ["image{", "img{", "bar_graph{", "circle_graph{", "progress_bar{", "burndown{", "velocity{", "kanban{", "task_list{", "calendar{"]
                     .into_iter()
                     .find(|prefix| after_ws.starts_with(prefix));
 
@@ -1077,6 +1077,12 @@ impl<'a> Lexer<'a> {
                 }
             }
 
+            if current_slice.starts_with("@event{") {
+                if let Some(inner) = self.extract_bracketed(7) {
+                    tokens.push(Token::LiveEvent(inner));
+                    continue;
+                }
+            }
             // Link punktowy p{...} - TYLKO na granicy słowa (nie wewnątrz np. tip{, step{)
             let is_p_link_start = current_slice.starts_with("p{") && {
                 let prev = if self.pos > 0 {
@@ -1139,7 +1145,7 @@ impl<'a> Lexer<'a> {
                    rest.starts_with("__{") || rest.starts_with("+{") || rest.starts_with("++{") || 
                    rest.starts_with("+++{") || rest.starts_with("-{") || rest.starts_with("--{") || 
                    (rest.starts_with("---{") && !is_start_of_line) || rest.starts_with('`') ||
-                   is_p_link || is_callout || rest.starts_with("[[") ||
+                   is_p_link || is_callout || rest.starts_with("[[") || rest.starts_with("@event{") ||
                    rest.starts_with("image{") || rest.starts_with("img{") || rest.starts_with("![") ||
                    rest.starts_with("align{") || rest.starts_with("center{") || rest.starts_with("right{") ||
                    rest.starts_with("justify{") || rest.starts_with("left{") || rest.starts_with("mermaid{") ||

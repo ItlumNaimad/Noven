@@ -1,12 +1,30 @@
 use crate::db::calendar;
 use crate::db::connection::Database;
-use crate::db::models::{CalendarEvent, DailyCockpitData, Task};
+use crate::db::models::{CalendarEvent, DailyCockpitData, DaySchedule, Task};
 use crate::events::{EventBus, Source};
 use tauri::State;
 
 #[tauri::command]
 pub fn get_daily_cockpit_data(db: State<'_, Database>) -> Result<DailyCockpitData, String> {
     calendar::get_daily_cockpit_data(&db).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_week_schedule(
+    db: State<'_, Database>,
+    week_start: Option<String>,
+    project_id: Option<String>,
+) -> Result<Vec<DaySchedule>, String> {
+    calendar::get_week_schedule(&db, week_start.as_deref(), project_id.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_calendar_event(
+    db: State<'_, Database>,
+    query: String,
+) -> Result<Option<CalendarEvent>, String> {
+    calendar::get_calendar_event(&db, &query).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

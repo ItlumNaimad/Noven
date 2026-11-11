@@ -80,6 +80,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
   const tabs = [
     { id: 'tasks', label: 'Zadania', lore: 'Atomizacja', icon: Atom },
     { id: 'sprints', label: 'Sprinty', lore: 'Iskry', icon: Flame },
+    { id: 'calendar', label: 'Kalendarz', lore: 'Chronologia', icon: CalendarDays },
     { id: 'notes', label: 'Notatki', lore: 'Krystalizacja', icon: Gem },
     { id: 'charts', label: 'Analityka', lore: 'Pryzmat', icon: Triangle },
     { id: 'graph', label: 'Graf Wiedzy', lore: 'Powiązania', icon: Network },

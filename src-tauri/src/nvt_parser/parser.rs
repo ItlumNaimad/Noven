@@ -122,6 +122,9 @@ impl Parser {
                                 params,
                             });
                         }
+                        Token::LiveEvent(query) => {
+                            nodes.push(AstNode::LiveEvent(query));
+                        }
                         Token::PointLink(slug) => {
                             nodes.push(AstNode::PointLink(slug));
                         }
@@ -183,6 +186,7 @@ impl Parser {
                 Token::SizeMinus(lvl, c) => nodes.push(AstNode::SizeMinus(lvl, Self::parse_inline(&c))),
                 Token::InlineCode(c) => nodes.push(AstNode::InlineCode(c)),
                 Token::PointLink(slug) => nodes.push(AstNode::PointLink(slug)),
+                Token::LiveEvent(query) => nodes.push(AstNode::LiveEvent(query)),
                 Token::LiveWidget { widget_type, params } => nodes.push(AstNode::LiveWidget { widget_type, params }),
                 Token::VerticalRule(params) => nodes.push(AstNode::VerticalRule(params)),
                 Token::ColoredText { color, content } => nodes.push(AstNode::ColoredText { color, content: Self::parse_inline(&content) }),

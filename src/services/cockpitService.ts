@@ -1,10 +1,21 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { CalendarEvent, DailyCockpitData } from '../types/cockpit';
+import type { CalendarEvent, DailyCockpitData, DaySchedule } from '../types/cockpit';
 import type { Task } from '../types/kanban';
 
 export const cockpitService = {
   async getCockpitData(): Promise<DailyCockpitData> {
     return await invoke<DailyCockpitData>('get_daily_cockpit_data');
+  },
+
+  async getWeekSchedule(weekStart?: string, projectId?: string): Promise<DaySchedule[]> {
+    return await invoke<DaySchedule[]>('get_week_schedule', {
+      weekStart: weekStart || null,
+      projectId: projectId || null,
+    });
+  },
+
+  async getCalendarEvent(query: string): Promise<CalendarEvent | null> {
+    return await invoke<CalendarEvent | null>('get_calendar_event', { query });
   },
 
   async scheduleTask(taskId: string, scheduledDate: string | null): Promise<Task> {
@@ -32,6 +43,7 @@ export const cockpitService = {
   async createCalendarEvent(event: Partial<CalendarEvent>): Promise<CalendarEvent> {
     const payload: CalendarEvent = {
       id: event.id || '',
+      short_id: event.short_id ?? null,
       project_id: event.project_id || null,
       title: event.title || 'Nowe wydarzenie',
       description: event.description || '',
@@ -40,6 +52,7 @@ export const cockpitService = {
       event_type: event.event_type || 'event',
       color: event.color || '#6366f1',
       all_day: event.all_day ?? true,
+      location: event.location || '',
     };
     return await invoke<CalendarEvent>('create_calendar_event', { event: payload });
   },

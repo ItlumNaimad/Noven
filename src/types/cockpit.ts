@@ -2,6 +2,7 @@ import type { Task } from './kanban';
 
 export interface CalendarEvent {
   id: string;
+  short_id?: string | null;
   project_id?: string | null;
   title: string;
   description: string;
@@ -10,6 +11,7 @@ export interface CalendarEvent {
   event_type: 'event' | 'meeting' | 'deadline' | 'exam' | 'lecture' | 'call';
   color: string;
   all_day: boolean;
+  location: string;
   created_at?: string;
   updated_at?: string;
 }
