@@ -55,3 +55,15 @@ export interface TeamMember {
   created_at: string;
 }
 
+export interface Note {
+  id: string;
+  project_id: string;
+  title: string;
+  content: string;
+  content_hash: string;
+  created_at: string;
+  updated_at: string;
+  folder?: string | null;
+  file_path?: string | null;
+}
+

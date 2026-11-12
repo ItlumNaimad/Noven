@@ -1,6 +1,7 @@
 import { type Component, For, createSignal, Show } from 'solid-js';
 import { Calendar, ArrowUpRight, Filter, AlertTriangle, Check, X } from 'lucide-solid';
 import type { CockpitProjectSummary } from '../../types/cockpit';
+import { formatLocalDateISO } from '../../utils/dateLocal';
 
 interface ProjectProgressCardsProps {
   projects: CockpitProjectSummary[];
@@ -40,7 +41,7 @@ export const ProjectProgressCards: Component<ProjectProgressCardsProps> = (props
   const handleStartEditDate = (e: MouseEvent, proj: CockpitProjectSummary) => {
     e.stopPropagation();
     setEditingTargetDateProjectId(proj.id);
-    setInputDate(proj.target_date || new Date().toISOString().split('T')[0]);
+    setInputDate(proj.target_date || formatLocalDateISO());
   };
 
   const handleSaveDate = (projectId: string) => {

@@ -6,6 +6,7 @@ import type { Task, Priority, Project } from '../../types/kanban';
 import { teamMembers, loadTeamMembers, getTeamMember, getInitials } from '../../stores/teamStore';
 import { TaskModal } from '../kanban/TaskModal';
 import { toastStore } from '../../services/toastStore';
+import { isDateOverdue, formatLocalDateISO } from '../../utils/dateLocal';
 import '../../styles/table-view.css';
 
 interface TaskTableViewProps {
@@ -117,7 +118,7 @@ export const TaskTableView: Component<TaskTableViewProps> = (props) => {
         const short = t.short_id || (t.id.length >= 4 ? t.id.slice(0, 4) : '');
         return (
           t.title.toLowerCase().includes(term) ||
-          t.description.toLowerCase().includes(term) ||
+          (t.description || '').toLowerCase().includes(term) ||
           short.toLowerCase().includes(term)
         );
       });
@@ -166,18 +167,13 @@ export const TaskTableView: Component<TaskTableViewProps> = (props) => {
   };
 
   const handleToggleComplete = async (task: Task) => {
-    const isDone = task.completed_at != null;
-    const updated: Task = {
-      ...task,
-      completed_at: isDone ? null : new Date().toISOString(),
-    };
-
     try {
-      await invoke('update_task', { task: updated });
+      const updated = await invoke<Task>('quick_complete_task', { taskId: task.id });
       setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
-      toastStore.success(isDone ? 'Oznaczono jako do zrobienia' : 'Zadanie ukończone! 🎉');
+      toastStore.success(updated.completed_at ? 'Zadanie ukończone! 🎉' : 'Oznaczono jako do zrobienia');
     } catch (err) {
       console.error('Failed to toggle task:', err);
+      toastStore.error(`Nie udało się zmienić statusu zadania: ${err}`);
     }
   };
 
@@ -190,6 +186,7 @@ export const TaskTableView: Component<TaskTableViewProps> = (props) => {
         toastStore.success('Zadanie zostało usunięte');
       } catch (err) {
         console.error('Failed to delete task:', err);
+        toastStore.error(`Nie udało się usunąć zadania: ${err}`);
       }
     }
   };
@@ -218,19 +215,15 @@ export const TaskTableView: Component<TaskTableViewProps> = (props) => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `noven-tasks-${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `noven-tasks-${formatLocalDateISO()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     toastStore.success('Pomyślnie wyeksportowano plik CSV');
   };
 
-  const isOverdue = (dateStr: string | null | undefined): boolean => {
-    if (!dateStr) return false;
-    const due = new Date(dateStr);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return due < today;
+  const isOverdue = (dateStr: string | null | undefined, isDone = false): boolean => {
+    return isDateOverdue(dateStr, isDone);
   };
 
   return (
@@ -309,6 +302,29 @@ export const TaskTableView: Component<TaskTableViewProps> = (props) => {
           </select>
         </div>
 
+        <Show
+          when={
+            searchTerm() ||
+            selectedPriority() !== 'all' ||
+            selectedStatus() !== 'all' ||
+            selectedAssignee() !== 'all'
+          }
+        >
+          <button
+            class="btn btn-secondary"
+            style="font-size: 11px; padding: 6px 10px;"
+            onClick={() => {
+              setSearchTerm('');
+              setSelectedPriority('all');
+              setSelectedStatus('all');
+              setSelectedAssignee('all');
+            }}
+            title="Wyczyść wszystkie aktywne filtry"
+          >
+            Wyczyść filtry
+          </button>
+        </Show>
+
         <div style="flex: 1;" />
 
         <button
@@ -331,22 +347,22 @@ export const TaskTableView: Component<TaskTableViewProps> = (props) => {
           <table class="task-data-table">
             <thead>
               <tr>
-                <th style="width: 40px; text-align: center;"><Check size={13} style={{ display: "inline" }} /></th>
+                <th style="width: 40px; text-align: center; cursor: default;"><Check size={13} style={{ display: "inline" }} /></th>
                 <th style="width: 80px;" onClick={() => toggleSort('id')}>
                   ID {sortField() === 'id' ? (sortOrder() === 'asc' ? '↑' : '↓') : ''}
                 </th>
                 <th onClick={() => toggleSort('title')}>
                   Tytuł {sortField() === 'title' ? (sortOrder() === 'asc' ? '↑' : '↓') : ''}
                 </th>
-                <th>Projekt</th>
+                <th style="cursor: default;">Projekt</th>
                 <th style="width: 100px;" onClick={() => toggleSort('priority')}>
                   Priorytet {sortField() === 'priority' ? (sortOrder() === 'asc' ? '↑' : '↓') : ''}
                 </th>
-                <th style="width: 160px;">Przypisany</th>
+                <th style="width: 160px; cursor: default;">Przypisany</th>
                 <th style="width: 120px;" onClick={() => toggleSort('due_date')}>
                   Termin {sortField() === 'due_date' ? (sortOrder() === 'asc' ? '↑' : '↓') : ''}
                 </th>
-                <th style="width: 80px; text-align: center;">Akcje</th>
+                <th style="width: 80px; text-align: center; cursor: default;">Akcje</th>
               </tr>
             </thead>
             <tbody>

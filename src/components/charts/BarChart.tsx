@@ -82,6 +82,11 @@ export const BarChart: Component<{ projectId: string; days?: number; groupSlug?:
     <div style="height: 100%; width: 100%;">
       {data.loading ? (
         <div class="chart-loading">Ładowanie statystyk...</div>
+      ) : (data() || []).length === 0 ? (
+        <div class="chart-empty">
+          <p>Brak ukończonych zadań w wybranym okresie</p>
+          <span>Oznacz atomy jako wykonane, aby zobaczyć dzienną dynamikę.</span>
+        </div>
       ) : (
         <Bar data={chartData()} options={chartOptions} width={400} height={250} />
       )}

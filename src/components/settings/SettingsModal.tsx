@@ -1,4 +1,4 @@
-import { type Component, createSignal, createEffect, For, Show, Switch, Match } from 'solid-js';
+import { type Component, createSignal, createEffect, onCleanup, For, Show, Switch, Match } from 'solid-js';
 import { confirmAction } from '../../stores/confirmStore';
 import { invoke } from '@tauri-apps/api/core';
 import {
@@ -29,6 +29,7 @@ import {
 import type { AppSettings } from '../../types/settings';
 import { themeManager, ACCENT_PRESETS } from '../../services/themeManager';
 import { toastStore } from '../../services/toastStore';
+import { shortcuts, resetAllShortcuts } from '../../stores/shortcutStore';
 import {
   pomodoroSoundEnabled,
   pomodoroSoundType,
@@ -253,6 +254,14 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
   createEffect(() => {
     if (props.isOpen) {
       fetchSettings();
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          props.onClose();
+        }
+      };
+      window.addEventListener('keydown', onKeyDown);
+      onCleanup(() => window.removeEventListener('keydown', onKeyDown));
     }
   });
 
@@ -483,12 +492,28 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                         max={300}
                         value={settings()!.general.auto_save_interval_sec}
                         onInput={(e) => {
-                          const val = parseInt(e.currentTarget.value) || 30;
+                          const raw = e.currentTarget.value;
+                          if (raw === '') return;
+                          const val = parseInt(raw, 10);
+                          if (Number.isNaN(val)) return;
                           setSettings((prev) =>
                             prev
                               ? {
                                   ...prev,
                                   general: { ...prev.general, auto_save_interval_sec: val },
+                                }
+                              : null
+                          );
+                        }}
+                        onBlur={(e) => {
+                          const parsed = parseInt(e.currentTarget.value, 10);
+                          const clamped = Number.isNaN(parsed) ? 30 : Math.min(300, Math.max(5, parsed));
+                          e.currentTarget.value = String(clamped);
+                          setSettings((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  general: { ...prev.general, auto_save_interval_sec: clamped },
                                 }
                               : null
                           );
@@ -813,9 +838,24 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
 
                 {/* SKRÓTY KLAWISZOWE */}
                 <Match when={activeSection() === 'shortcuts'}>
-                  <div class="settings-section-title">Wykaz Skrótów Klawiszowych</div>
-                  <div class="settings-section-desc">
-                    Zestawienie domyślnych skrótów klawiaturowych w systemie Noven.
+                  <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px;">
+                    <div>
+                      <div class="settings-section-title">Wykaz Skrótów Klawiszowych</div>
+                      <div class="settings-section-desc" style="margin-bottom: 0;">
+                        Aktualne przypisania skrótów w systemie Noven (zmiany z kreatora skrótów widoczne są na żywo).
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      class="btn btn-secondary"
+                      style="font-size: 12px; white-space: nowrap;"
+                      onClick={() => {
+                        resetAllShortcuts();
+                        toastStore.info('Przywrócono domyślne skróty klawiszowe');
+                      }}
+                    >
+                      Przywróć domyślne
+                    </button>
                   </div>
 
                   <table class="shortcuts-table">
@@ -823,69 +863,23 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                       <tr>
                         <th>Akcja</th>
                         <th>Kombinacja</th>
-                        <th>Kontekst</th>
+                        <th>Kategoria</th>
                       </tr>
                     </thead>
                     <tbody>
+                      <For each={shortcuts()}>
+                        {(sc) => (
+                          <tr>
+                            <td>{sc.label}</td>
+                            <td><kbd>{sc.currentKey}</kbd></td>
+                            <td>{sc.category}</td>
+                          </tr>
+                        )}
+                      </For>
                       <tr>
-                        <td>Command Palette</td>
-                        <td><kbd>Ctrl+K</kbd></td>
-                        <td>Globalny</td>
-                      </tr>
-                      <tr>
-                        <td>Szybkie nowe zadanie</td>
-                        <td><kbd>Ctrl+Shift+N</kbd></td>
-                        <td>Globalny</td>
-                      </tr>
-                      <tr>
-                        <td>Nowy projekt</td>
-                        <td><kbd>Ctrl+N</kbd></td>
-                        <td>Globalny</td>
-                      </tr>
-                      <tr>
-                        <td>Ustawienia</td>
-                        <td><kbd>Ctrl+,</kbd></td>
-                        <td>Globalny</td>
-                      </tr>
-                      <tr>
-                        <td>Widok: Kanban</td>
-                        <td><kbd>Alt+1</kbd></td>
-                        <td>Projekt</td>
-                      </tr>
-                      <tr>
-                        <td>Widok: Notatki</td>
-                        <td><kbd>Alt+2</kbd></td>
-                        <td>Projekt</td>
-                      </tr>
-                      <tr>
-                        <td>Widok: Wykresy</td>
-                        <td><kbd>Alt+3</kbd></td>
-                        <td>Projekt</td>
-                      </tr>
-                      <tr>
-                        <td>Widok: Graf Wiedzy</td>
-                        <td><kbd>Alt+4</kbd></td>
-                        <td>Projekt</td>
-                      </tr>
-                      <tr>
-                        <td>Widok: Sprinty</td>
-                        <td><kbd>Alt+5</kbd></td>
-                        <td>Projekt</td>
-                      </tr>
-                      <tr>
-                        <td>Zapisz notatkę</td>
-                        <td><kbd>Ctrl+S</kbd></td>
-                        <td>Edytor</td>
-                      </tr>
-                      <tr>
-                        <td>Przełącz podgląd</td>
-                        <td><kbd>Ctrl+P</kbd></td>
-                        <td>Edytor</td>
-                      </tr>
-                      <tr>
-                        <td>Zamknij okno / modal</td>
+                        <td>Zamknij aktywne okno / modal</td>
                         <td><kbd>Esc</kbd></td>
-                        <td>Globalny</td>
+                        <td>Systemowe</td>
                       </tr>
                     </tbody>
                   </table>
@@ -1371,7 +1365,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                     {/* Przycisk Testu Połączenia */}
                     <div style="margin-top: 18px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;">
                       <div style={{ 'font-size': '12px', color: 'var(--text-muted)' }}>
-                        Test weryfikuje gniazdo HTTP, streaming SSE oraz odpowiedź modelu
+                        Test weryfikuje połączenie HTTP z lokalnym serwerem AI oraz odpowiedź modelu
                       </div>
                       <button
                         type="button"
@@ -1420,7 +1414,23 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                   </div>
 
                   <div style="padding: 16px; background-color: var(--bg-primary); border-radius: var(--radius-md); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px;">
-                    <div style="font-weight: 700; font-size: 16px; color: var(--accent);">Noven v1.0 Desktop</div>
+                    <div style="font-weight: 700; font-size: 16px; color: var(--accent);">Noven Open Beta v0.9.0 Desktop</div>
+                    <div style="margin-top: 10px; font-size: 12px; line-height: 1.55; color: var(--text-secondary);">
+                      <div><strong>Autor bazowy:</strong> Damian (ItlumNaimad) • Oficjalne wydania: <strong>GitHub Releases</strong></div>
+                      <div style="margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,0.03); border: 1px solid var(--border);">
+                        <strong>Licencja (Noven Non-Commercial Source-Available v1.0):</strong><br />
+                        • Wyłącznie do użytku osobistego i niekomercyjnego (zakaz zarabiania i komercjalizacji).<br />
+                        • Modyfikacje dozwolone wyłącznie z wyraźnym oznaczeniem autora bazowego (Damian / ItlumNaimad).<br />
+                        • Zakaz redystrybucji aplikacji oraz instalatorów w innych miejscach / mirrorach.<br />
+                        • Zakaz podszywania się pod autorstwo oryginalnej aplikacji (szczegóły w pliku <code>LICENSE</code>).
+                      </div>
+                      <div style="margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(99,102,241,0.08); border: 1px solid rgba(99,102,241,0.25);">
+                        <strong>Narzędzia dla Agentów AI i CLI:</strong><br />
+                        • <strong>Noven MCP Server v2.1.0</strong> (49 narzędzi, 3 zasoby): <code>mcp-server/index.js</code> (instalacja: <code>node mcp-server/setup-clients.js</code>)<br />
+                        • <strong>Skill NovenText (.nvt):</strong> <code>.agents/skills/noven-text/SKILL.md</code> lub zasób MCP <code>noven://nvt-syntax</code><br />
+                        • Pełny przewodnik: <code>docs/AI_AGENTS_AND_MCP.md</code>
+                      </div>
+                    </div>
                     <div style="color: var(--text-secondary); font-size: 13px;">
                       Format NovumText (.nvt) | Silnik SQLite | Rust Backend | SolidJS Frontend | Tauri v2
                     </div>

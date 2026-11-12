@@ -1,6 +1,7 @@
-import { type Component, createSignal, createEffect, For, Show, createMemo } from 'solid-js';
+import { type Component, createSignal, createEffect, onMount, onCleanup, For, Show, createMemo } from 'solid-js';
 import { confirmAction } from '../../stores/confirmStore';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import {
   FilePlus,
   FolderPlus,
@@ -18,19 +19,9 @@ import {
 import { NoteSplitView } from './NoteSplitView';
 import { NovenLiteModal } from '../novenlite/NovenLiteModal';
 import { toastStore } from '../../services/toastStore';
+import type { Note } from '../../types/kanban';
+export type { Note } from '../../types/kanban';
 import '../../styles/foldertree.css';
-
-export interface Note {
-  id: string;
-  project_id: string;
-  title: string;
-  content: string;
-  content_hash: string;
-  created_at: string;
-  updated_at: string;
-  folder?: string | null;
-  file_path?: string | null;
-}
 
 interface NotesDashboardProps {
   projectId: string;
@@ -105,6 +96,28 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
     }
   });
 
+  onMount(() => {
+    let unlistenCreated: (() => void) | undefined;
+    let unlistenUpdated: (() => void) | undefined;
+
+    listen<any>('note-created', (e) => {
+      if (e.payload?.project_id === props.projectId) {
+        loadNotes();
+      }
+    }).then((u) => { unlistenCreated = u; }).catch(() => {});
+
+    listen<any>('note-updated', (e) => {
+      if (e.payload?.project_id === props.projectId) {
+        loadNotes();
+      }
+    }).then((u) => { unlistenUpdated = u; }).catch(() => {});
+
+    onCleanup(() => {
+      unlistenCreated?.();
+      unlistenUpdated?.();
+    });
+  });
+
   // Wszystkie foldery (z notatek + utworzone przez użytkownika)
   const allFolders = createMemo(() => {
     const fromNotes = noteList()
@@ -146,7 +159,7 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
       const newNote = await invoke<Note>('create_note', {
         projectId: props.projectId,
         title: f ? `Nowa Notatka (${f})` : 'Nowa Notatka',
-        content: `# Nowa Notatka\\n\\n`,
+        content: '# Nowa Notatka\n\n',
         folder: f || null,
       });
       setNoteList((prev) => [newNote, ...prev]);
@@ -291,10 +304,12 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
     if (!(await confirmAction({ title: 'Usuń notatkę', message: `Czy na pewno chcesz usunąć notatkę "${title}"?`, confirmLabel: 'Usuń', variant: 'danger' }))) return;
     try {
       await invoke('delete_note', { noteId });
-      setNoteList((prev) => prev.filter((n) => n.id !== noteId));
+      const updated = noteList().filter((n) => n.id !== noteId);
+      setNoteList(updated);
       if (activeNoteId() === noteId) {
-        const remaining = noteList().filter((n) => n.id !== noteId);
-        setActiveNoteId(remaining.length > 0 ? remaining[0].id : null);
+        const nextId = updated.length > 0 ? updated[0].id : null;
+        setActiveNoteId(nextId);
+        props.onSelectNote?.(nextId);
       }
       toastStore.info(`Usunięto notatkę "${title}"`);
     } catch (err) {
@@ -683,6 +698,7 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
               Wybierz folder docelowy:
             </div>
             <select
+              value={noteList().find((n) => n.id === movingNoteId())?.folder || ''}
               style={{
                 background: '#0d0d12',
                 border: '1px solid rgba(255,255,255,0.12)',

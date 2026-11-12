@@ -300,8 +300,10 @@ export const WeeklyPlannerView: Component<WeeklyPlannerViewProps> = (props) => {
         }
       >
         <div class="timetable-wrapper">
-          {/* Nagłówek dni + Pasek całodniowy / wielodniowy & atomy */}
-          <div class="timetable-header-row">
+          {/* Wspólny kontener scrollowania utrzymuje równe kolumny nagłówka i godzin */}
+          <div class="timetable-scroll-body">
+            {/* Nagłówek dni + Pasek całodniowy / wielodniowy & atomy */}
+            <div class="timetable-header-row">
             <div class="timetable-gutter-head">
               <Clock size={12} color="#64748b" />
               <span>Godz.</span>
@@ -418,7 +420,6 @@ export const WeeklyPlannerView: Component<WeeklyPlannerViewProps> = (props) => {
           </div>
 
           {/* Siatka godzinowa (puste miejsca zostają puste, bloki czasowe zamalowane proporcjonalnie) */}
-          <div class="timetable-scroll-body">
             <div class="timetable-grid-inner" style={{ height: `${gridTotalHeightPx()}px` }}>
               {/* Oś godzin po lewej */}
               <div class="timetable-time-axis">

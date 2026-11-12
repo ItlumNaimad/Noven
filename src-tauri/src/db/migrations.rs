@@ -480,6 +480,45 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         )?;
     }
 
+    if current_version < 13 {
+        apply_migration(
+            conn,
+            13,
+            "
+            -- Historia konwersacji Novus AI (persystencja wątków i wiadomości w SQLite)
+            CREATE TABLE IF NOT EXISTS novus_conversations (
+                id TEXT PRIMARY KEY,
+                project_id TEXT,
+                title TEXT NOT NULL,
+                spectrum_mode TEXT NOT NULL DEFAULT 'all',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS novus_messages (
+                id TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system')),
+                content TEXT NOT NULL,
+                problems_json TEXT NOT NULL DEFAULT '[]',
+                related_notes_json TEXT NOT NULL DEFAULT '[]',
+                related_tasks_json TEXT NOT NULL DEFAULT '[]',
+                suggested_tasks_json TEXT NOT NULL DEFAULT '[]',
+                spectrum_mode TEXT,
+                model_name TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (conversation_id) REFERENCES novus_conversations(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_novus_conversations_project_updated
+                ON novus_conversations(project_id, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_novus_messages_conversation_created
+                ON novus_messages(conversation_id, created_at ASC);
+            "
+        )?;
+    }
+
     Ok(())
 }
 
@@ -500,7 +539,7 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(version, 12);
+        assert_eq!(version, 13);
     }
 
     #[test]
@@ -549,7 +588,7 @@ mod tests {
         run_migrations(&mut conn).unwrap();
 
         // Próba migracji z błędem w SQL
-        let res = apply_migration(&mut conn, 13,
+        let res = apply_migration(&mut conn, 14,
             "
             CREATE TABLE test_partial (id TEXT PRIMARY KEY);
             THIS_IS_INVALID_SQL_THAT_FAILS;
@@ -557,7 +596,7 @@ mod tests {
         );
         assert!(res.is_err());
 
-        // Wersja 13 nie powinna zostać zarejestrowana (stan bazy pozostaje na v12)
+        // Wersja 14 nie powinna zostać zarejestrowana (stan bazy pozostaje na v13)
         let version: i32 = conn
             .query_row(
                 "SELECT COALESCE(MAX(version), 0) FROM schema_version",
@@ -565,7 +604,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 12);
+        assert_eq!(version, 13);
 
         // Tabela test_partial nie powinna istnieć w bazie (wycofana przez rollback transakcji)
         let table_exists: bool = conn

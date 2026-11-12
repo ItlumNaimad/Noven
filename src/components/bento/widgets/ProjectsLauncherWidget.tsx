@@ -122,7 +122,7 @@ export const ProjectsLauncherWidget: Component<ProjectsLauncherWidgetProps> = (p
                 >
                   <div class="bento-flex-between">
                     <span style={{ 'font-size': '10px', 'font-family': 'monospace', color: '#38bdf8' }}>
-                      PRJ-0{idx() + 1}
+                      PRJ-{String(idx() + 1).padStart(2, '0')}
                     </span>
                     <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
                       <Show when={props.onEditProject}>
@@ -202,15 +202,15 @@ export const ProjectsLauncherWidget: Component<ProjectsLauncherWidgetProps> = (p
                     </p>
                   </div>
 
-                  <div class="bento-progress-track" style={{ 'margin-top': '4px', height: '5px' }}>
-                    <div
-                      class="bento-progress-fill"
-                      style={{
-                        width: `${55 + ((idx() * 15) % 40)}%`,
-                        background: proj.color || '#6366f1',
-                      }}
-                    />
-                  </div>
+                  <div
+                    style={{
+                      'margin-top': '4px',
+                      height: '3px',
+                      width: '100%',
+                      'border-radius': '999px',
+                      background: `linear-gradient(90deg, ${proj.color || '#6366f1'} 0%, rgba(255,255,255,0.06) 100%)`,
+                    }}
+                  />
                 </div>
               )}
             </For>

@@ -14,6 +14,7 @@ import {
 import type { Task } from '../../types/kanban';
 import type { CockpitProjectSummary } from '../../types/cockpit';
 import { GitHubBadge } from '../github/GitHubBadge';
+import { formatLocalDateISO } from '../../utils/dateLocal';
 
 interface TodayTasksSectionProps {
   tasks: Task[];
@@ -65,7 +66,7 @@ export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
   const handlePostponeTomorrow = (taskId: string) => {
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
-    const dateStr = tomorrow.toISOString().split('T')[0];
+    const dateStr = formatLocalDateISO(tomorrow);
     props.onScheduleTask(taskId, dateStr);
   };
 

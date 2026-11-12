@@ -51,6 +51,20 @@ export const AppShell: Component = () => {
   const [isSlashCommandsModalOpen, setIsSlashCommandsModalOpen] = createSignal(false);
   const [editingProject, setEditingProject] = createSignal<Project | null>(null);
   const [selectedNoteId, setSelectedNoteId] = createSignal<string | null>(null);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = createSignal(false);
+
+  const selectProject = (id: string | null) => {
+    setIsGlobalNovus(false);
+    setSelectedNoteId(null);
+    setActiveProjectId(id);
+  };
+
+  const navigateProjectTab = (tab: string) => {
+    if (['kanban', 'table', 'timeline'].includes(tab)) {
+      setTaskSubView(tab as 'kanban' | 'table' | 'timeline');
+    }
+    setActiveTab(tab);
+  };
 
   const fetchProjects = async () => {
     try {
@@ -104,9 +118,16 @@ export const AppShell: Component = () => {
       return;
     }
 
+    if (matchesShortcut(e, 'toggle_sidebar')) {
+      e.preventDefault();
+      setIsSidebarCollapsed((prev) => !prev);
+      return;
+    }
+
     if (matchesShortcut(e, 'nav_home')) {
       e.preventDefault();
-      setActiveProjectId(null);
+      selectProject(null);
+      setActiveMainView('home');
       return;
     }
 
@@ -139,7 +160,7 @@ export const AppShell: Component = () => {
       }
       if (matchesShortcut(e, 'nav_table')) {
         e.preventDefault();
-        setActiveTab('table');
+        navigateProjectTab('table');
         return;
       }
     }
@@ -179,36 +200,35 @@ export const AppShell: Component = () => {
 
   return (
     <div class="app-shell">
-      <Sidebar 
-        projects={projects()} 
-        activeProjectId={activeProjectId()} 
-        activeMainView={activeMainView()}
-        onOpenHome={() => {
-          setIsGlobalNovus(false);
-          setActiveProjectId(null);
-          setActiveMainView('home');
-        }}
-        onOpenCockpit={() => {
-          setIsGlobalNovus(false);
-          setActiveProjectId(null);
-          setActiveMainView('cockpit');
-        }}
-        onProjectSelect={(id) => {
-          setIsGlobalNovus(false);
-          setActiveProjectId(id ? id : null);
-        }}
-        onAddProject={handleAddProject}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        onOpenTeam={() => setIsTeamModalOpen(true)}
-        onOpenNovenLite={() => setIsNovenLiteOpen(true)}
-        onOpenNovus={() => {
-          if (activeProjectId()) {
-            setActiveTab('novus');
-          } else {
-            setIsGlobalNovus(true);
-          }
-        }}
-      />
+      {!isSidebarCollapsed() && (
+        <Sidebar 
+          projects={projects()} 
+          activeProjectId={activeProjectId()} 
+          activeMainView={activeMainView()}
+          onOpenHome={() => {
+            selectProject(null);
+            setActiveMainView('home');
+          }}
+          onOpenCockpit={() => {
+            selectProject(null);
+            setActiveMainView('cockpit');
+          }}
+          onProjectSelect={(id) => {
+            selectProject(id ? id : null);
+          }}
+          onAddProject={handleAddProject}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenTeam={() => setIsTeamModalOpen(true)}
+          onOpenNovenLite={() => setIsNovenLiteOpen(true)}
+          onOpenNovus={() => {
+            if (activeProjectId()) {
+              setActiveTab('novus');
+            } else {
+              setIsGlobalNovus(true);
+            }
+          }}
+        />
+      )}
       
       <main class="main-area">
         {activeProjectId() ? (
@@ -238,7 +258,7 @@ export const AppShell: Component = () => {
             <div class="content-area">
               <Switch>
                 <Match when={activeTab() === 'kanban'}>
-                  <KanbanBoard projectId={activeProjectId()!} />
+                  <KanbanBoard projectId={activeProjectId()!} projectName={activeProject()?.name} />
                 </Match>
                 <Match when={activeTab() === 'table'}>
                   <TaskTableView projectId={activeProjectId()!} />
@@ -280,14 +300,16 @@ export const AppShell: Component = () => {
                   <NovusDashboard
                     projectId={activeProjectId()!}
                     projects={projects()}
-                    onOpenNote={(noteId) => {
+                    onOpenNote={(noteId, noteProjId) => {
+                      if (noteProjId && noteProjId !== activeProjectId()) {
+                        selectProject(noteProjId);
+                      }
                       setSelectedNoteId(noteId);
                       setActiveTab('notes');
                     }}
                     onCreateProject={handleAddProject}
                     onSelectProject={(id) => {
-                      setIsGlobalNovus(false);
-                      setActiveProjectId(id);
+                      selectProject(id);
                     }}
                   />
                 </Match>
@@ -302,11 +324,19 @@ export const AppShell: Component = () => {
           <div class="content-area">
             <NovusDashboard
               projects={projects()}
-              onOpenNote={(_noteId) => {}}
+              onOpenNote={(noteId, noteProjId) => {
+                const targetProj = noteProjId || projects()[0]?.id;
+                if (!targetProj) {
+                  toastStore.info('Brak projektu docelowego do otwarcia notatki');
+                  return;
+                }
+                selectProject(targetProj);
+                setSelectedNoteId(noteId);
+                setActiveTab('notes');
+              }}
               onCreateProject={handleAddProject}
               onSelectProject={(id) => {
-                setIsGlobalNovus(false);
-                setActiveProjectId(id);
+                selectProject(id);
               }}
             />
           </div>
@@ -314,8 +344,7 @@ export const AppShell: Component = () => {
           <div class="content-area">
             <DailyCockpit
               onSelectProject={(id) => {
-                setIsGlobalNovus(false);
-                setActiveProjectId(id);
+                selectProject(id);
               }}
               onOpenQuickTask={() => setIsQuickTaskOpen(true)}
             />
@@ -326,17 +355,14 @@ export const AppShell: Component = () => {
               projects={projects()}
               onNewProject={handleAddProject}
               onSelectProject={(id) => {
-                setIsGlobalNovus(false);
-                setActiveProjectId(id);
+                selectProject(id);
               }}
               onOpenTab={(projectId, tab) => {
-                setIsGlobalNovus(false);
-                setActiveProjectId(projectId);
-                setActiveTab(tab);
+                selectProject(projectId);
+                navigateProjectTab(tab);
               }}
               onOpenNote={(projectId, noteId) => {
-                setIsGlobalNovus(false);
-                setActiveProjectId(projectId);
+                selectProject(projectId);
                 setSelectedNoteId(noteId);
                 setActiveTab('notes');
               }}
@@ -397,13 +423,31 @@ export const AppShell: Component = () => {
         projects={projects()}
         activeProjectId={activeProjectId()}
         onClose={() => setIsCommandPaletteOpen(false)}
-        onSelectProject={(id) => setActiveProjectId(id)}
+        onSelectProject={(id) => selectProject(id)}
         onNavigateTab={(tab) => {
           if (tab === 'novus' && !activeProjectId()) {
             setIsGlobalNovus(true);
-          } else {
-            setActiveTab(tab);
+            return;
           }
+          if (!activeProjectId()) {
+            toastStore.info('Wybierz najpierw projekt, aby otworzyć ten widok');
+            return;
+          }
+          navigateProjectTab(tab);
+        }}
+        onSelectNote={(noteId) => {
+          if (activeProjectId()) {
+            setSelectedNoteId(noteId);
+            setActiveTab('notes');
+          }
+        }}
+        onOpenCockpit={() => {
+          selectProject(null);
+          setActiveMainView('cockpit');
+        }}
+        onOpenHome={() => {
+          selectProject(null);
+          setActiveMainView('home');
         }}
         onOpenNewProject={() => setIsCreateModalOpen(true)}
         onOpenQuickTask={() => setIsQuickTaskOpen(true)}

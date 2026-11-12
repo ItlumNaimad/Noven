@@ -1,4 +1,4 @@
-import { type Component, createSignal, createEffect, For, Show, onMount } from 'solid-js';
+import { type Component, createSignal, createEffect, createMemo, For, Show, onMount } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import {
   Bot,
@@ -18,10 +18,8 @@ import {
   CheckCircle2,
   Clock,
   Plus,
-  RotateCcw,
   Sparkles,
   ChevronDown,
-  ChevronRight,
   ExternalLink,
   Upload,
   Folder,
@@ -32,19 +30,38 @@ import {
   Paperclip,
   FileUp,
   X,
+  History,
+  MessageSquarePlus,
+  Copy,
+  FilePlus2,
+  BookmarkPlus,
+  Pencil,
+  Trash2,
+  Cpu,
+  Check,
 } from 'lucide-solid';
-import type { Project } from '../../types/kanban';
+import type { Project, Note } from '../../types/kanban';
+import type { AppSettings } from '../../types/settings';
 import { toastStore } from '../../services/toastStore';
+import { confirmAction } from '../../stores/confirmStore';
 import { NovenLiteModal } from '../novenlite/NovenLiteModal';
 import { NovusApplyModal } from './NovusApplyModal';
+import { normalizeMarkdownForNvt, shouldParseAsNvt } from '../../utils/nvtHelpers';
 import {
   novusMessages,
+  novusConversations,
+  activeConversationId,
   addNovusMessage,
-  clearNovusChat,
   isNovusLoading,
   setIsNovusLoading,
-  hasInitialNovusScanned,
-  setHasInitialNovusScanned,
+  isHistoryLoading,
+  lastContextStats,
+  setLastContextStats,
+  loadNovusConversations,
+  selectNovusConversation,
+  startNewNovusThread,
+  renameNovusThread,
+  deleteNovusThread,
   type NovusChatMessage,
   type NovusResponse,
   type NovusSuggestedTask,
@@ -54,7 +71,7 @@ import '../../styles/novus.css';
 interface NovusDashboardProps {
   projectId?: string;
   projects?: Project[];
-  onOpenNote?: (noteId: string) => void;
+  onOpenNote?: (noteId: string, projectId?: string) => void;
   onCreateProject?: () => void;
   onSelectProject?: (projectId: string) => void;
 }
@@ -80,24 +97,11 @@ const NovusBubbleContent: Component<{ content: string; projectId?: string }> = (
       setRenderedHtml('');
       return;
     }
-    const hasNvtOrMd =
-      raw.includes('@') ||
-      raw.includes(':::') ||
-      raw.includes('c{') ||
-      raw.includes('color{') ||
-      raw.includes('|||') ||
-      raw.includes('table{') ||
-      raw.includes('note{') ||
-      raw.includes('warn{') ||
-      raw.includes('error{') ||
-      raw.includes('tip{') ||
-      raw.includes('trace{') ||
-      raw.includes('**') ||
-      raw.includes('#');
 
-    if (hasNvtOrMd) {
+    if (shouldParseAsNvt(raw)) {
+      const normalized = normalizeMarkdownForNvt(raw);
       const pid = props.projectId === 'all' ? undefined : props.projectId;
-      invoke<string>('parse_nvt_content', { content: raw, projectId: pid })
+      invoke<string>('parse_nvt_content', { content: normalized, projectId: pid })
         .then((html) => setRenderedHtml(html))
         .catch(() => setRenderedHtml(''));
     } else {
@@ -125,8 +129,13 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
   const [activeSpectrum, setActiveSpectrum] = createSignal<SpectrumMode>('all');
   const isGemActive = () => activeSpectrum() !== 'all';
   const [isSidebarOpen, setIsSidebarOpen] = createSignal(true);
-  const [isTraceExpanded, setIsTraceExpanded] = createSignal(true);
-  const [activeVaultFolder, setActiveVaultFolder] = createSignal<string>('/Architektura');
+  const [isHistoryOpen, setIsHistoryOpen] = createSignal(true);
+  const [activeVaultFolder, setActiveVaultFolder] = createSignal<string>('Główne (Bez folderu)');
+  const [vaultNotes, setVaultNotes] = createSignal<Note[]>([]);
+  const [aiEngineLabel, setAiEngineLabel] = createSignal<string>('Ładowanie konfiguracji...');
+  const [aiEnabledFlag, setAiEnabledFlag] = createSignal<boolean>(true);
+  const [editingConvId, setEditingConvId] = createSignal<string | null>(null);
+  const [editingConvTitle, setEditingConvTitle] = createSignal<string>('');
   const [droppedPdfName, setDroppedPdfName] = createSignal<string | null>(null);
   const [extractedPdfText, setExtractedPdfText] = createSignal<string | null>(null);
   const [pdfWordCount, setPdfWordCount] = createSignal<number>(0);
@@ -136,6 +145,7 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
   // Modal Wdrażania Atomów i Krystalizacji .NVT
   const [isApplyModalOpen, setIsApplyModalOpen] = createSignal(false);
   const [applyModalMode, setApplyModalMode] = createSignal<'tasks' | 'note'>('tasks');
+  const [applyNoteWriteMode, setApplyNoteWriteMode] = createSignal<'new' | 'append'>('new');
   const [applyTasks, setApplyTasks] = createSignal<NovusSuggestedTask[]>([]);
   const [applyNoteContent, setApplyNoteContent] = createSignal<string>('');
   const [applyNoteTitle, setApplyNoteTitle] = createSignal<string>('');
@@ -191,13 +201,45 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
   const currentSpectrumConfig = () =>
     spectrumOptions.find((s) => s.id === activeSpectrum()) || spectrumOptions[3];
 
+  const refreshVaultNotes = async () => {
+    try {
+      const pid = selectedProjectId();
+      const notes =
+        pid && pid !== 'all'
+          ? await invoke<Note[]>('list_notes', { projectId: pid })
+          : await invoke<Note[]>('list_all_notes', { limit: 60 });
+      setVaultNotes(notes || []);
+    } catch (err) {
+      console.warn('Nie udało się załadować notatek Vault:', err);
+      setVaultNotes([]);
+    }
+  };
+
+  const vaultFolders = createMemo(() => {
+    const groups = new Map<string, Note[]>();
+    for (const note of vaultNotes()) {
+      const folder = note.folder?.trim() || 'Główne (Bez folderu)';
+      const bucket = groups.get(folder) || [];
+      bucket.push(note);
+      groups.set(folder, bucket);
+    }
+    return Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  });
+
+  createEffect(() => {
+    selectedProjectId();
+    refreshVaultNotes();
+  });
+
   const runAnalysis = async (queryText: string) => {
     if (!queryText.trim() || isNovusLoading()) return;
 
+    const mode = activeSpectrum();
     const userMsg: NovusChatMessage = {
       id: `usr-${Date.now()}`,
       role: 'user',
       content: queryText,
+      spectrum_mode: mode,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
@@ -210,6 +252,9 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
       const res = await invoke<NovusResponse>('ai_novus_analyze', {
         query: queryText,
         projectId: pid,
+        conversationId: activeConversationId(),
+        spectrumMode: mode,
+        persist: true,
       });
 
       const assistantMsg: NovusChatMessage = {
@@ -220,19 +265,34 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
         nuts: res.related_notes,
         tasks: res.related_tasks,
         suggested_tasks: res.suggested_tasks,
+        model_used: res.model_used,
+        llm_error: res.llm_error,
+        spectrum_mode: mode,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
 
       addNovusMessage(assistantMsg);
+      if (res.context_stats) {
+        setLastContextStats(res.context_stats);
+      }
+      if (res.conversation_id) {
+        // Zsynchronizuj ID wątku oraz listę historii konwersacji z SQLite
+        await loadNovusConversations(pid || undefined, true);
+        if (activeConversationId() !== res.conversation_id) {
+          await selectNovusConversation(res.conversation_id);
+        }
+      }
     } catch (err) {
       console.error('Błąd analizy Novus:', err);
       const errMsg: NovusChatMessage = {
         id: `err-${Date.now()}`,
         role: 'assistant',
-        content: `⚠️ Wystąpił błąd podczas analizy: ${err}`,
+        content: `Wystąpił błąd podczas analizy: ${err}`,
+        llm_error: String(err),
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       addNovusMessage(errMsg);
+      toastStore.error(`Błąd analizy Novus: ${err}`);
     } finally {
       setIsNovusLoading(false);
     }
@@ -244,11 +304,72 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
     setIsApplyModalOpen(true);
   };
 
-  const handleOpenSaveNoteModal = (content: string, title?: string) => {
+  const handleOpenSaveNoteModal = (
+    content: string,
+    title?: string,
+    writeMode: 'new' | 'append' = 'new'
+  ) => {
     setApplyModalMode('note');
+    setApplyNoteWriteMode(writeMode);
     setApplyNoteContent(content);
-    setApplyNoteTitle(title || `Krystalizacja Novus — ${new Date().toISOString().substring(0, 10)}`);
+    setApplyNoteTitle(
+      title || `Notatka Novus — ${new Date().toLocaleDateString('pl-PL')}`
+    );
     setIsApplyModalOpen(true);
+  };
+
+  const handleSaveConversationToNote = () => {
+    const msgs = novusMessages();
+    if (msgs.length === 0) {
+      toastStore.info('Brak wiadomości w bieżącej rozmowie do zapisania');
+      return;
+    }
+    const activeConv = novusConversations().find((c) => c.id === activeConversationId());
+    const heading = activeConv?.title || 'Rozmowa z Novus AI';
+    const body = msgs
+      .map((m) => {
+        const who = m.role === 'user' ? 'Użytkownik' : `Novus AI${m.model_used ? ` (${m.model_used})` : ''}`;
+        return `## ${who} (${m.timestamp})\n\n${m.content.trim()}`;
+      })
+      .join('\n\n---\n\n');
+    handleOpenSaveNoteModal(`# ${heading}\n\n${body}`, heading, 'new');
+  };
+
+  const handleCopyMessage = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toastStore.success('Skopiowano treść odpowiedzi do schowka');
+    } catch {
+      toastStore.error('Nie udało się skopiować do schowka');
+    }
+  };
+
+  const handleRenameConversationSubmit = async (convId: string) => {
+    const nextTitle = editingConvTitle().trim();
+    setEditingConvId(null);
+    if (!nextTitle) return;
+    try {
+      await renameNovusThread(convId, nextTitle);
+      toastStore.success('Zmieniono tytuł rozmowy');
+    } catch (err) {
+      toastStore.error(`Błąd zmiany nazwy: ${err}`);
+    }
+  };
+
+  const handleDeleteConversation = async (convId: string, title: string) => {
+    const ok = await confirmAction({
+      title: 'Usuń rozmowę Novus',
+      message: `Czy na pewno chcesz usunąć wątek "${title}" wraz z całą jego historią?`,
+      confirmLabel: 'Usuń wątek',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await deleteNovusThread(convId);
+      toastStore.success('Usunięto wątek rozmowy');
+    } catch (err) {
+      toastStore.error(`Nie udało się usunąć wątku: ${err}`);
+    }
   };
 
   const handleSelectSpectrum = (sp: SpectrumConfig) => {
@@ -265,11 +386,7 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
 
     const currentText = inputText().trim();
     if (currentText) {
-      if (isGemActive()) {
-        runAnalysis(`[Spektrum ${currentSpectrumConfig().label}] ${currentText}`);
-      } else {
-        runAnalysis(currentText);
-      }
+      runAnalysis(currentText);
     } else if (isGemActive()) {
       runAnalysis(currentSpectrumConfig().query);
     }
@@ -339,8 +456,9 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
         folder: 'PDF Dokumenty'
       });
       toastStore.success(`Utworzono notatkę NovumText z pliku "${pdfName}" w folderze "PDF Dokumenty"!`);
+      refreshVaultNotes();
       runAnalysis(
-        `Novus, przeanalizuj wyekstrahowany dokument "${pdfName}":\n\n${text.slice(0, 3000)}\n\nWyodrębnij kluczowe ograniczenia i przekształć je bezpośrednio w notatkę NovumText (.nvt) z blokami @callout oraz zaplanuj atomy zadań dla bieżącego sprintu.`
+        `Novus, przeanalizuj wyekstrahowany dokument "${pdfName}":\n\n${text.slice(0, 3000)}\n\nWyodrębnij kluczowe ograniczenia i przekształć je bezpośrednio w notatkę NovumText (.nvt) z blokami note{} oraz zaplanuj atomy zadań dla bieżącego sprintu.`
       );
     } catch (err) {
       toastStore.error(`Błąd konwersji PDF do notatki: ${err}`);
@@ -351,13 +469,23 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
     setIsNovenLiteOpen(true);
   };
 
-  onMount(() => {
-    // Skan powitalny wykonuje się tylko raz na sesję
-    if (!hasInitialNovusScanned() && novusMessages().length === 0) {
-      setHasInitialNovusScanned(true);
-      runAnalysis(
-        'Przegląd stanu projektów, wykrycie blokerów i odnalezienie kluczowych Atomów rozwiązań'
-      );
+  onMount(async () => {
+    try {
+      const cfg = await invoke<AppSettings>('get_app_settings');
+      setAiEnabledFlag(Boolean(cfg.ai?.enabled));
+      if (cfg.ai?.enabled) {
+        setAiEngineLabel(`${cfg.ai.provider || 'ollama'} • ${cfg.ai.model || 'domyślny'}`);
+      } else {
+        setAiEngineLabel('Tryb Heurystyczny (LLM wyłączony)');
+      }
+    } catch {
+      setAiEngineLabel('LLM (sprawdź Ustawienia → AI)');
+    }
+
+    const pid = selectedProjectId() === 'all' ? undefined : selectedProjectId();
+    const list = await loadNovusConversations(pid, true);
+    if (novusMessages().length === 0 && list.length > 0 && !activeConversationId()) {
+      await selectNovusConversation(list[0].id);
     }
   });
 
@@ -376,9 +504,11 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
               Novus AI
               <span class="text-slate-500 font-normal mx-1">—</span>
               <span class="novus-header-title-gradient">
-                Antigravity Multi-Spectrum Intelligence Hub
+                Asystent Projektowy i Bazy Wiedzy
               </span>
-              <span class="novus-quantum-badge">Quantum Core Online</span>
+              <span class="novus-quantum-badge">
+                {aiEnabledFlag() ? 'LLM Ready' : 'Offline Heuristic'}
+              </span>
             </h1>
             <p class="novus-header-sub">
               <span>
@@ -390,9 +520,9 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
                 </strong>
               </span>
               <span>•</span>
-              <span class="text-emerald-400">AST Synchronized</span>
+              <span class="text-emerald-400">SQLite Historia Aktywna</span>
               <span>•</span>
-              <span class="text-slate-400">Zero-Alloc IPC Mode</span>
+              <span class="text-slate-400">{aiEngineLabel()}</span>
             </p>
           </div>
         </div>
@@ -420,19 +550,43 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
           </div>
 
           <button
+            type="button"
+            class={`novus-ctrl-btn toggle ${isHistoryOpen() ? 'active' : ''}`}
+            onClick={() => setIsHistoryOpen(!isHistoryOpen())}
+            title="Pokaż / ukryj panel zapisanych rozmów"
+          >
+            <History size={12} />
+            <span>Historia ({novusConversations().length})</span>
+          </button>
+
+          <button
+            type="button"
             class="novus-ctrl-btn reset"
             onClick={() => {
-              clearNovusChat();
-              toastStore.info('Wyczyszczono historię rozmowy');
+              startNewNovusThread();
+              toastStore.info('Rozpoczęto nowy wątek rozmowy');
             }}
-            title="Wyczyść historię analizy Novusa"
+            title="Rozpocznij nową, czystą rozmowę (poprzednia pozostaje w historii)"
           >
-            <RotateCcw size={12} />
-            <span>Reset</span>
+            <MessageSquarePlus size={12} />
+            <span>Nowy czat</span>
           </button>
+
+          <Show when={novusMessages().length > 0}>
+            <button
+              type="button"
+              class="novus-ctrl-btn"
+              onClick={handleSaveConversationToNote}
+              title="Zapisz całą bieżącą rozmowę jako nową notatkę .nvt"
+            >
+              <FilePlus2 size={12} color="#38bdf8" />
+              <span>Zapisz wątek .nvt</span>
+            </button>
+          </Show>
 
           <Show when={props.onCreateProject}>
             <button
+              type="button"
               class="novus-ctrl-btn primary"
               onClick={props.onCreateProject}
               title="Utwórz nowy projekt"
@@ -443,12 +597,13 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
           </Show>
 
           <button
+            type="button"
             class={`novus-ctrl-btn toggle ${isSidebarOpen() ? 'active' : ''}`}
             onClick={() => setIsSidebarOpen(!isSidebarOpen())}
             title={isSidebarOpen() ? 'Zwiń panel operacyjny' : 'Rozwiń panel operacyjny'}
           >
             <Layers size={13} />
-            <span>Vault & PDF</span>
+            <span>Vault &amp; PDF</span>
           </button>
         </div>
       </header>
@@ -477,9 +632,127 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
         </For>
       </nav>
 
-      {/* ================= PODZIAŁ: CZAT (LEWY) + PANEL OPERACYJNY (PRAWY) ================= */}
+      {/* ================= PODZIAŁ: HISTORIA (LEWY) + CZAT (ŚRODEK) + PANEL OPERACYJNY (PRAWY) ================= */}
       <div class="novus-workspace">
-        {/* LEWA KOLUMNA: STRUMIEŃ CZATU I ROZUMOWANIA */}
+        <Show when={isHistoryOpen()}>
+          <aside class="novus-history-sidebar">
+            <div class="novus-history-header">
+              <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
+                <History size={13} color="#38bdf8" />
+                <span>Historia rozmów</span>
+              </div>
+              <button
+                type="button"
+                class="novus-history-new-btn"
+                onClick={() => startNewNovusThread()}
+                title="Nowa rozmowa"
+              >
+                <Plus size={12} />
+                <span>Nowa</span>
+              </button>
+            </div>
+
+            <div class="novus-history-list">
+              <Show when={isHistoryLoading()}>
+                <div class="novus-history-empty">
+                  <Loader2 size={14} class="animate-spin" />
+                  <span>Wczytywanie wątków...</span>
+                </div>
+              </Show>
+
+              <Show when={!isHistoryLoading() && novusConversations().length === 0}>
+                <div class="novus-history-empty">
+                  <span>Brak zapisanych rozmów. Wyślij pierwszą wiadomość, aby utworzyć wątek w SQLite.</span>
+                </div>
+              </Show>
+
+              <For each={novusConversations()}>
+                {(conv) => (
+                  <div
+                    class={`novus-history-item ${
+                      activeConversationId() === conv.id ? 'active' : ''
+                    }`}
+                    onClick={() => {
+                      if (editingConvId() !== conv.id) {
+                        selectNovusConversation(conv.id);
+                      }
+                    }}
+                  >
+                    <Show
+                      when={editingConvId() === conv.id}
+                      fallback={
+                        <>
+                          <div class="novus-history-item-main">
+                            <div class="novus-history-item-title" title={conv.title}>
+                              {conv.title}
+                            </div>
+                            <div class="novus-history-item-meta">
+                              <span>{conv.message_count} wiad.</span>
+                              <Show when={conv.project_name}>
+                                <span>• {conv.project_name}</span>
+                              </Show>
+                            </div>
+                          </div>
+                          <div
+                            class="novus-history-item-actions"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              class="novus-history-icon-btn"
+                              title="Zmień nazwę wątku"
+                              onClick={() => {
+                                setEditingConvId(conv.id);
+                                setEditingConvTitle(conv.title);
+                              }}
+                            >
+                              <Pencil size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              class="novus-history-icon-btn danger"
+                              title="Usuń wątek"
+                              onClick={() => handleDeleteConversation(conv.id, conv.title)}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        </>
+                      }
+                    >
+                      <div
+                        class="novus-history-rename-row"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="text"
+                          class="novus-history-rename-input"
+                          value={editingConvTitle()}
+                          onInput={(e) => setEditingConvTitle(e.currentTarget.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleRenameConversationSubmit(conv.id);
+                            if (e.key === 'Escape') setEditingConvId(null);
+                          }}
+                          autofocus
+                        />
+                        <button
+                          type="button"
+                          class="novus-history-icon-btn"
+                          onClick={() => handleRenameConversationSubmit(conv.id)}
+                          title="Zapisz"
+                        >
+                          <Check size={12} />
+                        </button>
+                      </div>
+                    </Show>
+                  </div>
+                )}
+              </For>
+            </div>
+          </aside>
+        </Show>
+
+        {/* KOLUMNA CZATU I ROZUMOWANIA */}
         <div class="novus-chat-column">
           {/* Baner aktywnego spektrum */}
           <div class="novus-active-banner">
@@ -491,16 +764,67 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
             </div>
             <div style={{ display: 'flex', 'align-items': 'center', gap: '12px', 'font-size': '10px' }}>
               <span>
-                Wiązania DB: <span style={{ color: '#10b981' }}>Aktywne</span>
+                Kontekst: <span style={{ color: '#10b981' }}>Baza SQLite + Kalendarz</span>
               </span>
               <span>
-                Silnik LLM: <span style={{ color: '#c084fc' }}>DeepSeek / Llama Core</span>
+                Silnik: <span style={{ color: aiEnabledFlag() ? '#c084fc' : '#f59e0b' }}>{aiEngineLabel()}</span>
               </span>
             </div>
           </div>
 
           {/* Wiadomości Czat */}
           <div class="novus-chat-feed">
+            <Show when={novusMessages().length === 0 && !isNovusLoading()}>
+              <div class="novus-welcome-empty">
+                <div class="novus-welcome-icon">
+                  <Bot size={26} color="#38bdf8" />
+                </div>
+                <h3>Gotowy do pracy nad Twoimi projektami</h3>
+                <p>
+                  Zadaj pytanie o zadania, terminy, kalendarz lub notatki <code>.nvt</code>.
+                  Wszystkie wątki zapisują się automatycznie w SQLite i możesz zapisać dowolną odpowiedź do notatki.
+                </p>
+                <div class="novus-welcome-chips">
+                  <button
+                    type="button"
+                    class="novus-welcome-chip"
+                    onClick={() =>
+                      runAnalysis(
+                        'Przeanalizuj aktualne zaległości, najbliższe wydarzenia w kalendarzu oraz zaproponuj plan na dziś.'
+                      )
+                    }
+                  >
+                    <Sparkles size={13} />
+                    <span>Przegląd ryzyk i plan na dziś</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="novus-welcome-chip"
+                    onClick={() =>
+                      runAnalysis(
+                        'Zaproponuj zbiór konkretnych zadań (Atomów) dla bieżącego projektu na podstawie notatek i sprintu.'
+                      )
+                    }
+                  >
+                    <Atom size={13} />
+                    <span>Zaproponuj Atomy zadań</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="novus-welcome-chip"
+                    onClick={() =>
+                      runAnalysis(
+                        'Przygotuj ustrukturyzowaną notatkę NovumText (.nvt) podsumowującą aktualny status i architekturę projektu.'
+                      )
+                    }
+                  >
+                    <Gem size={13} />
+                    <span>Szkic raportu NovumText (.nvt)</span>
+                  </button>
+                </div>
+              </div>
+            </Show>
+
             <For each={novusMessages()}>
               {(msg) => (
                 <div class={`novus-msg-row ${msg.role === 'user' ? 'user' : ''}`}>
@@ -519,56 +843,31 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
 
                   <div class="novus-msg-bubble">
                     <div class="novus-msg-meta">
-                      <span style={{ 'font-weight': 700, color: msg.role === 'user' ? '#c0c1ff' : '#38bdf8' }}>
-                        {msg.role === 'user' ? 'Ty (Architekt Noven)' : 'Novus AI Orchestrator'}
-                      </span>
+                      <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap' }}>
+                        <span style={{ 'font-weight': 700, color: msg.role === 'user' ? '#c0c1ff' : '#38bdf8' }}>
+                          {msg.role === 'user' ? 'Ty (Architekt Noven)' : 'Novus AI'}
+                        </span>
+                        <Show when={msg.role === 'assistant' && msg.model_used}>
+                          <span class="novus-model-pill" title="Model, który wygenerował odpowiedź">
+                            <Cpu size={10} />
+                            <span>{msg.model_used}</span>
+                          </span>
+                        </Show>
+                        <Show when={msg.spectrum_mode && msg.spectrum_mode !== 'all'}>
+                          <span class="novus-spectrum-pill">{msg.spectrum_mode}</span>
+                        </Show>
+                      </div>
                       <span>{msg.timestamp}</span>
                     </div>
 
-                    {/* Ślad Rozumowania AI (Reasoning Trace) dla asystenta */}
-                    <Show when={msg.role === 'assistant'}>
-                      <div class="novus-reasoning-trace">
-                        <div
-                          class="novus-trace-header"
-                          onClick={() => setIsTraceExpanded(!isTraceExpanded())}
-                        >
-                          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
-                            <Show when={isNovusLoading()}>
-                              <Loader2 size={12} class="animate-spin text-cyan-400" />
-                            </Show>
-                            <span>Wielo-spektralny ślad myślenia (AST Trace)</span>
-                            <span class="spectrum-sub-badge" style={{ color: '#38bdf8' }}>
-                              4 fazy
-                            </span>
-                          </div>
-                          <Show
-                            when={isTraceExpanded()}
-                            fallback={<ChevronRight size={13} />}
-                          >
-                            <ChevronDown size={13} />
-                          </Show>
+                    {/* Ostrzeżenie gdy lokalny lub zdalny LLM nie odpowiedział */}
+                    <Show when={msg.role === 'assistant' && msg.llm_error}>
+                      <div class="novus-llm-warning">
+                        <AlertTriangle size={14} color="#fbbf24" style={{ 'flex-shrink': 0 }} />
+                        <div>
+                          <strong>Tryb awaryjny (brak odpowiedzi LLM):</strong>{' '}
+                          <span>{msg.llm_error}</span>
                         </div>
-
-                        <Show when={isTraceExpanded()}>
-                          <div class="novus-trace-steps">
-                            <div>
-                              <span style={{ color: '#10b981' }}>[1. Katalizator Ingestion]</span> Zindeksowano
-                              zależności, schematy pamięci i dokumenty projektu.
-                            </div>
-                            <div>
-                              <span style={{ color: '#38bdf8' }}>[2. Krystalizacja AST]</span> Zmapowano dyrektywy
-                              formatu NovumText (.nvt) z zerową alokacją sterty.
-                            </div>
-                            <div>
-                              <span style={{ color: '#93c5fd' }}>[3. Atomy Decomp]</span> Wyodrębniono zadania
-                              robocze i powiązania kanbanu.
-                            </div>
-                            <div>
-                              <span style={{ color: '#fbbf24' }}>[4. Iskra Focus Check]</span> Zweryfikowano
-                              obciążenie bieżącego sprintu.
-                            </div>
-                          </div>
-                        </Show>
                       </div>
                     </Show>
 
@@ -685,7 +984,12 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
                           {(atom) => (
                             <div
                               class="novus-nut-card"
-                              onClick={() => props.onOpenNote?.(atom.id)}
+                              onClick={() => {
+                                const matchingProj = (props.projects || []).find(
+                                  (p) => p.name === atom.project_name
+                                );
+                                props.onOpenNote?.(atom.id, matchingProj?.id);
+                              }}
                               title="Kliknij, aby otworzyć tę notatkę w edytorze"
                             >
                               <div class="novus-nut-header">
@@ -781,8 +1085,8 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
 
                         <div
                           class="novus-action-card"
-                          onClick={() => handleOpenSaveNoteModal(msg.content)}
-                          title="Zapisz ten raport i specyfikację jako dokument NovumText (.nvt)"
+                          onClick={() => handleOpenSaveNoteModal(msg.content, undefined, 'new')}
+                          title="Zapisz ten raport i specyfikację jako nowy dokument NovumText (.nvt)"
                         >
                           <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
                             <div
@@ -801,10 +1105,10 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
                             </div>
                             <div>
                               <div style={{ 'font-size': '11px', 'font-weight': 600, color: '#ffffff' }}>
-                                Stwórz dokument w Krystalizacji
+                                Stwórz lub dopisz dokument .nvt
                               </div>
                               <div style={{ 'font-size': '10px', color: '#94a3b8', 'font-family': 'monospace' }}>
-                                Zapisz w /Architektura (.nvt)
+                                Zapisz odpowiedź w bazie wiedzy
                               </div>
                             </div>
                           </div>
@@ -826,11 +1130,29 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
                         <button
                           type="button"
                           class="novus-dock-btn gem-btn"
-                          onClick={() => handleOpenSaveNoteModal(msg.content)}
-                          title="Zapisz ten raport/analizę jako aktywną notatkę .nvt"
+                          onClick={() => handleOpenSaveNoteModal(msg.content, undefined, 'new')}
+                          title="Zapisz tę odpowiedź jako nową notatkę .nvt"
                         >
-                          <Gem size={13} />
-                          <span>Zapisz do folderu .nvt</span>
+                          <FilePlus2 size={13} />
+                          <span>Zapisz jako notatkę .nvt</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="novus-dock-btn gem-btn"
+                          onClick={() => handleOpenSaveNoteModal(msg.content, undefined, 'append')}
+                          title="Dopisz tę odpowiedź na końcu istniejącej notatki .nvt"
+                        >
+                          <BookmarkPlus size={13} />
+                          <span>Dopisz do notatki</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="novus-dock-btn"
+                          onClick={() => handleCopyMessage(msg.content)}
+                          title="Kopiuj surową treść odpowiedzi"
+                        >
+                          <Copy size={13} />
+                          <span>Kopiuj</span>
                         </button>
                       </div>
                     </Show>
@@ -1149,57 +1471,68 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
               <div class="novus-ops-title">
                 <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
                   <FolderOpen size={14} color="#38bdf8" />
-                  <span>Hierarchical Document Vault</span>
+                  <span>Baza Wiedzy (.NVT Vault)</span>
                 </div>
                 <span class="spectrum-sub-badge" style={{ color: '#38bdf8' }}>
-                  .NVT Tree
+                  {vaultNotes().length} notatek
                 </span>
               </div>
 
               <div class="novus-vault-tree">
-                <div
-                  class={`novus-folder-item ${activeVaultFolder() === '/Wymagania' ? 'active' : ''}`}
-                  onClick={() => setActiveVaultFolder('/Wymagania')}
+                <Show
+                  when={vaultFolders().length > 0}
+                  fallback={
+                    <div style={{ 'font-size': '11px', color: '#64748b', padding: '6px 4px' }}>
+                      Brak notatek w bieżącym zakresie. Użyj „Zapisz jako notatkę .nvt” pod dowolną odpowiedzią.
+                    </div>
+                  }
                 >
-                  <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
-                    <Folder size={12} color="#fbbf24" />
-                    <span>/Wymagania</span>
-                  </div>
-                  <span class="spectrum-sub-badge">3</span>
-                </div>
-
-                <div
-                  class={`novus-folder-item ${activeVaultFolder() === '/Architektura' ? 'active' : ''}`}
-                  onClick={() => setActiveVaultFolder('/Architektura')}
-                >
-                  <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
-                    <FolderOpen size={12} color="#38bdf8" />
-                    <span>/Architektura</span>
-                  </div>
-                  <span class="spectrum-sub-badge">6</span>
-                </div>
-
-                <div
-                  class={`novus-folder-item ${activeVaultFolder() === '/Notatki ze spotkań' ? 'active' : ''}`}
-                  onClick={() => setActiveVaultFolder('/Notatki ze spotkań')}
-                >
-                  <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
-                    <Folder size={12} color="#94a3b8" />
-                    <span>/Notatki ze spotkań</span>
-                  </div>
-                  <span class="spectrum-sub-badge">12</span>
-                </div>
-
-                <div
-                  class={`novus-folder-item ${activeVaultFolder() === '/Importy PDF' ? 'active' : ''}`}
-                  onClick={() => setActiveVaultFolder('/Importy PDF')}
-                >
-                  <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
-                    <Folder size={12} color="#10b981" />
-                    <span>/Importy PDF</span>
-                  </div>
-                  <span class="spectrum-sub-badge">4</span>
-                </div>
+                  <For each={vaultFolders()}>
+                    {([folderName, notes]) => {
+                      const isOpen = () => activeVaultFolder() === folderName;
+                      return (
+                        <div>
+                          <div
+                            class={`novus-folder-item ${isOpen() ? 'active' : ''}`}
+                            onClick={() =>
+                              setActiveVaultFolder(isOpen() ? '' : folderName)
+                            }
+                          >
+                            <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', overflow: 'hidden' }}>
+                              <Show
+                                when={isOpen()}
+                                fallback={<Folder size={12} color="#94a3b8" />}
+                              >
+                                <FolderOpen size={12} color="#38bdf8" />
+                              </Show>
+                              <span style={{ overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+                                {folderName}
+                              </span>
+                            </div>
+                            <span class="spectrum-sub-badge">{notes.length}</span>
+                          </div>
+                          <Show when={isOpen()}>
+                            <div class="novus-vault-note-list">
+                              <For each={notes.slice(0, 12)}>
+                                {(note) => (
+                                  <button
+                                    type="button"
+                                    class="novus-vault-note-link"
+                                    onClick={() => props.onOpenNote?.(note.id, note.project_id)}
+                                    title={`Otwórz notatkę: ${note.title}`}
+                                  >
+                                    <FileText size={11} color="#64748b" style={{ 'flex-shrink': 0 }} />
+                                    <span>{note.title}</span>
+                                  </button>
+                                )}
+                              </For>
+                            </div>
+                          </Show>
+                        </div>
+                      );
+                    }}
+                  </For>
+                </Show>
               </div>
             </div>
 
@@ -1226,21 +1559,9 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
                     Noven Lite Reader
                   </div>
                   <div style={{ 'font-size': '10px', color: '#94a3b8', 'margin-top': '2px', 'line-height': 1.35 }}>
-                    Lekki, zero-overhead czytnik i edytor Markdown &amp; NovumText (.nvt).
+                    Skupiony czytnik i edytor Markdown &amp; NovumText (.nvt) w pamięci.
                   </div>
                 </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: '4px', 'font-size': '9px', 'font-family': 'monospace', color: '#cbd5e1' }}>
-                <span style={{ padding: '2px 5px', background: 'rgba(0,0,0,0.3)', 'border-radius': '4px' }}>
-                  ⚡ 12MB RAM
-                </span>
-                <span style={{ padding: '2px 5px', background: 'rgba(0,0,0,0.3)', 'border-radius': '4px' }}>
-                  📝 Live AST
-                </span>
-                <span style={{ padding: '2px 5px', background: 'rgba(0,0,0,0.3)', 'border-radius': '4px' }}>
-                  🔒 Offline
-                </span>
               </div>
 
               <button class="novus-lite-btn" onClick={handleLaunchNovenLite}>
@@ -1249,10 +1570,10 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
               </button>
             </div>
 
-            {/* SEKCJA 4: TELEMETRIA SPEKTRUM */}
+            {/* SEKCJA 4: RZECZYWISTA TELEMETRIA KONTEKSTU */}
             <div class="novus-ops-section">
               <div class="novus-ops-title">
-                <span>Telemetria Spektrum</span>
+                <span>Kontekst Pracy Novusa</span>
                 <span style={{ color: currentSpectrumConfig().color }}>
                   {currentSpectrumConfig().label}
                 </span>
@@ -1260,28 +1581,42 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
 
               <div class="novus-telemetry-grid">
                 <div class="novus-telemetry-cell">
-                  <div class="novus-telemetry-label">AST Parsed Tokens</div>
-                  <div class="novus-telemetry-val">2,842</div>
+                  <div class="novus-telemetry-label">Otwarte Atomy</div>
+                  <div class="novus-telemetry-val">
+                    {lastContextStats() ? lastContextStats()!.open_tasks_count : '—'}
+                    <Show when={lastContextStats() && lastContextStats()!.overdue_tasks_count > 0}>
+                      <span style={{ 'font-size': '10px', color: '#f87171', 'margin-left': '4px' }}>
+                        ({lastContextStats()!.overdue_tasks_count} zaleg.)
+                      </span>
+                    </Show>
+                  </div>
                 </div>
                 <div class="novus-telemetry-cell">
-                  <div class="novus-telemetry-label">Zsynchronizowane Atomy</div>
+                  <div class="novus-telemetry-label">Zadania na dziś</div>
                   <div class="novus-telemetry-val" style={{ color: '#93c5fd' }}>
-                    18 / 22
+                    {lastContextStats() ? lastContextStats()!.today_tasks_count : '—'}
                   </div>
                 </div>
                 <div class="novus-telemetry-cell">
-                  <div class="novus-telemetry-label">Współczynnik AI</div>
+                  <div class="novus-telemetry-label">Notatki w Vault</div>
                   <div class="novus-telemetry-val" style={{ color: '#c084fc' }}>
-                    41.8%
+                    {lastContextStats() ? lastContextStats()!.notes_count : vaultNotes().length}
                   </div>
                 </div>
                 <div class="novus-telemetry-cell">
-                  <div class="novus-telemetry-label">Pamięć WASM</div>
+                  <div class="novus-telemetry-label">Wydarzenia (14d)</div>
                   <div class="novus-telemetry-val" style={{ color: '#10b981' }}>
-                    14.2 MB
+                    {lastContextStats() ? lastContextStats()!.upcoming_events_count : '—'}
                   </div>
                 </div>
               </div>
+
+              <Show when={lastContextStats()?.active_sprint_name}>
+                <div class="novus-sprint-chip">
+                  <Flame size={12} color="#fbbf24" />
+                  <span>Aktywny sprint: {lastContextStats()!.active_sprint_name}</span>
+                </div>
+              </Show>
             </div>
           </aside>
         </Show>
@@ -1299,6 +1634,7 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
       <NovusApplyModal
         isOpen={isApplyModalOpen()}
         initialMode={applyModalMode()}
+        initialNoteWriteMode={applyNoteWriteMode()}
         initialTasks={applyTasks()}
         initialNoteContent={applyNoteContent()}
         initialNoteTitle={applyNoteTitle()}
@@ -1307,6 +1643,9 @@ export const NovusDashboard: Component<NovusDashboardProps> = (props) => {
         onClose={() => setIsApplyModalOpen(false)}
         onTasksCreated={() => {
           toastStore.success('Atomy zostały pomyślnie dodane do Twojej tablicy Kanban!');
+        }}
+        onNoteSaved={() => {
+          refreshVaultNotes();
         }}
         onOpenNote={props.onOpenNote}
       />

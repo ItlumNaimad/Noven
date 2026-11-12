@@ -1,6 +1,7 @@
 import { type Component, createSignal, createEffect, onMount, onCleanup } from 'solid-js';
 import { Clock } from 'lucide-solid';
 import { popoutTimerWindow } from '../../stores/timerStore';
+import { parseLocalDate } from '../../utils/dateLocal';
 
 interface SprintTimerProps {
   endDate: string;
@@ -20,13 +21,21 @@ export const SprintTimer: Component<SprintTimerProps> = (props) => {
   });
 
   const calculateTime = () => {
-    const end = new Date(props.endDate).getTime();
+    const parsedEnd = parseLocalDate(props.endDate);
+    let end: number;
+    if (parsedEnd) {
+      parsedEnd.setHours(23, 59, 59, 999);
+      end = parsedEnd.getTime();
+    } else {
+      end = new Date(props.endDate).getTime();
+    }
     const now = Date.now();
     const diff = end - now;
 
     let progress = 0;
     if (props.startDate) {
-      const start = new Date(props.startDate).getTime();
+      const parsedStart = parseLocalDate(props.startDate);
+      const start = parsedStart ? parsedStart.getTime() : new Date(props.startDate).getTime();
       const total = end - start;
       if (total > 0) {
         const elapsed = now - start;

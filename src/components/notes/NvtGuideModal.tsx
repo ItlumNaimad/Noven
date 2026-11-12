@@ -448,13 +448,13 @@ box{}`,
     id: 'card_formatting',
     category: 'formatting',
     title: 'Formatowanie Tekstu & Nagłówki',
-    syntax: '**bold** | //italic// | __underline__ | ~~strike~~',
+    syntax: '*{bold} | _{italic} | __{underline} | ~{strike}',
     badge: 'Typografia',
     description: 'Bogate formatowanie tekstu z obsługą pogrubień, kursywy, podkreśleń, przekreśleń i rozmiarów czcionek.',
     code: `# Nagłówek H1 Główny
 ## Nagłówek H2 Podsekcji
-Tekst **pogrubiony**, //kursywa//, __podkreślony__ oraz ~~przekreślony~~.
-+++Powiększony tekst+++ oraz ---pomniejszony tekst kontekstowy---`,
+Tekst *{pogrubiony}, _{kursywa}, __{podkreślony} oraz ~{przekreślony}.
++++{Powiększony tekst} oraz --{pomniejszony tekst kontekstowy}`,
   },
   {
     id: 'card_image',

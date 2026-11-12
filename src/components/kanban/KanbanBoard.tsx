@@ -16,7 +16,7 @@ import { loadTeamMembers } from '../../stores/teamStore';
 import { draggedTaskId, startDraggingTask, clearDraggingTaskImmediate } from '../../stores/kanbanDragStore';
 import '../../styles/kanban.css';
 
-export const KanbanBoard: Component<{ projectId: string }> = (props) => {
+export const KanbanBoard: Component<{ projectId: string; projectName?: string }> = (props) => {
   const [columns, setColumns] = createSignal<KanbanColumn[]>([]);
   const [tasks, setTasks] = createSignal<Task[]>([]);
   const [editingTask, setEditingTask] = createSignal<Task | null>(null);
@@ -46,6 +46,9 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
 
   createEffect(() => {
     if (props.projectId) {
+      setSearchQuery('');
+      setSelectedPriority('all');
+      setEditingTask(null);
       fetchData();
     }
   });
@@ -53,10 +56,22 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
   onMount(async () => {
     loadTeamMembers();
 
+    let unlistenCreated: (() => void) | undefined;
     let unlistenMoved: (() => void) | undefined;
     let unlistenUpdated: (() => void) | undefined;
+    let unlistenDeleted: (() => void) | undefined;
 
     try {
+      unlistenCreated = await listen('task-created', (event: any) => {
+        const createdTask: any = event.payload?.task || event.payload;
+        if (createdTask && createdTask.project_id === props.projectId) {
+          setTasks((prev) => {
+            if (prev.some((t) => t.id === createdTask.id)) return prev;
+            return [...prev, createdTask];
+          });
+        }
+      });
+
       unlistenMoved = await listen('task-moved', (event: any) => {
         const movedTask: any = event.payload?.task || event.payload;
         if (movedTask && movedTask.project_id === props.projectId) {
@@ -87,13 +102,22 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
           });
         }
       });
+
+      unlistenDeleted = await listen('task-deleted', (event: any) => {
+        const deletedId: string | undefined = typeof event.payload === 'string' ? event.payload : event.payload?.id;
+        if (deletedId) {
+          setTasks((prev) => prev.filter((t) => t.id !== deletedId));
+        }
+      });
     } catch (err) {
       console.error('Failed to attach Kanban live sync listeners:', err);
     }
 
     onCleanup(() => {
+      unlistenCreated?.();
       unlistenMoved?.();
       unlistenUpdated?.();
+      unlistenDeleted?.();
     });
   });
 
@@ -249,7 +273,7 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
       <GitHubProjectModal
         isOpen={isGitHubModalOpen()}
         projectId={props.projectId}
-        projectName={props.projectId}
+        projectName={props.projectName || props.projectId}
         columns={columns()}
         onClose={() => setIsGitHubModalOpen(false)}
         onSyncCompleted={fetchData}

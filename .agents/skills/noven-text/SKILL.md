@@ -1,7 +1,7 @@
 ---
 name: noven-text
 description: >-
-  Kompleksowy podręcznik tworzenia, formatowania i strukturyzowania aktywnych dokumentów w formacie Noven Text / NovumText (.nvt) dla aplikacji Noven. Użyj tego skilla za każdym razem, gdy użytkownik prosi o: pisanie, redagowanie, edycję, generowanie lub naprawę notatek w formacie Noven Text (.nvt), tworzenie dokumentacji technicznej, specyfikacji, planów architektury, list zadań, zaawansowanych tabel ze scalaniem komórek, calloutów, diagramów Mermaid, wyrównania tekstu, obrazów ze skalowaniem oraz aktywnych powiązań z bazą danych (@task{}, burndown{}, progress_bar{}, kanban{}).
+  Kompleksowy podręcznik tworzenia, formatowania i strukturyzowania aktywnych dokumentów w formacie Noven Text / NovumText (.nvt) dla aplikacji Noven. Użyj tego skilla za każdym razem, gdy użytkownik prosi o: pisanie, redagowanie, edycję, generowanie lub naprawę notatek w formacie Noven Text (.nvt), tworzenie dokumentacji technicznej, specyfikacji, planów architektury, list zadań, zaawansowanych tabel ze scalaniem komórek, calloutów, diagramów Mermaid, wyrównania tekstu, obrazów ze skalowaniem oraz aktywnych powiązań z bazą danych (@task{}, @event{}, calendar{}, burndown{}, progress_bar{}, kanban{}).
 ---
 
 # Noven Text (.nvt) / NovumText — Kompletny Podręcznik Autora
@@ -240,6 +240,20 @@ Parametry:
 | **Osadzenie** | `embed{notatka.nvt}` | Transkluzja (osadzenie treści innej notatki) |
 
 ---
+
+### Aktywne Linki Wydarzeń i Widżet Kalendarza (`@event{}` & `calendar{}`)
+
+NovumText łączy dokumentację z bazą kalendarza oraz planem tygodniowym aplikacji Noven (obsługuje wydarzenia jednodniowe, godzinowe, całodniowe oraz wielodniowe):
+
+- **Odwołanie inline do wydarzenia:** `@event{short_id}`, `@event{id="<uuid>"}`, `@event{title="Nazwa wydarzenia"}`, `@event{event="<id_lub_tytul>"}` lub z własnym aliasem wyświetlania `@event{short_id|Konsultacje Projektowe}`.
+  Renderuje interaktywny chip `.nvt-event-chip` z kropką koloru wydarzenia, tytułem, sformatowanym zakresem czasu (np. `2026-11-15 • 10:00–12:00` lub zakresem wielodniowym `→`) oraz lokalizacją.
+- **Aktywny widżet listy wydarzeń (`calendar{}`):**
+  `calendar{from="2026-11-01", to="2026-11-30", days=14, limit=8, project="current", title="Nadchodzący harmonogram"}`
+  Dostępne parametry:
+  - `from`, `to` — zakres dat `YYYY-MM-DD` (domyślnie od dzisiaj przez `days`, gdzie `days` ma zakres `1..90`, domyślnie `14`).
+  - `limit` — maksymalna liczba widocznych wydarzeń (`1..50`, domyślnie `8`).
+  - `project` — `"current"` (domyślnie aktywny projekt), `"all"` lub `"*"` (wszystkie projekty i wydarzenia ogólne) albo dokładne ID projektu.
+  - `title` — nagłówek widżetu kalendarza.
 
 ## 11. Referencyjny Szablon Kompletnej Notatki (.nvt)
 

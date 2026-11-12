@@ -182,7 +182,7 @@ Noven udostępnia lekki serwer MCP w katalogu `mcp-server/index.js`, umożliwiaj
   "mcpServers": {
     "noven": {
       "command": "node",
-      "args": ["C:/Users/naimad/Documents/Noven/mcp-server/index.js"]
+      "args": ["<SCIEZKA_DO_REPO_NOVEN>/mcp-server/index.js"]
     }
   }
 }

@@ -113,7 +113,7 @@ export const InAppTimerWidget: Component<{ sprintId?: string }> = () => {
             position: 'fixed',
             left: `${position().x}px`,
             top: `${position().y}px`,
-            'z-index': 9990,
+            'z-index': 500,
             transition: isDragging ? 'none' : 'box-shadow 0.15s ease',
           }}
         >
@@ -410,7 +410,7 @@ export const InAppTimerWidget: Component<{ sprintId?: string }> = () => {
             position: 'fixed',
             bottom: '24px',
             right: '24px',
-            'z-index': 9990,
+            'z-index': 500,
             background: isPomodoroRunning() ? 'var(--accent, #6366f1)' : 'var(--bg-tertiary, #1e293b)',
             color: '#ffffff',
             border: '1px solid var(--border, #334155)',

@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { CalendarEvent, DailyCockpitData, DaySchedule } from '../types/cockpit';
 import type { Task } from '../types/kanban';
+import { formatLocalDateISO } from '../utils/dateLocal';
 
 export const cockpitService = {
   async getCockpitData(): Promise<DailyCockpitData> {
@@ -47,7 +48,7 @@ export const cockpitService = {
       project_id: event.project_id || null,
       title: event.title || 'Nowe wydarzenie',
       description: event.description || '',
-      event_date: event.event_date || new Date().toISOString().split('T')[0],
+      event_date: event.event_date || formatLocalDateISO(),
       end_date: event.end_date || null,
       event_type: event.event_type || 'event',
       color: event.color || '#6366f1',

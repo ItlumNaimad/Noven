@@ -322,7 +322,7 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
               projects={cockpitData()!.projects}
               onToggleCompleteTask={handleToggleComplete}
               onPostponeTask={handleScheduleTask}
-              onAddTaskForDay={(date) => openNewEventModal(date)}
+              onAddTaskForDay={() => props.onOpenQuickTask?.()}
               onAddEventForDay={(date, time) => openNewEventModal(date, time)}
               onEditEvent={openEditEventModal}
               onNavigateWeek={handleNavigateWeek}

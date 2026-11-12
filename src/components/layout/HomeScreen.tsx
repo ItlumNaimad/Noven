@@ -1,5 +1,6 @@
 import { type Component, createResource, For, Show } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
+import { confirmAction } from '../../stores/confirmStore';
 import {
   Sparkles,
   FolderKanban,
@@ -85,16 +86,13 @@ export const HomeScreen: Component<HomeScreenProps> = (props) => {
 
   const handleDeleteProject = async (e: MouseEvent, proj: Project) => {
     e.stopPropagation();
-    const confirmed = window.prompt(
-      `Aby trwale usunąć projekt "${proj.name}", wpisz jego nazwę:`,
-      ''
-    );
-    if (confirmed !== proj.name) {
-      if (confirmed !== null) {
-        toastStore.info('Anulowano: nazwa nie zgadza się');
-      }
-      return;
-    }
+    const ok = await confirmAction({
+      title: `Usuń projekt "${proj.name}"`,
+      message: `Czy na pewno chcesz trwale usunąć projekt "${proj.name}" wraz ze wszystkimi zadaniami, notatkami, sprintami i kolumnami? Tej operacji nie można cofnąć.`,
+      confirmLabel: 'Usuń projekt',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await invoke('delete_project', { id: proj.id });
       toastStore.success(`Projekt "${proj.name}" został usunięty`);
@@ -162,7 +160,14 @@ export const HomeScreen: Component<HomeScreenProps> = (props) => {
                 ? props.onOpenNote(pid, nid)
                 : props.onSelectProject?.(pid)
             }
-            onNewNote={props.onQuickTask || props.onNewProject}
+            onNewNote={() => {
+              const firstProjId = projectList()[0]?.id;
+              if (firstProjId && props.onOpenTab) {
+                props.onOpenTab(firstProjId, 'notes');
+              } else {
+                props.onNewProject();
+              }
+            }}
           />
         );
       case 'telemetry_prism':
@@ -558,7 +563,7 @@ export const HomeScreen: Component<HomeScreenProps> = (props) => {
                             color: proj.color || '#38bdf8',
                           }}
                         >
-                          0{idx() + 1}
+                          {String(idx() + 1).padStart(2, '0')}
                         </div>
                         <div>
                           <h3 style={{ 'font-size': '15px', 'font-weight': '600', color: '#ffffff', margin: 0 }}>
@@ -645,7 +650,7 @@ export const HomeScreen: Component<HomeScreenProps> = (props) => {
           <span style={{ color: '#475569' }}>|</span>
           <span class="bento-flex-row" style={{ gap: '6px', color: '#34d399' }}>
             <Sparkles style={{ width: '12px', height: '12px' }} />
-            60 FPS
+            Offline Ready
           </span>
         </div>
       </footer>

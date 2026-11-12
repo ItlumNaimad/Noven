@@ -1,4 +1,4 @@
-import { type Component, createSignal, onMount, For } from 'solid-js';
+import { type Component, createSignal, onMount, onCleanup, For } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import type { Task, Priority } from '../../types/kanban';
 import { toastStore } from '../../services/toastStore';
@@ -22,12 +22,21 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
   const [estimatedHours, setEstimatedHours] = createSignal<number | null>(props.task.estimated_hours ?? null);
   const [actualHours, setActualHours] = createSignal<number | null>(props.task.actual_hours ?? null);
   const [isGeneratingAi, setIsGeneratingAi] = createSignal(false);
+  const [isSaving, setIsSaving] = createSignal(false);
 
   onMount(() => {
     loadTeamMembers();
     if (props.task.project_id) {
       loadSprints(props.task.project_id);
     }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        props.onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    onCleanup(() => window.removeEventListener('keydown', onKeyDown));
   });
 
   const handleGenerateSubtasks = async () => {
@@ -62,17 +71,27 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
   };
 
   const handleSave = () => {
-    props.onSave({
-      ...props.task,
-      title: title(),
-      description: description(),
-      priority: priority(),
-      due_date: dueDate() || null,
-      assignee_id: assigneeId() || null,
-      sprint_id: sprintId() || null,
-      estimated_hours: estimatedHours(),
-      actual_hours: actualHours(),
-    });
+    if (isSaving()) return;
+    if (!title().trim()) {
+      toastStore.warning('Wpisz tytuł zadania');
+      return;
+    }
+    setIsSaving(true);
+    try {
+      props.onSave({
+        ...props.task,
+        title: title().trim(),
+        description: description(),
+        priority: priority(),
+        due_date: dueDate() || null,
+        assignee_id: assigneeId() || null,
+        sprint_id: sprintId() || null,
+        estimated_hours: estimatedHours(),
+        actual_hours: actualHours(),
+      });
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const shortId = () => {
@@ -241,7 +260,9 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
         
         <div class="modal-footer">
           <button class="btn btn-secondary" onClick={props.onClose}>Anuluj</button>
-          <button class="btn btn-primary" onClick={handleSave}>Zapisz Zmiany</button>
+          <button class="btn btn-primary" onClick={handleSave} disabled={isSaving() || !title().trim()}>
+            {isSaving() ? 'Zapisywanie...' : 'Zapisz Zmiany'}
+          </button>
         </div>
       </div>
     </div>

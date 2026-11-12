@@ -1,4 +1,4 @@
-import { type Component, createSignal, For, Show } from 'solid-js';
+import { type Component, createSignal, createEffect, onCleanup, For, Show } from 'solid-js';
 import {
   X,
   Plus,
@@ -27,6 +27,18 @@ export const CustomSlashCommandsModal: Component<CustomSlashCommandsModalProps> 
   const [template, setTemplate] = createSignal('');
   const [isAdding, setIsAdding] = createSignal(false);
   const [search, setSearch] = createSignal('');
+
+  createEffect(() => {
+    if (!props.isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        props.onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    onCleanup(() => window.removeEventListener('keydown', onKeyDown));
+  });
 
   const resetForm = () => {
     setTrigger('');

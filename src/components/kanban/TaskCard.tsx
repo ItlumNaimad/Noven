@@ -64,10 +64,20 @@ export const TaskCard: Component<TaskCardProps> = (props) => {
     props.onClick();
   };
 
+  const priorityLabelMap: Record<Priority, string> = {
+    critical: 'Krytyczny',
+    high: 'Wysoki',
+    medium: 'Średni',
+    low: 'Niski',
+    none: 'Brak',
+  };
+
   const handleContextMenu = (e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setContextMenuPos({ x: e.clientX, y: e.clientY });
+    const clampedX = Math.max(8, Math.min(e.clientX, window.innerWidth - 210));
+    const clampedY = Math.max(8, Math.min(e.clientY, window.innerHeight - 290));
+    setContextMenuPos({ x: clampedX, y: clampedY });
   };
 
   const handleCopyId = (e?: MouseEvent) => {
@@ -251,7 +261,7 @@ export const TaskCard: Component<TaskCardProps> = (props) => {
               <span class={`priority-badge priority-${p}`} style={{ 'font-size': '9px', padding: '1px 5px' }}>
                 {p}
               </span>
-              <span>{p}</span>
+              <span>{priorityLabelMap[p]}</span>
               <Show when={props.task.priority === p}>
                 <span style={{ 'margin-left': 'auto', display: 'flex', 'align-items': 'center' }}>
                   <Check size={12} color="#10b981" />

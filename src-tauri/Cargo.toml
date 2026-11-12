@@ -1,10 +1,10 @@
 [package]
 name = "app"
-version = "0.1.0"
-description = "Noven - Personal Knowledge & Project Workspace"
-authors = ["Naimad <naimad@noven.app>"]
-license = ""
-repository = ""
+version = "0.9.0"
+description = "Noven - Personal Knowledge & Project Workspace (Open Beta)"
+authors = ["Damian (ItlumNaimad)"]
+license = "LicenseRef-Noven-NonCommercial-1.0"
+repository = "https://github.com/ItlumNaimad/Noven"
 edition = "2021"
 rust-version = "1.77.2"
 

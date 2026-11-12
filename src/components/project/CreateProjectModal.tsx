@@ -1,4 +1,4 @@
-import { type Component, createSignal, For, Show } from 'solid-js';
+import { type Component, createSignal, createEffect, onCleanup, For, Show } from 'solid-js';
 import { toastStore } from '../../services/toastStore';
 import { Portal } from 'solid-js/web';
 import { invoke } from '@tauri-apps/api/core';
@@ -28,6 +28,19 @@ export const CreateProjectModal: Component<CreateProjectModalProps> = (props) =>
   const [coverImage, setCoverImage] = createSignal(COVER_PRESETS[0].value);
   const [customUrl, setCustomUrl] = createSignal('');
   const [activeTab, setActiveTab] = createSignal<'presets' | 'custom'>('presets');
+  const [isSubmitting, setIsSubmitting] = createSignal(false);
+
+  createEffect(() => {
+    if (!props.isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        props.onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    onCleanup(() => window.removeEventListener('keydown', onKeyDown));
+  });
 
   const handleFileUpload = (e: Event) => {
     const input = e.target as HTMLInputElement;
@@ -59,8 +72,9 @@ export const CreateProjectModal: Component<CreateProjectModalProps> = (props) =>
 
   const handleSubmit = async (e: Event) => {
     e.preventDefault();
-    if (!name().trim()) return;
+    if (!name().trim() || isSubmitting()) return;
 
+    setIsSubmitting(true);
     try {
       const created = await invoke<any>('create_project', {
         name: name().trim(),
@@ -89,6 +103,8 @@ export const CreateProjectModal: Component<CreateProjectModalProps> = (props) =>
     } catch (err) {
       console.error('Failed to create project:', err);
       toastStore.error('Błąd podczas tworzenia projektu');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -296,8 +312,8 @@ export const CreateProjectModal: Component<CreateProjectModalProps> = (props) =>
                 <button type="button" class="btn btn-secondary" onClick={props.onClose}>
                   Anuluj
                 </button>
-                <button type="submit" class="btn btn-primary">
-                  Utwórz projekt
+                <button type="submit" class="btn btn-primary" disabled={isSubmitting() || !name().trim()}>
+                  {isSubmitting() ? 'Tworzenie...' : 'Utwórz projekt'}
                 </button>
               </div>
             </form>

@@ -27,6 +27,11 @@ export const ShortcutSettingsModal: Component<ShortcutSettingsModalProps> = (pro
   const categories = ['Wszystkie', 'Nawigacja', 'Aplikacja', 'Zadania', 'Edytor', 'AI'];
 
   const handleKeyDownDuringRecording = (e: KeyboardEvent) => {
+    if (props.isOpen && e.key === 'Escape' && !recordingActionId()) {
+      e.stopPropagation();
+      props.onClose();
+      return;
+    }
     if (!recordingActionId()) return;
 
     e.preventDefault();

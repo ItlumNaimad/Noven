@@ -10,3 +10,4 @@ pub mod stats;
 pub mod graph;
 pub mod team;
 pub mod calendar;
+pub mod novus;

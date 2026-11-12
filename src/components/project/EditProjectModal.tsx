@@ -1,10 +1,11 @@
-import { type Component, createSignal, createEffect, For, Show } from 'solid-js';
+import { type Component, createSignal, createEffect, onCleanup, For, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { invoke } from '@tauri-apps/api/core';
 import { Settings, FolderOpen, Palette, Image as ImageIcon, Trash2, X } from 'lucide-solid';
 import type { Project } from '../../types/kanban';
 import { COVER_PRESETS } from './CreateProjectModal';
 import { toastStore } from '../../services/toastStore';
+import { confirmAction } from '../../stores/confirmStore';
 import '../../styles/modal.css';
 
 interface EditProjectModalProps {
@@ -24,6 +25,18 @@ export const EditProjectModal: Component<EditProjectModalProps> = (props) => {
   const [activeTab, setActiveTab] = createSignal<'presets' | 'custom'>('presets');
   const [isDeleting, setIsDeleting] = createSignal(false);
   const [isSaving, setIsSaving] = createSignal(false);
+
+  createEffect(() => {
+    if (!props.isOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        props.onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    onCleanup(() => window.removeEventListener('keydown', handleEsc));
+  });
 
   createEffect(() => {
     const p = props.project;
@@ -66,17 +79,15 @@ export const EditProjectModal: Component<EditProjectModalProps> = (props) => {
   };
 
   const handleDelete = async () => {
-    if (!props.project) return;
+    if (!props.project || isDeleting()) return;
     const projName = props.project.name;
-    const confirmName = window.prompt(
-      `UWAGA: Czy na pewno chcesz trwale usunąć projekt "${projName}" wraz ze wszystkimi zadaniami, kolumnami, notatkami i sprintami?\n\nWpisz nazwę projektu "${projName}", aby potwierdzić usunięcie:`
-    );
-    if (confirmName !== projName) {
-      if (confirmName !== null) {
-        toastStore.error('Niepoprawna nazwa projektu — anulowano usuwanie.');
-      }
-      return;
-    }
+    const ok = await confirmAction({
+      title: `Usuń projekt "${projName}"`,
+      message: `UWAGA: Czy na pewno chcesz trwale usunąć projekt "${projName}" wraz ze wszystkimi zadaniami, kolumnami, notatkami i sprintami? Tej operacji nie można cofnąć.`,
+      confirmLabel: 'Usuń projekt trwale',
+      variant: 'danger',
+    });
+    if (!ok) return;
 
     setIsDeleting(true);
     try {

@@ -1,4 +1,4 @@
-import { type Component, createSignal, createEffect, Show } from 'solid-js';
+import { type Component, createSignal, createEffect, onCleanup, Show } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import mermaid from 'mermaid';
 import {
@@ -68,18 +68,37 @@ box{}
   const [wordsCount, setWordsCount] = createSignal(0);
   const [readingTimeMin, setReadingTimeMin] = createSignal(1);
 
+  const [parseMs, setParseMs] = createSignal(0);
+  const [savedNoteId, setSavedNoteId] = createSignal<string | null>(null);
+
+  createEffect(() => {
+    if (!props.isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        props.onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    onCleanup(() => window.removeEventListener('keydown', onKeyDown));
+  });
+
   // Aktualizacja zawartości przy otwarciu
   createEffect(() => {
     if (props.isOpen) {
+      setSavedNoteId(null);
       if (props.initialTitle) setTitle(props.initialTitle);
       if (props.initialContent) setContent(props.initialContent);
     }
   });
 
-  // Renderowanie JIT i telemetria
-  createEffect(async () => {
+  // Renderowanie JIT i telemetria (debounced, tylko gdy modal jest otwarty)
+  createEffect(() => {
+    const isOpen = props.isOpen;
     const raw = content();
-    // Obliczanie statystyk
+    const pid = props.projectId || null;
+
+    // Obliczanie statystyk lokalnych synchronicznie
     const words = raw.trim() ? raw.trim().split(/\s+/).length : 0;
     setWordsCount(words);
     setReadingTimeMin(Math.max(1, Math.ceil(words / 200)));
@@ -90,16 +109,36 @@ box{}
     const tokens = raw.length > 0 ? Math.ceil(raw.length / 4.2) : 0;
     setTokenCount(tokens);
 
-    try {
-      const html = await invoke<string>('parse_nvt_content', {
-        content: raw,
-        projectId: props.projectId || null,
-      });
-      setRenderedHtml(html);
-    } catch {
-      // Fallback
-      setRenderedHtml(`<pre style="white-space: pre-wrap;">${raw}</pre>`);
-    }
+    if (!isOpen) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      const started = performance.now();
+      try {
+        const html = await invoke<string>('parse_nvt_content', {
+          content: raw,
+          projectId: pid,
+        });
+        if (!cancelled) {
+          setRenderedHtml(html);
+          setParseMs(performance.now() - started);
+        }
+      } catch {
+        if (!cancelled) {
+          const escaped = raw
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+          setRenderedHtml(`<pre style="white-space: pre-wrap;">${escaped}</pre>`);
+          setParseMs(performance.now() - started);
+        }
+      }
+    }, 120);
+
+    onCleanup(() => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    });
   });
 
   // Renderowanie diagramów Mermaid w podglądzie
@@ -140,13 +179,24 @@ box{}
       return;
     }
     try {
-      await invoke('create_note', {
-        projectId: props.projectId,
-        title: title(),
-        content: content(),
-        folder: 'Noven Lite',
-      });
-      toastStore.success(`Zapisano notatkę "${title()}" w projekcie!`);
+      const existingId = savedNoteId();
+      if (existingId) {
+        await invoke('update_note', {
+          noteId: existingId,
+          title: title(),
+          content: content(),
+        });
+        toastStore.success(`Zaktualizowano notatkę "${title()}" w projekcie!`);
+      } else {
+        const created = await invoke<{ id: string }>('create_note', {
+          projectId: props.projectId,
+          title: title(),
+          content: content(),
+          folder: 'Noven Lite',
+        });
+        if (created?.id) setSavedNoteId(created.id);
+        toastStore.success(`Zapisano notatkę "${title()}" w projekcie!`);
+      }
       props.onSaveAsNote?.(title(), content());
     } catch (err) {
       toastStore.error(`Błąd zapisu notatki: ${err}`);
@@ -154,12 +204,12 @@ box{}
   };
 
   const handleSendToNovus = () => {
-    const text = `Novus, przeanalizuj poniższy dokument "${title()}" wczytany w Noven Lite:\\n\\n${content()}`;
+    const text = `Novus, przeanalizuj poniższy dokument "${title()}" wczytany w Noven Lite:\n\n${content()}`;
     if (props.onSendToNovus) {
       props.onSendToNovus(text);
       props.onClose();
     } else {
-      toastStore.info('Wysłano dokument do Novusa AI');
+      toastStore.info('Otwórz widok projektu, aby przekazać dokument bezpośrednio do Novusa AI.');
     }
   };
 
@@ -203,7 +253,7 @@ box{}
                   <span>•</span>
                   <span>ok. {readingTimeMin()} min czytania</span>
                   <span>•</span>
-                  <span style={{ color: '#38bdf8' }}>~12MB Footprint</span>
+                  <span style={{ color: '#38bdf8' }}>{content().length.toLocaleString('pl-PL')} znaków</span>
                 </div>
               </div>
             </div>
@@ -376,7 +426,7 @@ box{}
                 style={{ width: viewMode() === 'split' ? '50%' : '100%' }}
               >
                 <article
-                  class={`noven-lite-article font-${fontFamily()} nvt-rendered-content`}
+                  class={`noven-lite-article font-${fontFamily()} preview-content`}
                   style={{ 'font-size': `${fontSize()}px` }}
                   innerHTML={renderedHtml()}
                 />
@@ -393,12 +443,16 @@ box{}
                   </div>
                   <div class="noven-lite-metrics-grid">
                     <div class="noven-lite-metric-box">
-                      <div class="noven-lite-metric-lbl">Pamięć RAM</div>
-                      <div class="noven-lite-metric-val" style={{ color: '#34d399' }}>12.4 MB</div>
+                      <div class="noven-lite-metric-lbl">Rozmiar tekstu</div>
+                      <div class="noven-lite-metric-val" style={{ color: '#34d399' }}>
+                        {content().length.toLocaleString('pl-PL')} zn.
+                      </div>
                     </div>
                     <div class="noven-lite-metric-box">
                       <div class="noven-lite-metric-lbl">JIT Render</div>
-                      <div class="noven-lite-metric-val" style={{ color: '#38bdf8' }}>0.08 ms</div>
+                      <div class="noven-lite-metric-val" style={{ color: '#38bdf8' }}>
+                        {parseMs().toFixed(2)} ms
+                      </div>
                     </div>
                     <div class="noven-lite-metric-box">
                       <div class="noven-lite-metric-lbl">Tokeny AST</div>

@@ -17,6 +17,7 @@ import type { Task, Project } from '../../types/kanban';
 import { teamMembers, loadTeamMembers, getTeamMember, getInitials } from '../../stores/teamStore';
 import { TaskModal } from '../kanban/TaskModal';
 import { toastStore } from '../../services/toastStore';
+import { parseLocalDate, formatLocalDateISO } from '../../utils/dateLocal';
 import '../../styles/timeline.css';
 
 interface TimelineViewProps {
@@ -139,19 +140,24 @@ export const TimelineView: Component<TimelineViewProps> = (props) => {
   const getTaskBarStyle = (task: Task) => {
     if (!task.due_date) return null;
 
-    const baseTime = days()[0].getTime();
+    const baseDate = new Date(days()[0]);
+    baseDate.setHours(0, 0, 0, 0);
+    const baseTime = baseDate.getTime();
+    const lastDayDate = new Date(days()[days().length - 1]);
+    lastDayDate.setHours(23, 59, 59, 999);
     const cellWidth = 48; // px
 
-    const due = new Date(task.due_date);
+    const due = parseLocalDate(task.due_date);
+    if (!due) return null;
     due.setHours(23, 59, 59, 999);
 
-    const created = new Date(task.created_at || task.due_date);
+    const created = parseLocalDate(task.created_at || task.due_date) || new Date(due);
     created.setHours(0, 0, 0, 0);
 
     const startOffsetMs = Math.max(0, created.getTime() - baseTime);
     const endOffsetMs = due.getTime() - baseTime;
 
-    if (endOffsetMs < 0 || created.getTime() > days()[days().length - 1].getTime()) {
+    if (endOffsetMs < 0 || created.getTime() > lastDayDate.getTime()) {
       return null; // outside current view
     }
 
@@ -198,7 +204,7 @@ export const TimelineView: Component<TimelineViewProps> = (props) => {
 
   const handleSetDueToday = async (task: Task, e: MouseEvent) => {
     e.stopPropagation();
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = formatLocalDateISO();
     const updated = { ...task, due_date: todayStr };
     try {
       await invoke('update_task', { task: updated });
@@ -206,6 +212,7 @@ export const TimelineView: Component<TimelineViewProps> = (props) => {
       toastStore.success('Ustawiono termin na dzisiaj');
     } catch (err) {
       console.error(err);
+      toastStore.error(`Nie udało się ustawić terminu: ${err}`);
     }
   };
 
@@ -420,7 +427,10 @@ export const TimelineView: Component<TimelineViewProps> = (props) => {
             <div class="timeline-unscheduled-section">
               <div class="timeline-unscheduled-header">
                 <Pin size={13} class="pin-icon" />
-                <span>Zadania bez wyznaczonego terminu ({unscheduledTasks().length})</span>
+                <span>
+                  Zadania bez wyznaczonego terminu ({unscheduledTasks().length}
+                  {unscheduledTasks().length > 20 ? ' — pokazano pierwsze 20' : ''})
+                </span>
               </div>
               <div class="timeline-unscheduled-grid">
                 <For each={unscheduledTasks().slice(0, 20)}>
@@ -467,6 +477,7 @@ export const TimelineView: Component<TimelineViewProps> = (props) => {
               toastStore.success('Zaktualizowano termin zadania!');
             } catch (err) {
               console.error('Failed to update task in timeline:', err);
+              toastStore.error(`Nie udało się zaktualizować zadania: ${err}`);
             }
           }}
         />

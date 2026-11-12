@@ -1,4 +1,4 @@
-import { type Component, createSignal, createEffect, For, Show } from 'solid-js';
+import { type Component, createSignal, createEffect, onCleanup, For, Show } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import {
   TrendingDown,
@@ -134,6 +134,18 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
     return `\n${type}${paramsStr}\n`;
   };
 
+  createEffect(() => {
+    if (!props.isOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        props.onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    onCleanup(() => window.removeEventListener('keydown', handleEsc));
+  });
+
   const handleInsert = () => {
     props.onInsert(generatedSnippet());
     props.onClose();
@@ -141,15 +153,15 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
 
   return (
     <Show when={props.isOpen}>
-      <div class="modal-backdrop" onClick={props.onClose}>
-        <div class="modal-card" style="width: 620px; max-width: 95vw;" onClick={(e) => e.stopPropagation()}>
+      <div class="modal-overlay" onClick={props.onClose}>
+        <div class="modal-content" style="width: 620px; max-width: 95vw;" onClick={(e) => e.stopPropagation()}>
           {/* Nagłówek okna */}
           <div class="modal-header">
             <div style="display: flex; align-items: center; gap: 8px;">
               <SlidersHorizontal size={18} color="#818cf8" />
               <span class="modal-title">Kreator Wykresów NovumText (.nvt)</span>
             </div>
-            <button class="modal-close-btn" onClick={props.onClose} title="Zamknij">
+            <button class="modal-close" onClick={props.onClose} title="Zamknij">
               <X size={16} />
             </button>
           </div>

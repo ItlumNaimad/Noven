@@ -338,7 +338,24 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
   let containerRef: HTMLDivElement | undefined;
   let previewPaneRef: HTMLDivElement | undefined;
 
+  let loadedNoteId: string | null = null;
+
   const loadNote = async (id: string) => {
+    if (loadedNoteId && loadedNoteId !== id && hasUnsavedChanges() && !saving()) {
+      const prevId = loadedNoteId;
+      const prevTitle = title();
+      const prevContent = content();
+      try {
+        await invoke('update_note', {
+          noteId: prevId,
+          title: prevTitle,
+          content: prevContent,
+        });
+      } catch (err) {
+        console.warn('Autosave before note switch failed:', err);
+      }
+    }
+    loadedNoteId = id;
     setLoading(true);
     setSuccessMsg(false);
     try {
@@ -1066,7 +1083,8 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
     const end = textareaRef.selectionEnd;
     const current = content();
     const selected = current.substring(start, end);
-    const replacement = prefix + (selected || 'tekst') + suffix;
+    const placeholder = suffix ? 'tekst' : '';
+    const replacement = prefix + (selected || placeholder) + suffix;
     const updated = current.substring(0, start) + replacement + current.substring(end);
     setContent(updated);
 
@@ -1162,7 +1180,11 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
     try {
       const extracted: string[] = await invoke('ai_extract_tasks_from_note', { noteContent: text });
       if (extracted && extracted.length > 0) {
-        const taskSnippets = extracted.map(t => `+[] ${t} @task{priority=medium}`).join('\n');
+        const taskSnippets = extracted
+          .map(t => t.trim().replace(/^(?:\+\[[ xX]?\]|- \[[ xX]?\]|\*\s+|-\s+|•\s+)/, '').trim())
+          .filter(Boolean)
+          .map(t => `+[] ${t} @task{priority=medium}`)
+          .join('\n');
         const updated = content().trimEnd() + '\n\n## ⚡ Wygenerowane Atomy Zadań (AI):\n' + taskSnippets + '\n';
         setContent(updated);
         toastStore.success(`AI zidentyfikowało ${extracted.length} atomów zadań i wstawiło je do dokumentu!`);

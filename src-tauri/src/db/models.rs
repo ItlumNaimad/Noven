@@ -397,3 +397,39 @@ pub struct GitHubConflictDetail {
     pub remote_state: String,
     pub remote_updated_at: String,
 }
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct NovusConversation {
+    pub id: String,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub project_name: Option<String>,
+    pub title: String,
+    pub spectrum_mode: String,
+    pub created_at: String,
+    pub updated_at: String,
+    #[serde(default)]
+    pub message_count: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct NovusStoredMessage {
+    pub id: String,
+    pub conversation_id: String,
+    pub role: String,
+    pub content: String,
+    #[serde(default)]
+    pub problems_json: String,
+    #[serde(default)]
+    pub related_notes_json: String,
+    #[serde(default)]
+    pub related_tasks_json: String,
+    #[serde(default)]
+    pub suggested_tasks_json: String,
+    #[serde(default)]
+    pub spectrum_mode: Option<String>,
+    #[serde(default)]
+    pub model_name: Option<String>,
+    pub created_at: String,
+}

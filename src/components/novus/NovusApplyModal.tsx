@@ -1,4 +1,4 @@
-import { type Component, createSignal, createEffect, For, Show } from 'solid-js';
+import { type Component, createSignal, createEffect, onCleanup, For, Show } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import {
   X,
@@ -13,8 +13,10 @@ import {
   Square,
   Sparkles,
   Clock,
+  FileText,
+  FilePlus2,
 } from 'lucide-solid';
-import type { Project } from '../../types/kanban';
+import type { Project, Note } from '../../types/kanban';
 import type { NovusSuggestedTask } from '../../stores/novusChatStore';
 import { toastStore } from '../../services/toastStore';
 import '../../styles/modal.css';
@@ -31,6 +33,7 @@ interface EditableTaskItem {
 interface NovusApplyModalProps {
   isOpen: boolean;
   initialMode: 'tasks' | 'note';
+  initialNoteWriteMode?: 'new' | 'append';
   initialTasks?: NovusSuggestedTask[];
   initialNoteContent?: string;
   initialNoteTitle?: string;
@@ -38,7 +41,8 @@ interface NovusApplyModalProps {
   activeProjectId?: string;
   onClose: () => void;
   onTasksCreated?: () => void;
-  onOpenNote?: (noteId: string) => void;
+  onNoteSaved?: (note: Note) => void;
+  onOpenNote?: (noteId: string, projectId?: string) => void;
 }
 
 export const NovusApplyModal: Component<NovusApplyModalProps> = (props) => {
@@ -46,6 +50,9 @@ export const NovusApplyModal: Component<NovusApplyModalProps> = (props) => {
   const [selectedProjectId, setSelectedProjectId] = createSignal<string>('');
   const [columns, setColumns] = createSignal<Array<{ id: string; name: string; color: string }>>([]);
   const [selectedColumnId, setSelectedColumnId] = createSignal<string>('');
+  const [projectNotes, setProjectNotes] = createSignal<Note[]>([]);
+  const [noteWriteMode, setNoteWriteMode] = createSignal<'new' | 'append'>('new');
+  const [selectedTargetNoteId, setSelectedTargetNoteId] = createSignal<string>('');
   const [isSubmitting, setIsSubmitting] = createSignal(false);
 
   // Zadania Kanban
@@ -61,11 +68,26 @@ export const NovusApplyModal: Component<NovusApplyModalProps> = (props) => {
     '/PDF Dokumenty',
     '/Specyfikacje',
     '/Szybkie Notatki',
+    '/Analizy Novus AI',
   ]);
+
+  createEffect(() => {
+    if (!props.isOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        props.onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    onCleanup(() => window.removeEventListener('keydown', handleEsc));
+  });
 
   createEffect(() => {
     if (props.isOpen) {
       setActiveTab(props.initialMode || 'tasks');
+      setNoteWriteMode(props.initialNoteWriteMode || 'new');
 
       // Inicjalizacja projektu
       const defaultPid =
@@ -86,13 +108,13 @@ export const NovusApplyModal: Component<NovusApplyModalProps> = (props) => {
         estimated_hours: t.estimated_hours || 2,
       }));
 
-      // Jeśli puste, dodaj jedno przykładowe zadanie
+      // Jeśli puste, dodaj jedno puste pole do uzupełnienia
       if (initTasks.length === 0) {
         initTasks.push({
           id: `task-${Date.now()}-0`,
           selected: true,
-          title: 'Implementacja atomu rozwiązania z analizy Novus',
-          description: 'Zadanie wygenerowane przez asystenta Novus',
+          title: 'Nowe zadanie z analizy Novus AI',
+          description: 'Zadanie wygenerowane w Centrum Integracji Novus',
           priority: 'medium',
           estimated_hours: 2,
         });
@@ -102,7 +124,7 @@ export const NovusApplyModal: Component<NovusApplyModalProps> = (props) => {
       // Inicjalizacja notatki
       setNoteTitle(
         props.initialNoteTitle ||
-          `Krystalizacja Novus — ${new Date().toISOString().substring(0, 10)}`
+          `Notatka Novus — ${new Date().toISOString().substring(0, 10)}`
       );
       setNoteContent(
         props.initialNoteContent ||
@@ -111,7 +133,7 @@ export const NovusApplyModal: Component<NovusApplyModalProps> = (props) => {
     }
   });
 
-  // Pobieranie kolumn i folderów przy zmianie projektu
+  // Pobieranie kolumn, folderów i istniejących notatek przy zmianie projektu
   createEffect(async () => {
     const pid = selectedProjectId();
     if (pid && props.isOpen) {
@@ -122,7 +144,6 @@ export const NovusApplyModal: Component<NovusApplyModalProps> = (props) => {
         );
         setColumns(fetchedCols || []);
         if (fetchedCols && fetchedCols.length > 0) {
-          // Szukamy kolumny "To Do", "Do zrobienia" lub bierzemy pierwszą
           const todoCol =
             fetchedCols.find(
               (c) =>
@@ -149,6 +170,23 @@ export const NovusApplyModal: Component<NovusApplyModalProps> = (props) => {
         }
       } catch (err) {
         console.warn('Błąd pobierania folderów:', err);
+      }
+
+      try {
+        const notesList = await invoke<Note[]>('list_notes', { projectId: pid });
+        setProjectNotes(notesList || []);
+        if (notesList && notesList.length > 0) {
+          setSelectedTargetNoteId(notesList[0].id);
+        } else {
+          setSelectedTargetNoteId('');
+          if (noteWriteMode() === 'append') {
+            setNoteWriteMode('new');
+          }
+        }
+      } catch (err) {
+        console.warn('Błąd pobierania notatek projektu:', err);
+        setProjectNotes([]);
+        setSelectedTargetNoteId('');
       }
     }
   });
@@ -236,33 +274,52 @@ export const NovusApplyModal: Component<NovusApplyModalProps> = (props) => {
     }
   };
 
-  // Zapis notatki .nvt
+  // Zapis lub dopisanie odpowiedzi Novusa do notatki .nvt
   const handleSaveNote = async () => {
     const pid = selectedProjectId();
     if (!pid) {
       toastStore.warning('Wybierz projekt docelowy');
       return;
     }
+
+    const isAppend = noteWriteMode() === 'append';
+    if (isAppend && !selectedTargetNoteId()) {
+      toastStore.warning('Wybierz istniejącą notatkę do dopisania');
+      return;
+    }
+
     const title = noteTitle().trim();
-    if (!title) {
-      toastStore.warning('Podaj tytuł notatki');
+    if (!isAppend && !title) {
+      toastStore.warning('Podaj tytuł nowej notatki');
+      return;
+    }
+
+    if (!noteContent().trim()) {
+      toastStore.warning('Treść do zapisania jest pusta');
       return;
     }
 
     setIsSubmitting(true);
     try {
       const folderVal = noteFolder().trim() ? noteFolder().trim().replace(/^\//, '') : null;
-      const createdNote: any = await invoke('create_note', {
+      const savedNote = await invoke<Note>('novus_save_answer_to_note', {
         projectId: pid,
-        title,
+        noteId: isAppend ? selectedTargetNoteId() : null,
+        title: title || null,
         content: noteContent(),
-        folder: folderVal,
+        folder: isAppend ? null : folderVal,
+        append: isAppend,
       });
 
-      toastStore.success(`Zapisano notatkę "${title}" w folderze ${noteFolder()}!`);
+      toastStore.success(
+        isAppend
+          ? `Dopisano odpowiedź do notatki "${savedNote.title}"!`
+          : `Zapisano notatkę "${savedNote.title}" w projekcie!`
+      );
+      props.onNoteSaved?.(savedNote);
       props.onClose();
-      if (props.onOpenNote && createdNote?.id) {
-        props.onOpenNote(createdNote.id);
+      if (props.onOpenNote && savedNote?.id) {
+        props.onOpenNote(savedNote.id, savedNote.project_id);
       }
     } catch (err: any) {
       console.error('Błąd zapisu notatki:', err);
@@ -472,34 +529,58 @@ export const NovusApplyModal: Component<NovusApplyModalProps> = (props) => {
               </div>
             </Show>
 
-            {/* Wybór Folderu (tylko w trybie Note) */}
+            {/* Tryb zapisu notatki: nowa vs dopisz (tylko w trybie Note) */}
             <Show when={activeTab() === 'note'}>
-              <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'flex': '1', 'min-width': '220px' }}>
-                <FolderOpen size={14} color="#f59e0b" />
-                <label style={{ 'font-size': '12px', color: '#cbd5e1', 'font-weight': 600 }}>Folder .nvt:</label>
-                <input
-                  type="text"
-                  list="novus-folders-datalist"
-                  class="form-input"
-                  style={{
-                    flex: '1',
-                    background: 'rgba(15, 23, 42, 0.9)',
-                    border: '1px solid rgba(255, 255, 255, 0.12)',
-                    color: '#ffffff',
-                    'font-size': '12px',
-                    padding: '6px 10px',
-                    'border-radius': '6px',
-                  }}
-                  value={noteFolder()}
-                  onInput={(e) => setNoteFolder(e.currentTarget.value)}
-                  placeholder="/Architektura lub nowy folder..."
-                />
-                <datalist id="novus-folders-datalist">
-                  <For each={availableFolders()}>
-                    {(folder) => <option value={folder} />}
-                  </For>
-                </datalist>
-              </div>
+              <Show
+                when={noteWriteMode() === 'new'}
+                fallback={
+                  <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'flex': '1', 'min-width': '220px' }}>
+                    <FileText size={14} color="#38bdf8" />
+                    <label style={{ 'font-size': '12px', color: '#cbd5e1', 'font-weight': 600 }}>Notatka:</label>
+                    <select
+                      class="form-select"
+                      style={{ flex: '1' }}
+                      value={selectedTargetNoteId()}
+                      onChange={(e) => setSelectedTargetNoteId(e.currentTarget.value)}
+                    >
+                      <For each={projectNotes()}>
+                        {(n) => (
+                          <option value={n.id}>
+                            {n.title} {n.folder ? `(${n.folder})` : ''}
+                          </option>
+                        )}
+                      </For>
+                    </select>
+                  </div>
+                }
+              >
+                <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'flex': '1', 'min-width': '220px' }}>
+                  <FolderOpen size={14} color="#f59e0b" />
+                  <label style={{ 'font-size': '12px', color: '#cbd5e1', 'font-weight': 600 }}>Folder .nvt:</label>
+                  <input
+                    type="text"
+                    list="novus-folders-datalist"
+                    class="form-input"
+                    style={{
+                      flex: '1',
+                      background: 'rgba(15, 23, 42, 0.9)',
+                      border: '1px solid rgba(255, 255, 255, 0.12)',
+                      color: '#ffffff',
+                      'font-size': '12px',
+                      padding: '6px 10px',
+                      'border-radius': '6px',
+                    }}
+                    value={noteFolder()}
+                    onInput={(e) => setNoteFolder(e.currentTarget.value)}
+                    placeholder="/Architektura lub nowy folder..."
+                  />
+                  <datalist id="novus-folders-datalist">
+                    <For each={availableFolders()}>
+                      {(folder) => <option value={folder} />}
+                    </For>
+                  </datalist>
+                </div>
+              </Show>
             </Show>
           </div>
 
@@ -725,6 +806,53 @@ export const NovusApplyModal: Component<NovusApplyModalProps> = (props) => {
                 gap: '12px',
               }}
             >
+              {/* Przełącznik: Nowa notatka vs Dopisz do istniejącej */}
+              <div style={{ display: 'flex', gap: '8px', 'align-items': 'center', 'flex-wrap': 'wrap' }}>
+                <button
+                  type="button"
+                  style={{
+                    display: 'inline-flex',
+                    'align-items': 'center',
+                    gap: '6px',
+                    padding: '6px 12px',
+                    'border-radius': '6px',
+                    border: noteWriteMode() === 'new' ? '1px solid #06b6d4' : '1px solid rgba(255,255,255,0.1)',
+                    background: noteWriteMode() === 'new' ? 'rgba(6, 182, 212, 0.18)' : 'rgba(15, 23, 42, 0.6)',
+                    color: noteWriteMode() === 'new' ? '#38bdf8' : '#94a3b8',
+                    'font-size': '12px',
+                    'font-weight': 600,
+                    cursor: 'pointer',
+                  }}
+                  onClick={() => setNoteWriteMode('new')}
+                >
+                  <FilePlus2 size={13} />
+                  <span>Utwórz nową notatkę</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={projectNotes().length === 0}
+                  style={{
+                    display: 'inline-flex',
+                    'align-items': 'center',
+                    gap: '6px',
+                    padding: '6px 12px',
+                    'border-radius': '6px',
+                    border: noteWriteMode() === 'append' ? '1px solid #3b82f6' : '1px solid rgba(255,255,255,0.1)',
+                    background: noteWriteMode() === 'append' ? 'rgba(59, 130, 246, 0.18)' : 'rgba(15, 23, 42, 0.6)',
+                    color: noteWriteMode() === 'append' ? '#60a5fa' : '#94a3b8',
+                    'font-size': '12px',
+                    'font-weight': 600,
+                    cursor: projectNotes().length === 0 ? 'not-allowed' : 'pointer',
+                    opacity: projectNotes().length === 0 ? 0.5 : 1,
+                  }}
+                  onClick={() => setNoteWriteMode('append')}
+                  title={projectNotes().length === 0 ? 'Wybrany projekt nie ma jeszcze notatek' : 'Dopisz jako nową sekcję do istniejącej notatki'}
+                >
+                  <FileText size={13} />
+                  <span>Dopisz do istniejącej ({projectNotes().length})</span>
+                </button>
+              </div>
+
               <div>
                 <label
                   style={{
@@ -735,7 +863,9 @@ export const NovusApplyModal: Component<NovusApplyModalProps> = (props) => {
                     'margin-bottom': '6px',
                   }}
                 >
-                  Tytuł Nowej Notatki NovumText:
+                  {noteWriteMode() === 'append'
+                    ? 'Nagłówek nowej sekcji w notatce:'
+                    : 'Tytuł Nowej Notatki NovumText:'}
                 </label>
                 <input
                   type="text"
@@ -883,7 +1013,13 @@ export const NovusApplyModal: Component<NovusApplyModalProps> = (props) => {
                   disabled={isSubmitting()}
                 >
                   <Gem size={14} />
-                  <span>{isSubmitting() ? 'Zapisywanie...' : 'Zapisz Notatkę .NVT'}</span>
+                  <span>
+                    {isSubmitting()
+                      ? 'Zapisywanie...'
+                      : noteWriteMode() === 'append'
+                      ? 'Dopisz do Notatki .NVT'
+                      : 'Zapisz Notatkę .NVT'}
+                  </span>
                 </button>
               </Show>
             </div>

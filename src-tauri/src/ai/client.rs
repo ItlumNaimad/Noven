@@ -1,16 +1,24 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize)]
-struct ChatCompletionRequest<'a> {
-    model: &'a str,
-    messages: Vec<ChatMessage<'a>>,
-    temperature: f32,
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LlmMessage {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct LlmReply {
+    pub content: String,
+    pub model_used: String,
 }
 
 #[derive(Serialize)]
-struct ChatMessage<'a> {
-    role: &'a str,
-    content: &'a str,
+struct ChatCompletionRequest<'a> {
+    model: &'a str,
+    messages: &'a [LlmMessage],
+    temperature: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +46,20 @@ struct ModelItem {
     id: String,
 }
 
+pub fn build_chat_endpoints(api_url: &str) -> Vec<String> {
+    let raw_url = api_url.trim().trim_end_matches('/');
+    if raw_url.ends_with("/chat/completions") {
+        vec![raw_url.to_string()]
+    } else if raw_url.ends_with("/v1") || raw_url.ends_with("/openai") {
+        vec![format!("{raw_url}/chat/completions")]
+    } else {
+        vec![
+            format!("{raw_url}/v1/chat/completions"),
+            format!("{raw_url}/chat/completions"),
+        ]
+    }
+}
+
 pub async fn list_available_models(api_url: &str, api_key: &str) -> Vec<String> {
     let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
@@ -51,10 +73,7 @@ pub async fn list_available_models(api_url: &str, api_key: &str) -> Vec<String> 
     let endpoints = if base.ends_with("/v1") || base.ends_with("/openai") {
         vec![format!("{base}/models")]
     } else {
-        vec![
-            format!("{base}/v1/models"),
-            format!("{base}/models"),
-        ]
+        vec![format!("{base}/v1/models"), format!("{base}/models")]
     };
 
     for ep in endpoints {
@@ -78,26 +97,15 @@ pub async fn list_available_models(api_url: &str, api_key: &str) -> Vec<String> 
     Vec::new()
 }
 
-pub async fn query_llm(
+pub async fn query_llm_chat(
     api_url: &str,
     api_key: &str,
     model: &str,
     temperature: f32,
-    system_prompt: &str,
-    user_prompt: &str,
-) -> Result<String, String> {
-    query_llm_with_timeout(api_url, api_key, model, temperature, system_prompt, user_prompt, 60).await
-}
-
-pub async fn query_llm_with_timeout(
-    api_url: &str,
-    api_key: &str,
-    model: &str,
-    temperature: f32,
-    system_prompt: &str,
-    user_prompt: &str,
+    max_tokens: Option<u32>,
+    messages: &[LlmMessage],
     timeout_secs: u64,
-) -> Result<String, String> {
+) -> Result<LlmReply, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(timeout_secs))
         .build()
@@ -105,48 +113,29 @@ pub async fn query_llm_with_timeout(
 
     let raw_url = api_url.trim().trim_end_matches('/');
     if raw_url.is_empty() {
-        return Err("Adres URL API (Base URL) jest pusty. Uzupełnij go w Ustawieniach (np. http://127.0.0.1:1234)".to_string());
+        return Err("Adres URL API (Base URL) jest pusty. Uzupełnij go w Ustawieniach (np. http://127.0.0.1:1234 lub http://localhost:11434)".to_string());
     }
 
-    // Jeśli model jest pusty, spróbuj automatycznie wykryć załadowany model z serwera
     let mut resolved_model = model.trim().to_string();
     if resolved_model.is_empty() {
         let available = list_available_models(raw_url, api_key).await;
         if let Some(first) = available.first() {
             resolved_model = first.clone();
         } else {
-            return Err("Nie podano nazwy modelu i nie udało się automatycznie wykryć załadowanego modelu. Upewnij się, że w LM Studio załadowano model do pamięci.".to_string());
+            return Err("Nie podano nazwy modelu i nie wykryto załadowanego modelu na serwerze AI (LM Studio / Ollama).".to_string());
         }
     }
 
-    // Przygotuj listę sprawdzanych ścieżek URL (obsługa http://127.0.0.1:1234 oraz /v1)
-    let candidate_endpoints: Vec<String> = if raw_url.ends_with("/chat/completions") {
-        vec![raw_url.to_string()]
-    } else if raw_url.ends_with("/v1") || raw_url.ends_with("/openai") {
-        vec![format!("{raw_url}/chat/completions")]
-    } else {
-        vec![
-            format!("{raw_url}/v1/chat/completions"),
-            format!("{raw_url}/chat/completions"),
-        ]
-    };
-
+    let candidate_endpoints = build_chat_endpoints(raw_url);
     let mut last_err = String::new();
+    let clamped_temp = temperature.clamp(0.0, 1.5);
 
     for endpoint in candidate_endpoints {
         let payload = ChatCompletionRequest {
             model: &resolved_model,
-            messages: vec![
-                ChatMessage {
-                    role: "system",
-                    content: system_prompt,
-                },
-                ChatMessage {
-                    role: "user",
-                    content: user_prompt,
-                },
-            ],
-            temperature,
+            messages,
+            temperature: clamped_temp,
+            max_tokens,
         };
 
         let mut req = client.post(&endpoint).json(&payload);
@@ -174,11 +163,11 @@ pub async fn query_llm_with_timeout(
             let available = list_available_models(raw_url, api_key).await;
             if !available.is_empty() && !available.contains(&resolved_model) {
                 return Err(format!(
-                    "Model '{resolved_model}' nie jest załadowany w LM Studio. Załadowane modele: [{}]. Wpisz jeden z nich w Ustawieniach.",
+                    "Model '{resolved_model}' nie jest dostępny. Dostępne modele na serwerze: [{}].",
                     available.join(", ")
                 ));
             }
-            return Err(format!("Serwer LLM zwrócił kod błędu {status}: {body}"));
+            return Err(format!("Serwer LLM zwrócił błąd {status}: {body}"));
         }
 
         let json: ChatCompletionResponse = res
@@ -188,7 +177,13 @@ pub async fn query_llm_with_timeout(
 
         if let Some(first_choice) = json.choices.into_iter().next() {
             if let Some(content) = first_choice.message.content {
-                return Ok(content.trim().to_string());
+                let cleaned = content.trim().to_string();
+                if !cleaned.is_empty() {
+                    return Ok(LlmReply {
+                        content: cleaned,
+                        model_used: resolved_model,
+                    });
+                }
             }
         }
 
@@ -198,10 +193,44 @@ pub async fn query_llm_with_timeout(
     Err(last_err)
 }
 
+pub async fn query_llm(
+    api_url: &str,
+    api_key: &str,
+    model: &str,
+    temperature: f32,
+    system_prompt: &str,
+    user_prompt: &str,
+) -> Result<String, String> {
+    query_llm_with_timeout(api_url, api_key, model, temperature, system_prompt, user_prompt, 120).await
+}
+
+pub async fn query_llm_with_timeout(
+    api_url: &str,
+    api_key: &str,
+    model: &str,
+    temperature: f32,
+    system_prompt: &str,
+    user_prompt: &str,
+    timeout_secs: u64,
+) -> Result<String, String> {
+    let msgs = vec![
+        LlmMessage {
+            role: "system".to_string(),
+            content: system_prompt.to_string(),
+        },
+        LlmMessage {
+            role: "user".to_string(),
+            content: user_prompt.to_string(),
+        },
+    ];
+    let reply = query_llm_chat(api_url, api_key, model, temperature, Some(1536), &msgs, timeout_secs).await?;
+    Ok(reply.content)
+}
+
 pub async fn test_ai_connection(api_url: &str, api_key: &str, model: &str) -> Result<String, String> {
     let raw_url = api_url.trim().trim_end_matches('/');
     if raw_url.is_empty() {
-        return Err("Adres URL API (Base URL) jest pusty. Wpisz np. http://127.0.0.1:1234 dla LM Studio".to_string());
+        return Err("Adres URL API (Base URL) jest pusty. Wpisz np. http://127.0.0.1:1234 dla LM Studio lub http://localhost:11434 dla Ollama.".to_string());
     }
 
     let mut model_to_use = model.trim().to_string();
@@ -210,14 +239,55 @@ pub async fn test_ai_connection(api_url: &str, api_key: &str, model: &str) -> Re
         if let Some(first) = available.first() {
             model_to_use = first.clone();
         } else {
-            return Err("Nie podano nazwy modelu i nie wykryto żadnego załadowanego modelu w LM Studio. Upewnij się, że w LM Studio kliknięto 'Start Server' oraz załadowano model do pamięci RAM/VRAM.".to_string());
+            return Err("Nie podano nazwy modelu i nie wykryto żadnego załadowanego modelu na serwerze. Upewnij się, że serwer AI (LM Studio / Ollama) działa i ma załadowany model.".to_string());
         }
     }
 
-    let system = "Jesteś asystentem weryfikacji API w aplikacji Noven.";
-    let user = "Odpowiedz jednym krótkim zdaniem: Połączenie działa poprawnie.";
-    let response = query_llm_with_timeout(api_url, api_key, &model_to_use, 0.2, system, user, 6).await?;
-    Ok(format!("Sukces! Model: {} — {}", model_to_use, response))
+    let msgs = vec![
+        LlmMessage {
+            role: "system".to_string(),
+            content: "Jesteś asystentem weryfikacji API w aplikacji Noven.".to_string(),
+        },
+        LlmMessage {
+            role: "user".to_string(),
+            content: "Odpowiedz jednym krótkim zdaniem po polsku: Połączenie działa poprawnie.".to_string(),
+        },
+    ];
+
+    let reply = query_llm_chat(api_url, api_key, &model_to_use, 0.2, Some(128), &msgs, 10).await?;
+    Ok(format!("Sukces! Model: {} — {}", reply.model_used, reply.content))
+}
+
+fn clean_list_item(line: &str) -> Option<String> {
+    let mut s = line.trim();
+    if s.is_empty() || s.starts_with('#') || s.starts_with("```") {
+        return None;
+    }
+    for prefix in ["+[] ", "+[ ] ", "- [ ] ", "* [ ] ", "- ", "* ", "• "] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            s = rest.trim();
+            break;
+        }
+    }
+    if let Some(first) = s.chars().next() {
+        if first.is_ascii_digit() {
+            if let Some((_, rest)) = s.split_once(". ") {
+                s = rest.trim();
+            }
+        }
+    }
+    // Usuń ewentualne podwójne/pojedyncze gwiazdki markdown z lokalnych modeli
+    let stripped = s.replace("**", "");
+    let cleaned = stripped
+        .trim_start_matches("*{")
+        .trim_end_matches('}')
+        .trim()
+        .to_string();
+    if cleaned.len() >= 3 {
+        Some(cleaned)
+    } else {
+        None
+    }
 }
 
 pub async fn generate_subtasks(
@@ -227,22 +297,35 @@ pub async fn generate_subtasks(
     title: &str,
     description: &str,
 ) -> Result<Vec<String>, String> {
-    let system = "Jesteś analitykiem i architektem zadań w aplikacji Noven. Twoim zadaniem jest podzielenie zadania na 3-5 konkretnych, wykonalnych kroków/podzadań. Każdy krok ma być w nowej linii, rozpoczynający się od '- ' (myślnik i spacja). Zwróć wyłącznie listę podzadań, bez zbędnych wstępów.";
-    let user = format!("Tytuł zadania: {title}\nOpis: {description}");
+    let system = "Jesteś analitykiem zadań w aplikacji Noven.\n\
+ZADANIE: Rozbij poniższe zadanie na 3 do 5 krótkich, konkretnych, wykonalnych kroków.\n\
+FORMAT ODPOWIEDZI:\n\
+- Wyłącznie lista kroków, każdy od nowej linii zaczynającej się od '- '.\n\
+- Bez numeracji, bez wstępów, bez podsumowań i bez znaków '**'.";
+    let desc = if description.trim().is_empty() {
+        "(brak dodatkowego opisu)".to_string()
+    } else {
+        description.trim().to_string()
+    };
+    let user = format!("Zadanie: {title}\nOpis: {desc}");
 
-    let result = query_llm(api_url, api_key, model, 0.4, system, &user).await?;
+    let msgs = vec![
+        LlmMessage {
+            role: "system".to_string(),
+            content: system.to_string(),
+        },
+        LlmMessage {
+            role: "user".to_string(),
+            content: user,
+        },
+    ];
+    let reply = query_llm_chat(api_url, api_key, model, 0.35, Some(512), &msgs, 120).await?;
 
-    let subtasks = result
+    let subtasks: Vec<String> = reply
+        .content
         .lines()
-        .map(|line| line.trim())
-        .filter(|line| !line.is_empty())
-        .map(|line| {
-            if line.starts_with('-') || line.starts_with('*') {
-                line[1..].trim().to_string()
-            } else {
-                line.to_string()
-            }
-        })
+        .filter_map(clean_list_item)
+        .take(8)
         .collect();
 
     Ok(subtasks)
@@ -254,17 +337,66 @@ pub async fn extract_tasks_from_note(
     model: &str,
     note_content: &str,
 ) -> Result<Vec<String>, String> {
-    let system = "Jesteś asystentem analizującym notatki projektowe w formacie NovumText. Twoim zadaniem jest wyodrębnienie z tekstu elementów, które powinny być zadaniami do zrobienia. Zwróć wyłącznie listę w formacie: '+[] Nazwa zadania'.";
-    let user = format!("Treść notatki:\n{note_content}");
+    let system = "Jesteś analitykiem notatek projektowych w aplikacji Noven.\n\
+ZADANIE: Wyodrębnij z tekstu notatki 3 do 10 konkretnych zadań do wykonania (pomijaj już ukończone +[x]).\n\
+FORMAT ODPOWIEDZI:\n\
+- Zwróć WYŁĄCZNIE zwięzłe nazwy zadań, każda w nowej linii zaczynającej się od '- '.\n\
+- Bez tagów @task{}, bez checkboxów +[], bez wstępów i wyjaśnień.";
+    let clipped: String = note_content.chars().take(6000).collect();
+    let user = format!("Treść notatki:\n{clipped}");
 
-    let result = query_llm(api_url, api_key, model, 0.3, system, &user).await?;
+    let msgs = vec![
+        LlmMessage {
+            role: "system".to_string(),
+            content: system.to_string(),
+        },
+        LlmMessage {
+            role: "user".to_string(),
+            content: user,
+        },
+    ];
+    let reply = query_llm_chat(api_url, api_key, model, 0.25, Some(600), &msgs, 120).await?;
 
-    let tasks = result
+    let tasks: Vec<String> = reply
+        .content
         .lines()
-        .map(|line| line.trim())
-        .filter(|line| !line.is_empty() && line.starts_with("+["))
-        .map(|line| line.to_string())
+        .filter(|l| !l.trim().starts_with("+[x]"))
+        .filter_map(clean_list_item)
+        .filter(|t| t.len() <= 140)
+        .take(15)
         .collect();
 
     Ok(tasks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_build_chat_endpoints_variants() {
+        assert_eq!(
+            build_chat_endpoints("http://127.0.0.1:1234"),
+            vec![
+                "http://127.0.0.1:1234/v1/chat/completions",
+                "http://127.0.0.1:1234/chat/completions"
+            ]
+        );
+        assert_eq!(
+            build_chat_endpoints("http://localhost:11434/v1/"),
+            vec!["http://localhost:11434/v1/chat/completions"]
+        );
+        assert_eq!(
+            build_chat_endpoints("https://generativelanguage.googleapis.com/v1beta/openai"),
+            vec!["https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"]
+        );
+    }
+
+    #[test]
+    fn test_clean_list_item_avoids_double_checkbox_and_markdown_noise() {
+        assert_eq!(clean_list_item("+[] Zrobić testy"), Some("Zrobić testy".to_string()));
+        assert_eq!(clean_list_item("- **Poprawić parser**"), Some("Poprawić parser".to_string()));
+        assert_eq!(clean_list_item("1. Dodać dokumentację"), Some("Dodać dokumentację".to_string()));
+        assert_eq!(clean_list_item("# Nagłówek"), None);
+    }
 }

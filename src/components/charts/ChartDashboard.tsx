@@ -4,6 +4,7 @@ import { Triangle, Sparkles, CheckCircle2 } from 'lucide-solid';
 import type { TaskGroupInfo, ProjectKpiSummary } from '../../types/chart';
 import type { Task } from '../../types/kanban';
 import { toastStore } from '../../services/toastStore';
+import { isDateOverdue } from '../../utils/dateLocal';
 import { BarChart } from './BarChart';
 import { ProgressCircle } from './ProgressCircle';
 import { VelocityChart } from './VelocityChart';
@@ -182,13 +183,24 @@ export const ChartDashboard: Component<{ projectId: string }> = (props) => {
               </span>
             </div>
           </div>
-          <div class="kpi-sparkline" title="Wskaźnik dynamiki realizacji">
-            <div class="kpi-spark-bar" style={{ height: (kpiSummary()?.completed_tasks_count ?? 0) > 0 ? "45%" : "15%" }} />
-            <div class="kpi-spark-bar" style={{ height: (kpiSummary()?.completed_tasks_count ?? 0) > 2 ? "65%" : "15%" }} />
-            <div class="kpi-spark-bar" style={{ height: (kpiSummary()?.completed_tasks_count ?? 0) > 5 ? "80%" : "15%" }} />
-            <div class="kpi-spark-bar" style={{ height: (kpiSummary()?.completed_tasks_count ?? 0) > 8 ? "60%" : "15%" }} />
-            <div class="kpi-spark-bar" style={{ height: (kpiSummary()?.completed_tasks_count ?? 0) > 12 ? "70%" : "15%" }} />
-            <div class="kpi-spark-bar active" style={{ height: (kpiSummary()?.completed_tasks_count ?? 0) > 0 ? "85%" : "25%" }} />
+          <div>
+            <div style={{ display: 'flex', 'justify-content': 'space-between', 'font-size': '10px', 'font-family': 'var(--font-mono)', color: '#908fa0', 'margin-top': '8px' }}>
+              <span>Ukończone atomy: {kpiSummary()?.completed_tasks_count ?? 0}</span>
+              <span>Razem w projekcie: {kpiSummary()?.total_tasks_count ?? 0}</span>
+            </div>
+            <div class="kpi-progress-track">
+              <div
+                class="kpi-progress-fill"
+                style={{
+                  width: `${
+                    kpiSummary()?.total_tasks_count
+                      ? Math.round(((kpiSummary()?.completed_tasks_count ?? 0) / kpiSummary()!.total_tasks_count) * 100)
+                      : 0
+                  }%`,
+                  background: '#34d399',
+                }}
+              />
+            </div>
           </div>
         </div>
 
@@ -240,13 +252,23 @@ export const ChartDashboard: Component<{ projectId: string }> = (props) => {
           style={{ cursor: 'pointer', transition: 'all 0.15s ease' }}
           onClick={() => setDrillDown({
             title: 'Zadania Zagrożone (Dług Techniczny)',
-            desc: 'Atomy przeterminowane lub pozbawione estymacji czasowej wymagające pilnego doprecyzowania.',
+            desc: 'Otwarte atomy przeterminowane, o wysokim/krytycznym priorytecie, bez estymacji lub oznaczone jako bug/fix/refactor/dług.',
             filter: (t) => {
               if (t.completed_at) return false;
-              const today = new Date().toISOString().split('T')[0];
-              const isOverdue = t.due_date ? t.due_date < today : false;
+              const isOverdue = isDateOverdue(t.due_date, false);
+              const highOrCritical = t.priority === 'critical' || t.priority === 'high';
               const noEstimate = t.estimated_hours === null || t.estimated_hours === undefined;
-              return isOverdue || noEstimate;
+              const titleLower = t.title.toLowerCase();
+              const descLower = (t.description || '').toLowerCase();
+              const debtKeyword =
+                titleLower.includes('refactor') ||
+                titleLower.includes('debt') ||
+                titleLower.includes('dług') ||
+                titleLower.includes('bug') ||
+                titleLower.includes('fix') ||
+                descLower.includes('refactor') ||
+                descLower.includes('debt');
+              return isOverdue || highOrCritical || noEstimate || debtKeyword;
             },
           })}
           title="Kliknij, aby wyświetlić zadania zaliczane do długu technicznego"
