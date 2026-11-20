@@ -14,13 +14,14 @@
 }
 
 .note-header-bar {
-  padding: 10px 18px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--border);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   background-color: var(--bg-secondary);
-  gap: 16px;
+  gap: 10px 14px;
   min-width: 0;
   box-sizing: border-box;
 }
@@ -55,8 +56,10 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: nowrap;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-end;
   margin-left: auto;
 }
 
@@ -508,7 +511,7 @@
   width: 100%;
   border-collapse: collapse;
   text-align: left;
-  font-size: 13.5px;
+  font-size: 0.93em;
 }
 
 .nvt-table th, .nvt-table td {
@@ -555,7 +558,7 @@
 
 .nvt-callout-body {
   padding: 13px 16px;
-  font-size: 13.5px;
+  font-size: 0.95em;
   line-height: 1.55;
 }
 
@@ -1220,6 +1223,144 @@
   border-bottom: 1px dashed rgba(165, 180, 252, 0.5);
 }
 
+/* Inline Calendar Event Reference Chips (@event{}) & Embedded Calendar Widget (calendar{}) */
+.nvt-event-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 7px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid color-mix(in srgb, var(--nvt-event-color, #38bdf8) 45%, transparent);
+  color: #e0f2fe;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  margin: 0 2px;
+  vertical-align: baseline;
+  transition: all 0.15s ease;
+}
+
+.nvt-event-chip:hover {
+  background: rgba(56, 189, 248, 0.24);
+  transform: translateY(-1px);
+  box-shadow: 0 2px 10px rgba(56, 189, 248, 0.25);
+}
+
+.nvt-event-chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--nvt-event-color, #38bdf8);
+  flex-shrink: 0;
+}
+
+.nvt-event-chip-icon {
+  color: var(--nvt-event-color, #38bdf8);
+  flex-shrink: 0;
+}
+
+.nvt-event-chip-title {
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.nvt-event-chip-when {
+  font-size: 11px;
+  color: #93c5fd;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.nvt-event-chip-loc {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+}
+
+.nvt-event-chip-unresolved {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+}
+
+.nvt-widget-calendar .nvt-cal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.nvt-cal-row {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.nvt-cal-row:hover {
+  background: rgba(56, 189, 248, 0.08);
+  border-color: rgba(56, 189, 248, 0.3);
+}
+
+.nvt-cal-row-bar {
+  width: 4px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.nvt-cal-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.nvt-cal-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nvt-cal-row-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f1f5f9;
+}
+
+.nvt-cal-row-id {
+  font-size: 10px;
+  color: #94a3b8;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.nvt-cal-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: #93c5fd;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.nvt-cal-row-loc {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  color: #cbd5e1;
+  font-family: inherit;
+}
+
 /* Heading Highlight Animation on Anchor Jump */
 .nvt-heading-highlight {
   animation: nvtHeadingPulse 1.8s ease-out forwards;
@@ -1585,5 +1726,127 @@
   gap: 8px;
 }
 
+/* ==========================================================================
+   NVT INTELLISENSE & AUTOCOMPLETE POPUP
+   ========================================================================== */
 
+@keyframes nvtPopupFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
 
+.nvt-autocomplete-popup {
+  user-select: none;
+  font-family: var(--font-ui, system-ui, sans-serif);
+}
+
+.nvt-autocomplete-popup ::-webkit-scrollbar {
+  width: 4px;
+}
+
+.nvt-autocomplete-popup ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.nvt-autocomplete-popup ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 4px;
+}
+
+.nvt-autocomplete-popup ::-webkit-scrollbar-thumb:hover {
+  background: rgba(99, 102, 241, 0.5);
+}
+
+/* ========================================================
+   NVT Text Alignment (Left, Center, Right, Justify)
+   ======================================================== */
+.nvt-align {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 6px 0;
+}
+
+.nvt-align.nvt-align-center {
+  text-align: center;
+}
+
+.nvt-align.nvt-align-right {
+  text-align: right;
+}
+
+.nvt-align.nvt-align-justify {
+  text-align: justify;
+  text-justify: inter-word;
+  hyphens: auto;
+}
+
+.nvt-align.nvt-align-left {
+  text-align: left;
+}
+
+/* ========================================================
+   NVT Mermaid Diagram Block
+   ======================================================== */
+.nvt-mermaid-container {
+  margin: 18px 0;
+  border-radius: 12px;
+  background: rgba(15, 17, 26, 0.85);
+  border: 1px solid rgba(99, 102, 241, 0.25);
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.nvt-mermaid-container:hover {
+  border-color: rgba(99, 102, 241, 0.45);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 0 20px rgba(99, 102, 241, 0.15);
+}
+
+.nvt-mermaid-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+}
+
+.nvt-mermaid-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: #38bdf8;
+  letter-spacing: 0.3px;
+}
+
+.nvt-mermaid-code {
+  padding: 20px 16px;
+  margin: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: transparent;
+  overflow-x: auto;
+  white-space: normal;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.35;
+  color: #e2e8f0;
+}
+
+.nvt-mermaid-code svg {
+  max-width: 100%;
+  height: auto !important;
+  display: block;
+  flex-shrink: 0;
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.3));
+}

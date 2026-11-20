@@ -1,37 +1,76 @@
-Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)
-
-Copyright (c) 2026 Damian (ItlumNaimad) / Noven Contributors.
-
-================================================================================
-ZASADY LICENCYJNE DLA PROJEKTU NOVEN
-================================================================================
-
-Niniejsze oprogramowanie udostępniane jest na warunkach licencji
-Creative Commons Uznanie autorstwa - Użycie niekomercyjne - Na tych samych warunkach 4.0 Międzynarodowe
-(CC BY-NC-SA 4.0).
-
-Użytkownik ma prawo do:
-1. Darmowej instalacji, uruchamiania i korzystania z oprogramowania we własnym zakresie.
-2. Dzielenia się — kopiowania i rozpowszechniania utworu w dowolnym medium i formacie.
-3. Adaptacji — remiksowania, zmieniania i tworzenia na bazie oprogramowania.
-
-Na następujących warunkach:
-- UZNANIE AUTORSTWA (Attribution):
-  Wymagane jest podanie autora (Damian / ItlumNaimad), odnośnika do oryginalnego repozytorium
-  oraz wskazanie, czy zostały dokonane zmiany. Najbardziej zalecaną formą publikacji
-  własnych modyfikacji jest utworzenie forka (Fork) na platformie GitHub.
-- UŻYCIE NIEKOMERCYJNE (Non-Commercial):
-  Nie wolno używać niniejszego oprogramowania, jego części ani prac pochodnych
-  w celach komercyjnych (zakaz pobierania opłat, sprzedaży, licencjonowania komercyjnego
-  lub zarabiania na jego dystrybucji i modyfikacjach).
-- NA TYCH SAMYCH WARUNKACH (Share-Alike):
-  Remiksując, przetwarzając lub tworząc na bazie niniejszego oprogramowania, należy
-  rozpowszechniać swoje dzieło na tej samej licencji, co oryginał.
-- ZAKAZ PODSZYWANIA SIĘ (No Impersonation):
-  Bezwzględnie zabrania się podszywania pod autora projektu oraz usuwania
-  informacji o pierwotnym twórcy z kodu źródłowego.
+Noven Non-Commercial Source-Available License v1.0
+Copyright (c) 2026 Damian (ItlumNaimad). All Rights Reserved.
 
 ================================================================================
-Pełny tekst prawny licencji CC BY-NC-SA 4.0:
-https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode.pl
+POLSKIE STRESZCZENIE ZASAD LICENCJI (Poniżej pełny tekst wiążący w języku angielskim)
 ================================================================================
+1. ZAKAZ KOMERCJALIZACJI I ZARABIANIA: Zabronione jest wykorzystywanie programu
+   Noven, jego kodu źródłowego, instalatorów oraz wersji zmodyfikowanych w celach
+   komercyjnych lub zarobkowych (sprzedaż, płatne subskrypcje, SaaS, płatne
+   licencje, płatne wdrożenia czy jakiekolwiek czerpanie korzyści majątkowych).
+2. MODYFIKACJE Z OBOWIĄZKOWYM OZNACZENIEM AUTORA: Dozwolone jest tworzenie
+   własnych wersji i modyfikacji wyłącznie do użytku niekomercyjnego, pod
+   warunkiem wyraźnego i widocznego oznaczenia oryginalnego autora aplikacji
+   bazowej (Damian / ItlumNaimad) oraz podania linku do oficjalnego repozytorium.
+3. ZAKAZ REDYSTRYBUCJI W INNYCH MIEJSCACH: Zabronione jest rozpowszechnianie,
+   uploadowanie, hostowanie (mirrorowanie) lub udostępnianie aplikacji Noven
+   oraz jej plików instalacyjnych w jakichkolwiek innych miejscach poza
+   oficjalnym kanałem wydań autora (oficjalne GitHub Releases).
+4. ZAKAZ PODSZYWANIA SIĘ POD AUTORSTWO: Surowo zabronione jest przypisywanie
+   sobie autorstwa aplikacji bazowej Noven lub wprowadzanie użytkowników w błąd
+   co do pochodzenia oprogramowania (podszywanie się pod oryginał/autora).
+================================================================================
+
+BINDING LICENSE TERMS
+
+1. Definitions
+"Software" means the Noven desktop application, its source code, documentation,
+built binaries, installers, bundled MCP server, and associated skill files
+created by Damian ("Author", GitHub handle: ItlumNaimad).
+"Modification" means any altered, extended, forked, or derivative version of
+the Software created by You.
+"Official Channel" means the official GitHub repository and its official GitHub
+Releases published directly by the Author.
+
+2. Grant of Rights (Personal & Non-Commercial Use Only)
+Subject to full compliance with all terms of this License, the Author grants You
+a limited, revocable, non-exclusive, non-transferable, royalty-free right to:
+  (a) download the Software from the Official Channel and run it for strictly
+      personal, educational, or non-commercial purposes; and
+  (b) inspect and modify the source code to build private or non-commercial
+      Modifications.
+
+3. Strict Prohibition on Commercial Use and Monetization
+You may NOT sell, rent, lease, sublicense, offer as a paid hosted service
+(SaaS), bundle inside a paid product, charge fees for access or support,
+monetize via ads/paywalls, or otherwise derive direct or indirect financial or
+commercial gain from the Software, its installers, or any Modification.
+
+4. Mandatory Attribution for Modifications
+If You create a Modification, You MUST clearly and prominently retain all
+existing copyright notices and state inside the user interface (e.g., "About"
+screen), README, and license notice that Your Modification is based on:
+  "Noven — originally created by Damian (ItlumNaimad)"
+together with a notice describing what You changed and stating that Your fork
+is NOT the official Noven release.
+
+5. Prohibition on Third-Party Redistribution (No Mirrors / Repackaging)
+You may NOT upload, mirror, re-host, distribute, or redistribute the unmodified
+Software, its compiled executables, or its installers (.exe, .msi, or other
+packages) on any website, download portal, file-sharing service, app store, or
+repository outside the Official Channel without prior written consent from the
+Author. Anyone wishing to obtain the official Software must download it
+directly from the Official Channel.
+
+6. No Authorship Impersonation or Misrepresentation
+You may NOT claim authorship of the original Software, remove or obscure the
+Author's name, copyright notices, or origin attribution, nor present any
+Modification as the official Noven application or imply endorsement by the
+Author.
+
+7. No Warranty / Limitation of Liability
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE
+SOFTWARE OR ITS USE.

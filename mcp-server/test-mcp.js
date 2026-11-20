@@ -57,12 +57,28 @@ const tests = [
     },
     verify: (res) => {
       const tools = res.result?.tools;
-      if (Array.isArray(tools) && tools.length >= 25) {
-        console.log(`  ✅ [PASS] Załadowano ${tools.length} narzędzi MCP (wymagane min. 25)`);
-        const sampleTools = ['noven_get_status', 'noven_create_task', 'noven_list_sprints', 'noven_vault_sync', 'noven_git_status'];
+      if (Array.isArray(tools) && tools.length >= 40) {
+        console.log(`  ✅ [PASS] Załadowano ${tools.length} narzędzi MCP (wymagane min. 40)`);
+        const sampleTools = [
+          'noven_get_status',
+          'noven_create_task',
+          'noven_schedule_task',
+          'noven_complete_task',
+          'noven_list_sprints',
+          'noven_get_cockpit',
+          'noven_get_week_schedule',
+          'noven_create_event',
+          'noven_get_event',
+          'noven_update_event',
+          'noven_delete_event',
+          'noven_list_events',
+          'noven_import_ics',
+          'noven_vault_sync',
+          'noven_git_status',
+        ];
         const allPresent = sampleTools.every((t) => tools.some((tool) => tool.name === t));
         if (allPresent) {
-          console.log('  ✅ [PASS] Wszystkie kluczowe narzędzia (zadania, sprinty, vault, git) są obecne w schemacie');
+          console.log('  ✅ [PASS] Wszystkie kluczowe narzędzia (zadania, planowanie, sprinty, kalendarz, kokpit, vault, git) są obecne w schemacie');
           return true;
         }
       }
@@ -80,8 +96,13 @@ const tests = [
     },
     verify: (res) => {
       const resources = res.result?.resources;
-      if (Array.isArray(resources) && resources.some((r) => r.uri === 'noven://projects')) {
-        console.log('  ✅ [PASS] Zasoby MCP poprawnie zdefiniowane (noven://projects)');
+      if (
+        Array.isArray(resources) &&
+        resources.some((r) => r.uri === 'noven://projects') &&
+        resources.some((r) => r.uri === 'noven://cockpit') &&
+        resources.some((r) => r.uri === 'noven://nvt-syntax')
+      ) {
+        console.log('  ✅ [PASS] Zasoby MCP poprawnie zdefiniowane (noven://projects, noven://cockpit, noven://nvt-syntax)');
         return true;
       }
       console.error('  ❌ [FAIL] Błąd zasobów:', res);

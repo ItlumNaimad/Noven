@@ -35,6 +35,9 @@ export const GraphCanvas: Component<GraphCanvasProps> = (props) => {
   // Przeciąganie węzła
   let draggedNode: GraphNodeDatum | null = null;
   let hoveredNode: GraphNodeDatum | null = null;
+  let pointerDownX = 0;
+  let pointerDownY = 0;
+  let didDragMove = false;
 
   const getNodeRadius = (level: number): number => {
     switch (level) {
@@ -242,6 +245,9 @@ export const GraphCanvas: Component<GraphCanvasProps> = (props) => {
   // Obsługa myszy: Pan & Drag węzłów
   const handleMouseDown = (e: MouseEvent) => {
     if (!containerRef) return;
+    pointerDownX = e.clientX;
+    pointerDownY = e.clientY;
+    didDragMove = false;
     const rect = containerRef.getBoundingClientRect();
     const mouseX = e.clientX - rect.left;
     const mouseY = e.clientY - rect.top;
@@ -267,6 +273,14 @@ export const GraphCanvas: Component<GraphCanvasProps> = (props) => {
     const rect = containerRef.getBoundingClientRect();
     const mouseX = e.clientX - rect.left;
     const mouseY = e.clientY - rect.top;
+
+    if (draggedNode || isPanning) {
+      const dx = e.clientX - pointerDownX;
+      const dy = e.clientY - pointerDownY;
+      if (dx * dx + dy * dy > 16) {
+        didDragMove = true;
+      }
+    }
 
     if (draggedNode) {
       const { worldX, worldY } = screenToWorld(mouseX, mouseY);
@@ -300,7 +314,19 @@ export const GraphCanvas: Component<GraphCanvasProps> = (props) => {
     }
   };
 
+  const handleMouseLeave = () => {
+    handleMouseUp();
+    if (hoveredNode) {
+      hoveredNode = null;
+      props.onNodeHover?.(null, 0, 0);
+    }
+  };
+
   const handleClick = (e: MouseEvent) => {
+    if (didDragMove) {
+      didDragMove = false;
+      return;
+    }
     if (!containerRef) return;
     const rect = containerRef.getBoundingClientRect();
     const mouseX = e.clientX - rect.left;
@@ -364,6 +390,7 @@ export const GraphCanvas: Component<GraphCanvasProps> = (props) => {
       onMouseDown={handleMouseDown}
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
+      onMouseLeave={handleMouseLeave}
       onClick={handleClick}
     >
       <canvas ref={canvasRef} class="graph-canvas" />

@@ -1,4 +1,5 @@
-import { type Component, createSignal, createEffect, For, Show, Switch, Match } from 'solid-js';
+import { type Component, createSignal, createEffect, onCleanup, For, Show, Switch, Match } from 'solid-js';
+import { confirmAction } from '../../stores/confirmStore';
 import { invoke } from '@tauri-apps/api/core';
 import {
   Settings,
@@ -15,10 +16,20 @@ import {
   Upload,
   Music,
   Trash2,
+  Bot,
+  Brain,
+  Monitor,
+  Terminal,
+  Cloud,
+  Zap,
+  Check,
+  Eye,
+  EyeOff,
 } from 'lucide-solid';
 import type { AppSettings } from '../../types/settings';
 import { themeManager, ACCENT_PRESETS } from '../../services/themeManager';
 import { toastStore } from '../../services/toastStore';
+import { shortcuts, resetAllShortcuts } from '../../stores/shortcutStore';
 import {
   pomodoroSoundEnabled,
   pomodoroSoundType,
@@ -243,6 +254,14 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
   createEffect(() => {
     if (props.isOpen) {
       fetchSettings();
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          props.onClose();
+        }
+      };
+      window.addEventListener('keydown', onKeyDown);
+      onCleanup(() => window.removeEventListener('keydown', onKeyDown));
     }
   });
 
@@ -267,7 +286,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
   };
 
   const handleReset = async () => {
-    if (!confirm('Czy na pewno chcesz przywrócić wszystkie ustawienia do wartości domyślnych?')) {
+    if (!(await confirmAction({ title: 'Przywróć ustawienia domyślne', message: 'Czy na pewno chcesz przywrócić wszystkie ustawienia do wartości domyślnych?', confirmLabel: 'Przywróć', variant: 'danger' }))) {
       return;
     }
     try {
@@ -412,6 +431,31 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
 
                     <div class="settings-row">
                       <div class="settings-row-info">
+                        <span class="settings-row-label">Uruchamiaj z Kokpitem Dnia</span>
+                        <span class="settings-row-hint">Otwieraj widok „Mój Dzień & Plan Tygodnia” zamiast listy projektów przy starcie</span>
+                      </div>
+                      <label class="switch">
+                        <input
+                          type="checkbox"
+                          checked={settings()!.general.start_with_cockpit !== false}
+                          onChange={(e) => {
+                            const val = e.currentTarget.checked;
+                            setSettings((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    general: { ...prev.general, start_with_cockpit: val },
+                                  }
+                                : null
+                            );
+                          }}
+                        />
+                        <span class="slider"></span>
+                      </label>
+                    </div>
+
+                    <div class="settings-row">
+                      <div class="settings-row-info">
                         <span class="settings-row-label">Otwieraj ostatni projekt</span>
                         <span class="settings-row-hint">Automatycznie ładuj ostatnio otwarty projekt przy starcie</span>
                       </div>
@@ -448,12 +492,28 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                         max={300}
                         value={settings()!.general.auto_save_interval_sec}
                         onInput={(e) => {
-                          const val = parseInt(e.currentTarget.value) || 30;
+                          const raw = e.currentTarget.value;
+                          if (raw === '') return;
+                          const val = parseInt(raw, 10);
+                          if (Number.isNaN(val)) return;
                           setSettings((prev) =>
                             prev
                               ? {
                                   ...prev,
                                   general: { ...prev.general, auto_save_interval_sec: val },
+                                }
+                              : null
+                          );
+                        }}
+                        onBlur={(e) => {
+                          const parsed = parseInt(e.currentTarget.value, 10);
+                          const clamped = Number.isNaN(parsed) ? 30 : Math.min(300, Math.max(5, parsed));
+                          e.currentTarget.value = String(clamped);
+                          setSettings((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  general: { ...prev.general, auto_save_interval_sec: clamped },
                                 }
                               : null
                           );
@@ -527,7 +587,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                                 preset.color.toLowerCase()
                               }
                             >
-                              <span class="accent-check">✓</span>
+                              <span class="accent-check"><Check size={14} stroke-width={3} /></span>
                             </Show>
                           </div>
                         )}
@@ -778,9 +838,24 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
 
                 {/* SKRÓTY KLAWISZOWE */}
                 <Match when={activeSection() === 'shortcuts'}>
-                  <div class="settings-section-title">Wykaz Skrótów Klawiszowych</div>
-                  <div class="settings-section-desc">
-                    Zestawienie domyślnych skrótów klawiaturowych w systemie Noven.
+                  <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px;">
+                    <div>
+                      <div class="settings-section-title">Wykaz Skrótów Klawiszowych</div>
+                      <div class="settings-section-desc" style="margin-bottom: 0;">
+                        Aktualne przypisania skrótów w systemie Noven (zmiany z kreatora skrótów widoczne są na żywo).
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      class="btn btn-secondary"
+                      style="font-size: 12px; white-space: nowrap;"
+                      onClick={() => {
+                        resetAllShortcuts();
+                        toastStore.info('Przywrócono domyślne skróty klawiszowe');
+                      }}
+                    >
+                      Przywróć domyślne
+                    </button>
                   </div>
 
                   <table class="shortcuts-table">
@@ -788,69 +863,23 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                       <tr>
                         <th>Akcja</th>
                         <th>Kombinacja</th>
-                        <th>Kontekst</th>
+                        <th>Kategoria</th>
                       </tr>
                     </thead>
                     <tbody>
+                      <For each={shortcuts()}>
+                        {(sc) => (
+                          <tr>
+                            <td>{sc.label}</td>
+                            <td><kbd>{sc.currentKey}</kbd></td>
+                            <td>{sc.category}</td>
+                          </tr>
+                        )}
+                      </For>
                       <tr>
-                        <td>Command Palette</td>
-                        <td><kbd>Ctrl+K</kbd></td>
-                        <td>Globalny</td>
-                      </tr>
-                      <tr>
-                        <td>Szybkie nowe zadanie</td>
-                        <td><kbd>Ctrl+Shift+N</kbd></td>
-                        <td>Globalny</td>
-                      </tr>
-                      <tr>
-                        <td>Nowy projekt</td>
-                        <td><kbd>Ctrl+N</kbd></td>
-                        <td>Globalny</td>
-                      </tr>
-                      <tr>
-                        <td>Ustawienia</td>
-                        <td><kbd>Ctrl+,</kbd></td>
-                        <td>Globalny</td>
-                      </tr>
-                      <tr>
-                        <td>Widok: Kanban</td>
-                        <td><kbd>Alt+1</kbd></td>
-                        <td>Projekt</td>
-                      </tr>
-                      <tr>
-                        <td>Widok: Notatki</td>
-                        <td><kbd>Alt+2</kbd></td>
-                        <td>Projekt</td>
-                      </tr>
-                      <tr>
-                        <td>Widok: Wykresy</td>
-                        <td><kbd>Alt+3</kbd></td>
-                        <td>Projekt</td>
-                      </tr>
-                      <tr>
-                        <td>Widok: Graf Wiedzy</td>
-                        <td><kbd>Alt+4</kbd></td>
-                        <td>Projekt</td>
-                      </tr>
-                      <tr>
-                        <td>Widok: Sprinty</td>
-                        <td><kbd>Alt+5</kbd></td>
-                        <td>Projekt</td>
-                      </tr>
-                      <tr>
-                        <td>Zapisz notatkę</td>
-                        <td><kbd>Ctrl+S</kbd></td>
-                        <td>Edytor</td>
-                      </tr>
-                      <tr>
-                        <td>Przełącz podgląd</td>
-                        <td><kbd>Ctrl+P</kbd></td>
-                        <td>Edytor</td>
-                      </tr>
-                      <tr>
-                        <td>Zamknij okno / modal</td>
+                        <td>Zamknij aktywne okno / modal</td>
                         <td><kbd>Esc</kbd></td>
-                        <td>Globalny</td>
+                        <td>Systemowe</td>
                       </tr>
                     </tbody>
                   </table>
@@ -1014,10 +1043,11 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                   {/* Stat Matrix Pills */}
                   <div class="ai-stat-matrix">
                     <div class="ai-stat-pill active">
-                      <span>🤖</span>
+                      <Bot size={14} color="var(--accent)" />
                       <span>Silnik: <strong>{
                         settings()!.ai.provider === 'openai_compatible' ? 'LM Studio (Lokalny)' :
                         settings()!.ai.provider === 'ollama' ? 'Ollama (Lokalny)' :
+                        settings()!.ai.provider === 'gemini' ? 'Google Gemini (Cloud)' :
                         settings()!.ai.provider === 'openai' ? 'OpenAI (Cloud)' :
                         settings()!.ai.provider === 'deepseek' ? 'DeepSeek (Cloud)' :
                         'OpenRouter (Multi-LLM)'
@@ -1032,7 +1062,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                       }</strong></span>
                     </div>
                     <div class="ai-stat-pill">
-                      <span>🧠</span>
+                      <Brain size={14} color="#38bdf8" />
                       <span>Kontekst: <strong>{settings()!.ai.context_max_tokens || 8000} tokenów</strong></span>
                     </div>
                   </div>
@@ -1063,7 +1093,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                         }}
                       >
                         <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start' }}>
-                          <span style={{ 'font-size': '20px' }}>🖥️</span>
+                          <Monitor size={20} color="#818cf8" />
                           <span class="ai-provider-badge">Domyślny</span>
                         </div>
                         <div>
@@ -1093,7 +1123,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                         }}
                       >
                         <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start' }}>
-                          <span style={{ 'font-size': '20px' }}>🦙</span>
+                          <Terminal size={20} color="#34d399" />
                           <span class="ai-provider-badge">CLI Daemon</span>
                         </div>
                         <div>
@@ -1123,7 +1153,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                         }}
                       >
                         <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start' }}>
-                          <span style={{ 'font-size': '20px' }}>☁️</span>
+                          <Cloud size={20} color="#38bdf8" />
                           <span class="ai-provider-badge">Chmura API</span>
                         </div>
                         <div>
@@ -1153,13 +1183,42 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                         }}
                       >
                         <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start' }}>
-                          <span style={{ 'font-size': '20px' }}>⚡</span>
+                          <Zap size={20} color="#f59e0b" />
                           <span class="ai-provider-badge">Brama Multi-LLM</span>
                         </div>
                         <div>
                           <div class="ai-provider-title">DeepSeek / OpenRouter</div>
                           <div class="ai-provider-url">openrouter.ai/api/v1</div>
                           <div class="ai-provider-desc">Wsparcie dla deepseek-chat, claude-3.5 oraz setek modeli open-source.</div>
+                        </div>
+                      </div>
+                      {/* Card 5: Google Gemini */}
+                      <div
+                        class={`ai-provider-card ${settings()!.ai.provider === 'gemini' ? 'selected' : ''}`}
+                        onClick={() => {
+                          setSettings((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  ai: {
+                                    ...prev.ai,
+                                    provider: 'gemini',
+                                    api_url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+                                    model: 'gemini-3.8-flash',
+                                  },
+                                }
+                              : null
+                          );
+                        }}
+                      >
+                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start' }}>
+                          <Sparkles size={20} color="#a78bfa" />
+                          <span class="ai-provider-badge">Google AI</span>
+                        </div>
+                        <div>
+                          <div class="ai-provider-title">Google Gemini API</div>
+                          <div class="ai-provider-url">generativelanguage.googleapis.com</div>
+                          <div class="ai-provider-desc">Szybkie i ekonomiczne modele gemini-3.8-flash oraz gemini-pro z AI Studio.</div>
                         </div>
                       </div>
                     </div>
@@ -1231,7 +1290,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                           onClick={() => setShowApiKey(!showApiKey())}
                           title={showApiKey() ? 'Ukryj klucz API' : 'Pokaż klucz API'}
                         >
-                          {showApiKey() ? '👁️' : '🔒'}
+                          <Show when={showApiKey()} fallback={<Eye size={14} />}><EyeOff size={14} /></Show>
                         </button>
                       </div>
                     </div>
@@ -1306,7 +1365,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                     {/* Przycisk Testu Połączenia */}
                     <div style="margin-top: 18px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;">
                       <div style={{ 'font-size': '12px', color: 'var(--text-muted)' }}>
-                        Test weryfikuje gniazdo HTTP, streaming SSE oraz odpowiedź modelu
+                        Test weryfikuje połączenie HTTP z lokalnym serwerem AI oraz odpowiedź modelu
                       </div>
                       <button
                         type="button"
@@ -1321,7 +1380,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                         disabled={isTestingAi()}
                         onClick={handleTestAiConnection}
                       >
-                        {isTestingAi() ? '⚡ Testowanie w toku...' : '⚡ Przetestuj połączenie z modelem'}
+                        <Zap size={14} /> {isTestingAi() ? 'Testowanie w toku...' : 'Przetestuj połączenie z modelem'}
                       </button>
                     </div>
 
@@ -1355,7 +1414,23 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                   </div>
 
                   <div style="padding: 16px; background-color: var(--bg-primary); border-radius: var(--radius-md); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px;">
-                    <div style="font-weight: 700; font-size: 16px; color: var(--accent);">Noven v1.0 Desktop</div>
+                    <div style="font-weight: 700; font-size: 16px; color: var(--accent);">Noven Open Beta v0.9.0 Desktop</div>
+                    <div style="margin-top: 10px; font-size: 12px; line-height: 1.55; color: var(--text-secondary);">
+                      <div><strong>Autor bazowy:</strong> Damian (ItlumNaimad) • Oficjalne wydania: <strong>GitHub Releases</strong></div>
+                      <div style="margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,0.03); border: 1px solid var(--border);">
+                        <strong>Licencja (Noven Non-Commercial Source-Available v1.0):</strong><br />
+                        • Wyłącznie do użytku osobistego i niekomercyjnego (zakaz zarabiania i komercjalizacji).<br />
+                        • Modyfikacje dozwolone wyłącznie z wyraźnym oznaczeniem autora bazowego (Damian / ItlumNaimad).<br />
+                        • Zakaz redystrybucji aplikacji oraz instalatorów w innych miejscach / mirrorach.<br />
+                        • Zakaz podszywania się pod autorstwo oryginalnej aplikacji (szczegóły w pliku <code>LICENSE</code>).
+                      </div>
+                      <div style="margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(99,102,241,0.08); border: 1px solid rgba(99,102,241,0.25);">
+                        <strong>Narzędzia dla Agentów AI i CLI:</strong><br />
+                        • <strong>Noven MCP Server v2.1.0</strong> (49 narzędzi, 3 zasoby): <code>mcp-server/index.js</code> (instalacja: <code>node mcp-server/setup-clients.js</code>)<br />
+                        • <strong>Skill NovenText (.nvt):</strong> <code>.agents/skills/noven-text/SKILL.md</code> lub zasób MCP <code>noven://nvt-syntax</code><br />
+                        • Pełny przewodnik: <code>docs/AI_AGENTS_AND_MCP.md</code>
+                      </div>
+                    </div>
                     <div style="color: var(--text-secondary); font-size: 13px;">
                       Format NovumText (.nvt) | Silnik SQLite | Rust Backend | SolidJS Frontend | Tauri v2
                     </div>

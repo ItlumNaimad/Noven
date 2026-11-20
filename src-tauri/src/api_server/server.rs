@@ -5,7 +5,11 @@ use std::net::SocketAddr;
 use tokio::net::TcpListener;
 use tower_http::cors::CorsLayer;
 
-pub async fn start_api_server(db: Database) -> Result<u16, Box<dyn std::error::Error + Send + Sync>> {
+pub async fn start_api_server(
+    db: Database,
+    event_bus: crate::events::EventBus,
+    app_handle: Option<tauri::AppHandle>,
+) -> Result<u16, Box<dyn std::error::Error + Send + Sync>> {
     let token = auth::get_or_create_api_token();
 
     // Próbujemy port 48901 (zgodnie z AGENTS.md), jeśli zajęty wybieramy dynamiczny port 0
@@ -17,11 +21,40 @@ pub async fn start_api_server(db: Database) -> Result<u16, Box<dyn std::error::E
     let local_addr = listener.local_addr()?;
     let port = local_addr.port();
     auth::save_api_port(port);
+    auth::start_heartbeat_loop();
 
     log::info!("Noven API Server uruchomiony na porcie: {}", port);
 
-    let state = AppState { db, token };
-    let app = routes::create_router(state).layer(CorsLayer::permissive());
+    use axum::http::{header::{AUTHORIZATION, CONTENT_TYPE}, HeaderValue, Method};
+
+    let allowed_origins = [
+        HeaderValue::from_static("tauri://localhost"),
+        HeaderValue::from_static("http://tauri.localhost"),
+        HeaderValue::from_static("https://tauri.localhost"),
+        HeaderValue::from_static("http://localhost:1420"),
+        HeaderValue::from_static("http://127.0.0.1:1420"),
+    ];
+
+    let cors = CorsLayer::new()
+        .allow_origin(allowed_origins)
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::PATCH,
+            Method::OPTIONS,
+        ])
+        .allow_headers([AUTHORIZATION, CONTENT_TYPE]);
+
+    let state = AppState {
+        db,
+        token,
+        app_handle,
+        event_bus,
+    };
+
+    let app = routes::create_router(state).layer(cors);
 
     tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await {

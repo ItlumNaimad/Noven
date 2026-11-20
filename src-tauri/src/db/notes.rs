@@ -1,10 +1,9 @@
 use super::models::Note;
 use rusqlite::params;
-use std::sync::MutexGuard;
 
-pub fn list_notes(db: &MutexGuard<rusqlite::Connection>, project_id: &str) -> Result<Vec<Note>, rusqlite::Error> {
+pub fn list_notes(db: &rusqlite::Connection, project_id: &str) -> Result<Vec<Note>, rusqlite::Error> {
     let mut stmt = db.prepare(
-        "SELECT id, project_id, title, content, content_hash, created_at, updated_at, folder 
+        "SELECT id, project_id, title, content, content_hash, created_at, updated_at, folder, file_path 
          FROM notes 
          WHERE project_id = ? 
          ORDER BY updated_at DESC"
@@ -20,6 +19,7 @@ pub fn list_notes(db: &MutexGuard<rusqlite::Connection>, project_id: &str) -> Re
             created_at: row.get(5)?,
             updated_at: row.get(6)?,
             folder: row.get(7).unwrap_or(None),
+            file_path: row.get(8).unwrap_or(None),
         })
     })?;
 
@@ -30,9 +30,37 @@ pub fn list_notes(db: &MutexGuard<rusqlite::Connection>, project_id: &str) -> Re
     Ok(result)
 }
 
-pub fn get_note(db: &MutexGuard<rusqlite::Connection>, note_id: &str) -> Result<Note, rusqlite::Error> {
+pub fn list_all_notes(db: &rusqlite::Connection, limit: u32) -> Result<Vec<Note>, rusqlite::Error> {
+    let mut stmt = db.prepare(
+        "SELECT id, project_id, title, content, content_hash, created_at, updated_at, folder, file_path 
+         FROM notes 
+         ORDER BY updated_at DESC LIMIT ?"
+    )?;
+
+    let notes = stmt.query_map(params![limit], |row| {
+        Ok(Note {
+            id: row.get(0)?,
+            project_id: row.get(1)?,
+            title: row.get(2)?,
+            content: row.get(3)?,
+            content_hash: row.get(4)?,
+            created_at: row.get(5)?,
+            updated_at: row.get(6)?,
+            folder: row.get(7).unwrap_or(None),
+            file_path: row.get(8).unwrap_or(None),
+        })
+    })?;
+
+    let mut result = Vec::new();
+    for note in notes {
+        result.push(note?);
+    }
+    Ok(result)
+}
+
+pub fn get_note(db: &rusqlite::Connection, note_id: &str) -> Result<Note, rusqlite::Error> {
     db.query_row(
-        "SELECT id, project_id, title, content, content_hash, created_at, updated_at, folder 
+        "SELECT id, project_id, title, content, content_hash, created_at, updated_at, folder, file_path 
          FROM notes 
          WHERE id = ?",
         params![note_id],
@@ -46,13 +74,14 @@ pub fn get_note(db: &MutexGuard<rusqlite::Connection>, note_id: &str) -> Result<
                 created_at: row.get(5)?,
                 updated_at: row.get(6)?,
                 folder: row.get(7).unwrap_or(None),
+                file_path: row.get(8).unwrap_or(None),
             })
         },
     )
 }
 
 pub fn create_note_with_folder(
-    db: &MutexGuard<rusqlite::Connection>,
+    db: &rusqlite::Connection,
     project_id: &str,
     title: &str,
     content: &str,
@@ -77,7 +106,7 @@ pub fn create_note_with_folder(
 }
 
 pub fn create_note(
-    db: &MutexGuard<rusqlite::Connection>,
+    db: &rusqlite::Connection,
     project_id: &str,
     title: &str,
     content: &str,
@@ -86,7 +115,7 @@ pub fn create_note(
 }
 
 pub fn update_note_full(
-    db: &MutexGuard<rusqlite::Connection>,
+    db: &rusqlite::Connection,
     note_id: &str,
     title: Option<&str>,
     content: Option<&str>,
@@ -114,6 +143,7 @@ pub fn update_note_full(
 
     if let Some(c) = content {
         let processed_content = sync_new_tasks_from_content(db, &project_id, note_id, c);
+        sync_existing_tasks_from_content(db, &project_id, &processed_content);
         let hash = format!("{:x}", md5::compute(&processed_content));
         db.execute(
             "UPDATE notes SET content = ?1, content_hash = ?2, updated_at = datetime('now') WHERE id = ?3",
@@ -126,7 +156,7 @@ pub fn update_note_full(
 }
 
 pub fn update_note(
-    db: &MutexGuard<rusqlite::Connection>,
+    db: &rusqlite::Connection,
     note_id: &str,
     title: Option<&str>,
     content: Option<&str>,
@@ -135,7 +165,7 @@ pub fn update_note(
 }
 
 pub fn update_note_folder(
-    db: &MutexGuard<rusqlite::Connection>,
+    db: &rusqlite::Connection,
     note_id: &str,
     folder: Option<&str>,
 ) -> Result<Note, rusqlite::Error> {
@@ -148,7 +178,7 @@ pub fn update_note_folder(
 }
 
 pub fn list_folders(
-    db: &MutexGuard<rusqlite::Connection>,
+    db: &rusqlite::Connection,
     project_id: &str,
 ) -> Result<Vec<String>, rusqlite::Error> {
     let mut stmt = db.prepare(
@@ -164,14 +194,14 @@ pub fn list_folders(
     Ok(res)
 }
 
-pub fn delete_note(db: &MutexGuard<rusqlite::Connection>, note_id: &str) -> Result<(), rusqlite::Error> {
+pub fn delete_note(db: &rusqlite::Connection, note_id: &str) -> Result<(), rusqlite::Error> {
     db.execute("DELETE FROM notes WHERE id = ?", params![note_id])?;
     Ok(())
 }
 
 /// Skanuje treść notatki w poszukiwaniu adnotacji `@task{...}` bez ID i tworzy wpisy w tabeli `tasks`
 fn sync_new_tasks_from_content(
-    db: &MutexGuard<rusqlite::Connection>,
+    db: &rusqlite::Connection,
     project_id: &str,
     note_id: &str,
     content: &str,
@@ -234,7 +264,10 @@ fn sync_new_tasks_from_content(
                     let is_done = line.starts_with("+[x]");
                     let completed_at = if is_done { Some(now.clone()) } else { None };
 
-                    let short_id = task_id[0..4].to_lowercase();
+                    let short_id = match task_id.char_indices().nth(4) {
+                        Some((idx, _)) => task_id[..idx].to_lowercase(),
+                        None => task_id.to_lowercase(),
+                    };
 
                     let _ = db.execute(
                         "INSERT INTO tasks (
@@ -265,6 +298,82 @@ fn sync_new_tasks_from_content(
     }
 
     updated_lines.join("\n")
+}
+
+/// Skanuje treść notatki i synchronizuje stan zadań w SQLite, gdy użytkownik zmienił checkbox `+[]` na `+[x]` lub odwrotnie
+fn sync_existing_tasks_from_content(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    content: &str,
+) {
+    let done_col_res: Result<String, _> = db.query_row(
+        "SELECT id FROM kanban_columns WHERE project_id = ?1 ORDER BY is_done DESC, sort_order DESC LIMIT 1",
+        [project_id],
+        |row| row.get(0),
+    );
+    let start_col_res: Result<String, _> = db.query_row(
+        "SELECT id FROM kanban_columns WHERE project_id = ?1 ORDER BY is_start DESC, sort_order ASC LIMIT 1",
+        [project_id],
+        |row| row.get(0),
+    );
+
+    let (done_col, start_col) = match (done_col_res, start_col_res) {
+        (Ok(d), Ok(s)) => (d, s),
+        _ => return,
+    };
+
+    let now = chrono::Utc::now().to_rfc3339();
+
+    for line in content.lines() {
+        let trimmed = line.trim_start();
+        if !trimmed.contains("@task{") || !trimmed.contains("id=") {
+            continue;
+        }
+
+        let is_done_line = trimmed.starts_with("+[x]") || trimmed.starts_with("+[X]");
+        let is_todo_line = trimmed.starts_with("+[]") || trimmed.starts_with("+[ ]");
+
+        if !is_done_line && !is_todo_line {
+            continue;
+        }
+
+        if let Some(pos) = trimmed.find("@task{") {
+            if let Some(end_brace) = trimmed[pos..].find('}') {
+                let params = &trimmed[pos + 6..pos + end_brace];
+                let mut target_id = None;
+                for part in params.split(',') {
+                    if let Some((k, v)) = part.trim().split_once('=') {
+                        if k.trim().to_lowercase() == "id" {
+                            target_id = Some(v.trim().trim_matches('"').trim_matches('\'').to_string());
+                            break;
+                        }
+                    }
+                }
+
+                if let Some(tid) = target_id {
+                    let task_status: Result<(String, Option<String>, String), _> = db.query_row(
+                        "SELECT id, completed_at, column_id FROM tasks WHERE (id = ?1 OR short_id = ?1) AND project_id = ?2 LIMIT 1",
+                        params![tid, project_id],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    );
+
+                    if let Ok((real_id, completed_at, _col_id)) = task_status {
+                        if is_done_line && completed_at.is_none() {
+                            let _ = db.execute(
+                                "UPDATE tasks SET column_id = ?1, completed_at = ?2, updated_at = ?2, source = 'nvt_editor' WHERE id = ?3",
+                                params![done_col, now, real_id],
+                            );
+                        } else if is_todo_line && completed_at.is_some() {
+                            let _ = db.execute(
+                                "UPDATE tasks SET column_id = ?1, completed_at = NULL, updated_at = ?2, source = 'nvt_editor' WHERE id = ?3",
+                                params![start_col, now, real_id],
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Skanuje treść notatki pod kątem linków `p{...}` oraz `[[...]]` i synchronizuje tabelę `note_links`

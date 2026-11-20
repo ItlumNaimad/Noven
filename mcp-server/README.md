@@ -1,44 +1,56 @@
-# Noven Model Context Protocol (MCP) Server
+# Noven MCP Server (`noven-mcp`) v2.1.0
 
-Serwer MCP umożliwia asystentom sztucznej inteligencji (**Antigravity**, **Claude Desktop**, **Cursor**, **Kimi CLI**, **Freebuff**) bezpośrednie połączenie z Twoją instalacją aplikacji **Noven**.
+Serwer **Model Context Protocol (MCP)** dla aplikacji desktopowej **Noven**. Pozwala agentom AI (Antigravity, Cursor, Claude Desktop, Claude Code CLI, OpenCode, Codex) bezpiecznie odczytywać i modyfikować lokalną bazę SQLite projektu Noven przez standardowe wywołania **JSON-RPC over stdio**.
 
-Dzięki temu agent AI może:
-- Tworzyć, czytać i aktualizować zadania na tablicy Kanban
-- Planować i prowadzić sprinty Scrum
-- Odczytywać oraz edytować notatki w aktywnym formacie **NovumText (.nvt)**
-- Analizować graf powiązań wiedzy Obsidian-style
-- Monitorować wskaźniki KPI i metryki wydajności w module **Pryzmat**
-- Synchronizować dane z folderami chmurowymi (Dropbox, Google Drive) oraz tworzyć commity w **Git**
+> Pełny przewodnik instalacji dla użytkowników i agentów AI znajduje się również w pliku [`../docs/AI_AGENTS_AND_MCP.md`](../docs/AI_AGENTS_AND_MCP.md).
 
 ---
 
-## Szybka instalacja
+## Wymagania
 
-Uruchom automatyczny skrypt konfigurujący klientów AI:
+- Node.js **22.5+** (serwer wykorzystuje wbudowany moduł `node:sqlite` — nie wymaga dodatkowych natywnych zależności `npm`).
+- Zbudowana lub uruchomiona aplikacja Noven (lokalna baza SQLite w `%APPDATA%/noven/noven.db` na Windows lub standardowym katalogu danych aplikacji na macOS/Linux; ścieżkę można też wskazać zmienną `NOVEN_DB_PATH`).
+
+---
+
+## Szybka Konfiguracja
+
+### Opcja 1: Skrypt pomocniczy (Claude Desktop & Cursor)
+
+W katalogu `mcp-server` uruchom:
+
 ```bash
-cd mcp-server
 node setup-clients.js
 ```
 
-### Ręczna konfiguracja Claude Desktop (`claude_desktop_config.json`)
+Skrypt automatycznie wykrywa ścieżkę tego repozytorium i dopisuje sekcję `mcpServers.noven` w konfiguracji Claude Desktop oraz Cursor, a dla pozostałych klientów (np. Antigravity, Claude Code CLI) wypisuje gotowy blok JSON do wklejenia.
+
+### Opcja 2: Ręczna konfiguracja (`mcp_config.json` / `mcp.json` / `claude_desktop_config.json`)
+
+Zastąp `<SCIEZKA_DO_REPO_NOVEN>` absolutną ścieżką do sklonowanego lub rozpakowanego katalogu z plikiem `mcp-server/index.js`:
+
 ```json
 {
   "mcpServers": {
     "noven": {
       "command": "node",
-      "args": ["C:/Users/naimad/Documents/Noven/mcp-server/index.js"]
+      "args": ["<SCIEZKA_DO_REPO_NOVEN>/mcp-server/index.js"]
     }
   }
 }
 ```
 
-### Ręczna konfiguracja Cursor (`~/.cursor/mcp.json`)
+Jeśli chcesz wskazać niestandardową lokalizację bazy danych, dodaj `env`:
+
 ```json
 {
   "mcpServers": {
     "noven": {
       "command": "node",
-      "args": ["C:/Users/naimad/Documents/Noven/mcp-server/index.js"]
+      "args": ["<SCIEZKA_DO_REPO_NOVEN>/mcp-server/index.js"],
+      "env": {
+        "NOVEN_DB_PATH": "<SCIEZKA_DO_BAZY>/noven.db"
+      }
     }
   }
 }
@@ -46,36 +58,58 @@ node setup-clients.js
 
 ---
 
-## Dostępne Narzędzia (Tools)
+## Zasoby MCP (3 zasoby)
 
-| Grupa | Narzędzie | Opis |
-|---|---|---|
-| **System** | `noven_get_status` | Status instancji aplikacji i liczba projektów |
-| **Projekty** | `noven_list_projects` | Lista wszystkich projektów wraz z folderami Vault |
-| | `noven_get_project` | Szczegółowe metadane projektu |
-| | `noven_create_project` | Utworzenie nowego projektu z opcjonalnym folderem Vault |
-| **Zadania** | `noven_list_columns` | Kolumny tablicy Kanban |
-| | `noven_list_tasks` | Pobranie wszystkich zadań projektu |
-| | `noven_create_task` | Utworzenie zadania (tytuł, opis, priorytet, termin, estymacja) |
-| | `noven_update_task` | Modyfikacja zadania |
-| | `noven_move_task` | Przeniesienie zadania między kolumnami (np. do Done) |
-| | `noven_delete_task` | Usunięcie zadania |
-| **Sprinty** | `noven_list_sprints` | Lista zaplanowanych i zakończonych sprintów |
-| | `noven_get_active_sprint`| Aktywny sprint w projekcie |
-| | `noven_create_sprint` | Zaplanowanie nowego sprintu |
-| | `noven_start_sprint` | Uruchomienie sprintu |
-| | `noven_end_sprint` | Zamknięcie sprintu i wyliczenie velocity |
-| | `noven_assign_task_to_sprint` | Przypisanie zadania do sprintu |
-| **Baza Wiedzy** | `noven_list_notes` | Lista notatek NovumText (.nvt) |
-| | `noven_get_note` | Treść dokumentu .nvt |
-| | `noven_create_note` | Utworzenie nowego dokumentu z calloutami i tagami @task{} |
-| | `noven_update_note` | Aktualizacja dokumentu .nvt |
-| | `noven_delete_note` | Usunięcie notatki |
-| | `noven_get_graph` | Węzły i krawędzie grafu wiedzy |
-| | `noven_parse_nvt` | Walidacja i renderowanie składni NovumText do HTML |
-| **Analityka** | `noven_get_kpi_summary` | Metryki Pryzmat (completion rate, overdue, workload) |
-| | `noven_get_burndown` | Wykres spalania sprintu |
-| | `noven_get_velocity` | Historia prędkości zespołu |
-| **Vault & Git** | `noven_vault_sync` | Pełna dwukierunkowa synchronizacja z folderem dyskowym |
-| | `noven_git_status` | Status repozytorium Git w folderze projektu |
-| | `noven_git_commit` | Automatyczny commit zmian w projekcie |
+| URI | Opis |
+|-----|------|
+| `noven://projects` | Lista projektów wraz z podsumowaniem aktywności |
+| `noven://cockpit` | Dzisiejszy stan Kokpitu Dnia (zadania Focus, zaległości, wydarzenia) |
+| `noven://nvt-syntax` | Wbudowana specyfikacja składni **NovumText (.nvt)** wraz z widgetami i bindingami |
+
+---
+
+## Dostępne Narzędzia MCP (49 narzędzi)
+
+### System, Schemat i Blokady Współbieżne (`AGENTS.md`)
+- `noven_get_status` — status bazy SQLite, liczba projektów/zadań/notatek/wydarzeń
+- `noven_inspect_schema` — podgląd tabel i kolumn bazy danych
+- `noven_list_locks` — lista aktywnych blokad (TTL locks) agentów AI
+- `noven_acquire_lock` — rezerwacja pliku/zakresu przez agenta AI
+- `noven_release_lock` — zwolnienie blokady
+
+### Projekty i Kolumny Kanban
+- `noven_list_projects`, `noven_get_project`, `noven_create_project`, `noven_update_project`, `noven_set_project_target_date`
+- `noven_list_columns`
+
+### Zadania (Tasks), Kanban i Planowanie Czasowe
+- `noven_list_tasks`, `noven_get_task`, `noven_get_kanban_board`
+- `noven_create_task`, `noven_update_task`, `noven_move_task`, `noven_schedule_task`, `noven_complete_task`, `noven_delete_task`
+
+### Kokpit Dnia, Kalendarz i Plan Tygodniowy
+- `noven_get_cockpit` — dzienny raport fokusowy i zadania do wykonania
+- `noven_get_week_schedule` — plan tygodniowy z wydarzeniami wielodniowymi i przedziałami godzinowymi
+- `noven_list_events`, `noven_get_event`, `noven_create_event`, `noven_update_event`, `noven_delete_event`
+- `noven_import_ics` — import wydarzeń z formatu iCalendar (`.ics`)
+
+### Sprinty (Iskry) i Metryki
+- `noven_list_sprints`, `noven_get_active_sprint`, `noven_create_sprint`, `noven_start_sprint`, `noven_end_sprint`, `noven_assign_task_to_sprint`
+- `noven_get_kpi_summary`, `noven_get_burndown`, `noven_get_velocity`
+
+### Notatki NovumText (.nvt), Graf Wiedzy, Vault i Git
+- `noven_list_notes`, `noven_get_note`, `noven_create_note`, `noven_update_note`, `noven_delete_note`
+- `noven_get_graph`, `noven_get_global_graph`
+- `noven_parse_nvt` — walidacja/parsowanie składni `.nvt`
+- `noven_vault_sync`, `noven_sync_project_files`
+- `noven_git_status`, `noven_git_commit`
+
+---
+
+## Weryfikacja Działania
+
+Uruchom wbudowany test JSON-RPC stdio:
+
+```bash
+node mcp-server/test-mcp.js
+```
+
+Test automatycznie sprawdza inicjalizację protokołu MCP (`2024-11-05`), rejestrację narzędzi (`tools/list`), zasoby (`resources/list`) oraz wywołanie `noven_get_status`.

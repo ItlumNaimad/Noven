@@ -4,6 +4,7 @@ import type { Task, Priority } from '../../types/kanban';
 import { toastStore } from '../../services/toastStore';
 import { getTeamMember, getInitials } from '../../stores/teamStore';
 import { startDraggingTask, endDraggingTask } from '../../stores/kanbanDragStore';
+import { GitHubBadge } from '../github/GitHubBadge';
 
 interface TaskCardProps {
   task: Task;
@@ -63,10 +64,20 @@ export const TaskCard: Component<TaskCardProps> = (props) => {
     props.onClick();
   };
 
+  const priorityLabelMap: Record<Priority, string> = {
+    critical: 'Krytyczny',
+    high: 'Wysoki',
+    medium: 'Średni',
+    low: 'Niski',
+    none: 'Brak',
+  };
+
   const handleContextMenu = (e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setContextMenuPos({ x: e.clientX, y: e.clientY });
+    const clampedX = Math.max(8, Math.min(e.clientX, window.innerWidth - 210));
+    const clampedY = Math.max(8, Math.min(e.clientY, window.innerHeight - 290));
+    setContextMenuPos({ x: clampedX, y: clampedY });
   };
 
   const handleCopyId = (e?: MouseEvent) => {
@@ -89,13 +100,14 @@ export const TaskCard: Component<TaskCardProps> = (props) => {
     props.onDelete?.();
   };
 
+  const handleOutsideClick = () => {
+    if (contextMenuPos()) setContextMenuPos(null);
+  };
+
   onMount(() => {
-    const handleOutsideClick = () => {
-      if (contextMenuPos()) setContextMenuPos(null);
-    };
     window.addEventListener('click', handleOutsideClick);
-    onCleanup(() => window.removeEventListener('click', handleOutsideClick));
   });
+  onCleanup(() => window.removeEventListener('click', handleOutsideClick));
 
   return (
     <>
@@ -124,13 +136,16 @@ export const TaskCard: Component<TaskCardProps> = (props) => {
         }}
       >
         <div class="task-card-header">
-          <span 
-            class="task-short-id" 
-            title="Kliknij, aby skopiować ID zadania do schowka (@task{...})"
-            onClick={handleCopyId}
-          >
-            #{shortId()}
-          </span>
+          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
+            <span 
+              class="task-short-id" 
+              title="Kliknij, aby skopiować ID zadania do schowka (@task{...})"
+              onClick={handleCopyId}
+            >
+              #{shortId()}
+            </span>
+            <GitHubBadge taskId={props.task.id} />
+          </div>
           <Show when={member()}>
             {(m) => (
               <div
@@ -246,7 +261,7 @@ export const TaskCard: Component<TaskCardProps> = (props) => {
               <span class={`priority-badge priority-${p}`} style={{ 'font-size': '9px', padding: '1px 5px' }}>
                 {p}
               </span>
-              <span>{p}</span>
+              <span>{priorityLabelMap[p]}</span>
               <Show when={props.task.priority === p}>
                 <span style={{ 'margin-left': 'auto', display: 'flex', 'align-items': 'center' }}>
                   <Check size={12} color="#10b981" />

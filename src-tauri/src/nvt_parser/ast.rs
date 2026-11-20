@@ -47,12 +47,15 @@ pub enum AstNode {
         widget_type: String,
         params: String,
     },
+    LiveEvent(String),
     PointLink(String),
     RawBlock(String),
     ModuleHeader(String),
+    FontBase(u8),
     
     // Inline nodes
     Text(String),
+    LineBreak,
     Bold(Vec<AstNode>),
     Italic(Vec<AstNode>),
     Strikethrough(Vec<AstNode>),
@@ -64,4 +67,9 @@ pub enum AstNode {
         color: String,
         content: Vec<AstNode>,
     },
+    TextAlign {
+        align: String,
+        content: Vec<AstNode>,
+    },
+    MermaidBlock(String),
 }

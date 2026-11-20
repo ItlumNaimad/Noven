@@ -13,6 +13,8 @@ pub struct AppSettings {
     pub shortcuts: HashMap<String, String>,
     pub ai: AiSettings,
     pub advanced: AdvancedSettings,
+    #[serde(default)]
+    pub integrations: IntegrationsSettings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -20,6 +22,8 @@ pub struct AppSettings {
 pub struct GeneralSettings {
     pub language: String,
     pub start_with_last_project: bool,
+    #[serde(alias = "startWithCockpit")]
+    pub start_with_cockpit: bool,
     pub auto_save_interval_sec: u32,
     pub default_project_columns: Vec<String>,
     pub date_format: String,
@@ -147,6 +151,13 @@ pub struct AdvancedSettings {
     pub database_vacuum_on_exit: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct IntegrationsSettings {
+    #[serde(alias = "githubPat")]
+    pub github_pat: Option<String>,
+}
+
 impl Default for GeneralSettings {
     fn default() -> Self {
         let mut data_dir = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -154,6 +165,7 @@ impl Default for GeneralSettings {
         Self {
             language: "pl".to_string(),
             start_with_last_project: true,
+            start_with_cockpit: true,
             auto_save_interval_sec: 30,
             default_project_columns: vec![
                 "Backlog".to_string(),
@@ -306,6 +318,7 @@ impl Default for AppSettings {
             shortcuts,
             ai: AiSettings::default(),
             advanced: AdvancedSettings::default(),
+            integrations: IntegrationsSettings::default(),
         }
     }
 }

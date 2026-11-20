@@ -1,4 +1,6 @@
-import { type Component, createSignal, For, Show, onMount } from 'solid-js';
+import { type Component, createSignal, createEffect, onCleanup, For, Show, onMount } from 'solid-js';
+import { confirmAction } from '../../stores/confirmStore';
+import { toastStore } from '../../services/toastStore';
 import { Users, Plus, Pencil, Trash2, X, Sparkles, Mail, Palette, Image as ImageIcon } from 'lucide-solid';
 import {
   teamMembers,
@@ -44,6 +46,7 @@ const PRESET_ROLES = [
 export const TeamModal: Component<TeamModalProps> = (props) => {
   const [isAdding, setIsAdding] = createSignal(false);
   const [editingMember, setEditingMember] = createSignal<TeamMember | null>(null);
+  const [isSaving, setIsSaving] = createSignal(false);
 
   // Form signals
   const [name, setName] = createSignal('');
@@ -54,6 +57,18 @@ export const TeamModal: Component<TeamModalProps> = (props) => {
 
   onMount(() => {
     loadTeamMembers();
+  });
+
+  createEffect(() => {
+    if (!props.isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        props.onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    onCleanup(() => window.removeEventListener('keydown', onKeyDown));
   });
 
   const resetForm = () => {
@@ -78,8 +93,9 @@ export const TeamModal: Component<TeamModalProps> = (props) => {
 
   const handleSave = async (e: Event) => {
     e.preventDefault();
-    if (!name().trim()) return;
+    if (!name().trim() || isSaving()) return;
 
+    setIsSaving(true);
     try {
       const edit = editingMember();
       if (edit) {
@@ -103,15 +119,19 @@ export const TeamModal: Component<TeamModalProps> = (props) => {
       resetForm();
     } catch (err) {
       console.error('Failed to save team member:', err);
+      toastStore.error(`Nie udało się zapisać członka zespołu: ${err}`);
+    } finally {
+      setIsSaving(false);
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (confirm('Czy na pewno chcesz usunąć tego członka zespołu?')) {
+    if (await confirmAction({ title: 'Usuń członka zespołu', message: 'Czy na pewno chcesz usunąć tego członka zespołu?', confirmLabel: 'Usuń', variant: 'danger' })) {
       try {
         await removeTeamMember(id);
       } catch (err) {
         console.error('Failed to delete member:', err);
+        toastStore.error(`Nie udało się usunąć członka zespołu: ${err}`);
       }
     }
   };
@@ -258,8 +278,8 @@ export const TeamModal: Component<TeamModalProps> = (props) => {
                     <button type="button" class="btn btn-secondary" onClick={resetForm}>
                       Anuluj
                     </button>
-                    <button type="submit" class="btn btn-primary">
-                      {editingMember() ? 'Zapisz Zmiany' : 'Dodaj do Zespołu'}
+                    <button type="submit" class="btn btn-primary" disabled={isSaving() || !name().trim()}>
+                      {isSaving() ? 'Zapisywanie...' : editingMember() ? 'Zapisz Zmiany' : 'Dodaj do Zespołu'}
                     </button>
                   </div>
                 </form>

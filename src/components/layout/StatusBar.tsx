@@ -35,7 +35,7 @@ export const StatusBar: Component<StatusBarProps> = (props) => {
             'align-items': 'center',
             gap: '6px',
           }}
-          onClick={() => setIsInAppTimerOpen((prev) => !prev)}
+          onClick={() => setIsInAppTimerOpen((prev: boolean) => !prev)}
           title="Kliknij, aby pokazać/ukryć widget Pomodoro"
         >
           <Timer size={13} color="#f43f5e" />

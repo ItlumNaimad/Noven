@@ -132,10 +132,8 @@ fn slugify(text: &str) -> String {
     for c in text.chars() {
         if c.is_alphanumeric() {
             slug.push(c.to_ascii_lowercase());
-        } else if c == ' ' || c == '-' || c == '_' {
-            if !slug.ends_with('-') && !slug.is_empty() {
-                slug.push('-');
-            }
+        } else if (c == ' ' || c == '-' || c == '_') && !slug.ends_with('-') && !slug.is_empty() {
+            slug.push('-');
         }
     }
     let trimmed = slug.trim_matches('-');
@@ -274,14 +272,12 @@ fn build_graph_from_notes(notes: Vec<NoteRow>, persistent_links: Vec<(String, St
             });
 
         if let Some(target_id) = found_target_id {
-            if source != *target_id {
-                if !edges.iter().any(|e| e.source == source && e.target == *target_id) {
-                    edges.push(GraphEdge {
-                        source,
-                        target: target_id.clone(),
-                        edge_type,
-                    });
-                }
+            if source != *target_id && !edges.iter().any(|e| e.source == source && e.target == *target_id) {
+                edges.push(GraphEdge {
+                    source,
+                    target: target_id.clone(),
+                    edge_type,
+                });
             }
         }
     }
@@ -333,6 +329,7 @@ mod tests {
             is_archived: false,
             cover_image: None,
             project_dir: None,
+            target_date: None,
         };
         projects::create_project(&db, proj).unwrap();
 
@@ -384,6 +381,7 @@ mod tests {
             is_archived: false,
             cover_image: None,
             project_dir: None,
+            target_date: None,
         };
         projects::create_project(&db, proj).unwrap();
 

@@ -1,4 +1,5 @@
 import { type Component, createSignal, createResource, For, Show } from 'solid-js';
+import { confirmAction } from '../../stores/confirmStore';
 import { Plus, Play, Trash2, ArrowRight, ArrowLeft, Calendar, Flame, Layers, Sparkles } from 'lucide-solid';
 import { sprints, activeSprint, createSprint, startSprint, deleteSprint, assignTaskToSprint } from '../../stores/sprintStore';
 import { invoke } from '@tauri-apps/api/core';
@@ -44,7 +45,7 @@ export const SprintPlanner: Component<{ projectId: string }> = (props) => {
   };
 
   const handleDelete = async (sprintId: string) => {
-    if (confirm('Czy na pewno chcesz usunąć ten sprint? Zadania powrócą do backlogu.')) {
+    if (await confirmAction({ title: 'Usuń sprint', message: 'Czy na pewno chcesz usunąć ten sprint? Zadania powrócą do backlogu.', confirmLabel: 'Usuń sprint', variant: 'danger' })) {
       await deleteSprint(sprintId, props.projectId);
       refetchTasks();
     }

@@ -1,4 +1,4 @@
-import { type Component, createSignal, createEffect, For, Show } from 'solid-js';
+import { type Component, createSignal, createEffect, onCleanup, For, Show } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import { toastStore } from '../../services/toastStore';
 import '../../styles/modal.css';
@@ -19,6 +19,18 @@ export const QuickTaskModal: Component<QuickTaskModalProps> = (props) => {
   const [description, setDescription] = createSignal('');
   const [priority, setPriority] = createSignal('none');
   const [isSubmitting, setIsSubmitting] = createSignal(false);
+
+  createEffect(() => {
+    if (!props.isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        props.onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    onCleanup(() => window.removeEventListener('keydown', onKeyDown));
+  });
 
   createEffect(() => {
     if (props.isOpen) {

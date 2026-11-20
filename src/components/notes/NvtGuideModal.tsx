@@ -1,6 +1,7 @@
 import { type Component, createSignal, createEffect, For, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { invoke } from '@tauri-apps/api/core';
+import { renderMermaidDiagrams } from '../../lib/mermaidRenderer';
 import { BookOpen, FileText, Search, Copy, Check, ExternalLink, Sparkles, Plus, Grid, Columns } from 'lucide-solid';
 import { handleEditorKeyDown } from '../../lib/editorUtils';
 import { toastStore } from '../../services/toastStore';
@@ -22,7 +23,7 @@ interface NvtPreset {
 
 interface NvtCardItem {
   id: string;
-  category: 'tasks' | 'callouts' | 'formatting' | 'tables' | 'charts' | 'graph';
+  category: 'tasks' | 'callouts' | 'formatting' | 'tables' | 'charts' | 'graph' | 'calendar';
   title: string;
   syntax: string;
   badge: string;
@@ -269,6 +270,78 @@ Możesz nadawać kolory dowolnym fragmentom tekstu:
 vline{height="1.4em", color="#38bdf8"} c{cyan}[Wpis architektury] Tekst bezpośrednio obok separatora.
 `,
   },
+  {
+    id: 'alignment',
+    category: 'formatting',
+    name: '[Pozycjonowanie Tekstu (Lewo, Środek, Prawo, Justowanie)]',
+    badge: 'Wyrównanie & Align',
+    code: `# Pozycjonowanie i Wyrównywanie Tekstu w NVT
+
+NovumText wspiera dedykowane bloki i znaczniki inline do wyrównywania tekstu:
+
+## 1. Wyśrodkowanie (center)
+center{
+Ten tekst jest idealnie wyśrodkowany na stronie dokumentu.
+Możesz umieszczać tu dedykowane cytaty, wstępy lub hasła.
+}
+
+## 2. Wyrównanie do Prawej (right)
+right{
+Autor: Zespół Noven
+Data wydania: 2026-10-24
+Wersja specyfikacji: 2.5
+}
+
+## 3. Wyjustowanie / Wypełnienie Tekstu (justify)
+justify{
+Wyjustowany akapit rozkłada odstępy między wyrazami równomiernie od lewej do prawej krawędzi bloku, gwarantując elegancki, profesjonalny wygląd typograficzny artykułu lub raportu.
+}
+
+## 4. Wyrównanie Inline:
+Możesz również formatować poszczególne fragmenty: center{wyśrodkowany fragment}, right{podpis po prawej} lub align{justify, długi wyjustowany fragment tekstu}.`,
+  },
+  {
+    id: 'mermaid',
+    category: 'charts',
+    name: '[Diagramy Mermaid (Grafy, Sekwencje, Stany)]',
+    badge: 'Mermaid AST',
+    code: `# Diagramy Mermaid w Dokumentach NVT
+
+Noven renderuje interaktywne diagramy Mermaid bezpośrednio w podglądzie dokumentu!
+
+## 1. Graf Przepływu (Flowchart):
+\`\`\`mermaid
+graph TD
+    A[Start: Inicjalizacja Projektu] --> B{Wybór Architektury}
+    B -->|Tauri v2 + Rust| C[Wysoka Wydajność]
+    B -->|Electron| D[Wysoki Narzut RAM]
+    C --> E[Noven Core Ready]
+\`\`\`
+
+## 2. Diagram Sekwencji:
+\`\`\`mermaid
+sequenceDiagram
+    autonumber
+    actor Dev as Programista
+    participant UI as Noven UI
+    participant Rust as Rust Backend
+    participant SQLite as SQLite WAL
+    Dev->>UI: Wstaw zadanie @task
+    UI->>Rust: parse_nvt_content
+    Rust->>SQLite: Transakcja WAL
+    SQLite-->>UI: Live Event task-created
+\`\`\`
+
+## 3. Diagram Stanów:
+\`\`\`mermaid
+stateDiagram-v2
+    [*] --> Planowane
+    Planowane --> WToku: Przeciągnięcie w Kanbanie
+    WToku --> Przegląd: Oznaczenie checkboxa
+    Przegląd --> Ukończone: Zatwierdzenie
+    Ukończone --> [*]
+\`\`\``,
+  },
 ];
 
 const NVT_CARDS: NvtCardItem[] = [
@@ -375,13 +448,13 @@ box{}`,
     id: 'card_formatting',
     category: 'formatting',
     title: 'Formatowanie Tekstu & Nagłówki',
-    syntax: '**bold** | //italic// | __underline__ | ~~strike~~',
+    syntax: '*{bold} | _{italic} | __{underline} | ~{strike}',
     badge: 'Typografia',
     description: 'Bogate formatowanie tekstu z obsługą pogrubień, kursywy, podkreśleń, przekreśleń i rozmiarów czcionek.',
     code: `# Nagłówek H1 Główny
 ## Nagłówek H2 Podsekcji
-Tekst **pogrubiony**, //kursywa//, __podkreślony__ oraz ~~przekreślony~~.
-+++Powiększony tekst+++ oraz ---pomniejszony tekst kontekstowy---`,
+Tekst *{pogrubiony}, _{kursywa}, __{podkreślony} oraz ~{przekreślony}.
++++{Powiększony tekst} oraz --{pomniejszony tekst kontekstowy}`,
   },
   {
     id: 'card_image',
@@ -473,11 +546,31 @@ Przejdź do pliku: p{baza-danych.nvt}
 Przejdź do sekcji: p{architektura#backend | Backend Architektury}
 Lokalny skok w dokumencie: p{#backend}`,
   },
+  {
+    id: 'card_event_ref',
+    category: 'calendar',
+    title: 'Odnośnik do Wydarzenia @event{}',
+    syntax: '@event{short_id} | @event{tytuł} | @event{id|alias}',
+    badge: 'Live Calendar Ref',
+    description: 'Wstawia interaktywny chip wydarzenia z bazy SQLite (tytuł, przedział godzin lub wielodniowy zakres oraz lokalizację). Kliknięcie chipa pozwala na jego edycję.',
+    code: `- Najbliższe konsultacje: @event{ev01}
+- Z własną etykietą: @event{ev01|Konsultacje Semestralne}`,
+  },
+  {
+    id: 'card_calendar_widget',
+    category: 'calendar',
+    title: 'Osadzony Widget Harmonogramu calendar{}',
+    syntax: 'calendar{days=14, project="current"|"all", limit=8}',
+    badge: 'Live Schedule Block',
+    description: 'Generuje na żywo listę nadchodzących wydarzeń z kalendarza projektu lub wszystkich projektów na podstawie bazy danych.',
+    code: `calendar{days=14, project="current", title="Nadchodzące wydarzenia projektu"}`,
+  },
 ];
 
 const CATEGORIES = [
   { id: 'all', label: 'Wszystkie' },
   { id: 'tasks', label: 'Zadania & Atomy' },
+  { id: 'calendar', label: 'Kalendarz & @event{}' },
   { id: 'callouts', label: 'Wyróżnienia & Ramki' },
   { id: 'formatting', label: 'Formatowanie & Listy' },
   { id: 'tables', label: 'Tabele' },
@@ -518,6 +611,20 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
       parseNvt(text);
     }, 150);
     return () => clearTimeout(timer);
+  });
+
+  // Renderowanie diagramów Mermaid w podglądzie przewodnika
+  createEffect(() => {
+    const _html = renderedHtml();
+    if (!props.isOpen || !_html) return;
+    setTimeout(async () => {
+      try {
+        const previewEl = document.querySelector('.nvt-guide-preview');
+        await renderMermaidDiagrams(previewEl);
+      } catch (err) {
+        console.warn('NvtGuideModal Mermaid render error:', err);
+      }
+    }, 60);
   });
 
   const handleSelectPreset = (preset: NvtPreset) => {
@@ -617,8 +724,8 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
           <div
             class="nvt-cheatsheet-modal"
             style={{
-              width: '1240px',
-              'max-width': '96vw',
+              width: 'min(1080px, 94vw)',
+              'max-width': '94vw',
               height: '88vh',
               'max-height': '860px',
               background: '#0c0d14',

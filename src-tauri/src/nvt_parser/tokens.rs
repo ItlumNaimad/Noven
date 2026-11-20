@@ -45,9 +45,10 @@ pub enum Token {
         content: String,
     },
     LiveWidget {
-        widget_type: String,   // "bar_graph", "circle_graph", "progress_bar", "burndown", "kanban", "task_list"
+        widget_type: String,   // "bar_graph", "circle_graph", "progress_bar", "burndown", "kanban", "task_list", "calendar"
         params: String,
     },
+    LiveEvent(String),         // @event{short_id|id=...|title}
     PointLink(String),         // p{slug}
     RawBlock(String),          // raw{s} ... raw{e}
     HorizontalRule(String),    // params
@@ -56,7 +57,14 @@ pub enum Token {
         color: String,
         content: String,
     },
+    TextAlign {
+        align: String,
+        content: String,
+    },
+    MermaidBlock(String),
     ModuleHeader(String),
+    FontBase(u8),
     Newline,
+    LineBreak,
     Eof,
 }

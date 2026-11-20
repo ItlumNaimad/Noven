@@ -1,5 +1,7 @@
-import { type Component, createSignal, createEffect, For, Show, createMemo } from 'solid-js';
+import { type Component, createSignal, createEffect, onMount, onCleanup, For, Show, createMemo } from 'solid-js';
+import { confirmAction } from '../../stores/confirmStore';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import {
   FilePlus,
   FolderPlus,
@@ -12,22 +14,14 @@ import {
   Trash2,
   FolderInput,
   BookOpen,
+  ImagePlus,
 } from 'lucide-solid';
 import { NoteSplitView } from './NoteSplitView';
 import { NovenLiteModal } from '../novenlite/NovenLiteModal';
 import { toastStore } from '../../services/toastStore';
+import type { Note } from '../../types/kanban';
+export type { Note } from '../../types/kanban';
 import '../../styles/foldertree.css';
-
-export interface Note {
-  id: string;
-  project_id: string;
-  title: string;
-  content: string;
-  content_hash: string;
-  created_at: string;
-  updated_at: string;
-  folder?: string | null;
-}
 
 interface NotesDashboardProps {
   projectId: string;
@@ -102,6 +96,28 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
     }
   });
 
+  onMount(() => {
+    let unlistenCreated: (() => void) | undefined;
+    let unlistenUpdated: (() => void) | undefined;
+
+    listen<any>('note-created', (e) => {
+      if (e.payload?.project_id === props.projectId) {
+        loadNotes();
+      }
+    }).then((u) => { unlistenCreated = u; }).catch(() => {});
+
+    listen<any>('note-updated', (e) => {
+      if (e.payload?.project_id === props.projectId) {
+        loadNotes();
+      }
+    }).then((u) => { unlistenUpdated = u; }).catch(() => {});
+
+    onCleanup(() => {
+      unlistenCreated?.();
+      unlistenUpdated?.();
+    });
+  });
+
   // Wszystkie foldery (z notatek + utworzone przez użytkownika)
   const allFolders = createMemo(() => {
     const fromNotes = noteList()
@@ -143,7 +159,7 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
       const newNote = await invoke<Note>('create_note', {
         projectId: props.projectId,
         title: f ? `Nowa Notatka (${f})` : 'Nowa Notatka',
-        content: `# Nowa Notatka\\n\\n`,
+        content: '# Nowa Notatka\n\n',
         folder: f || null,
       });
       setNoteList((prev) => [newNote, ...prev]);
@@ -209,10 +225,62 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
     }
   };
 
+  const handleUploadImageToFolder = async (file: File, folderName: string) => {
+    if (!props.projectId) {
+      toastStore.error('Wybierz projekt przed przesłaniem grafiki');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async (evt) => {
+      const base64Url = evt.target?.result as string;
+      if (!base64Url) return;
+      try {
+        const res: any = await invoke('save_project_image', {
+          projectId: props.projectId,
+          folder: folderName || null,
+          fileName: file.name,
+          base64Data: base64Url,
+          createNote: true,
+        });
+        toastStore.success(`Dodano grafikę "${file.name}" do folderu "${folderName || 'Główne'}"`);
+        await loadNotes();
+        if (res.note_id) {
+          setActiveNoteId(res.note_id);
+          props.onSelectNote?.(res.note_id);
+          if (folderName) {
+            setExpandedFolders((prev) => ({ ...prev, [folderName]: true }));
+          }
+        }
+      } catch (err) {
+        console.error('Failed to save project image:', err);
+        toastStore.error(`Błąd zapisu grafiki: ${err}`);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleDropOnFolder = async (e: DragEvent, targetFolder: string) => {
     e.preventDefault();
     e.stopPropagation();
     setDragOverFolder(null);
+
+    // 1. Sprawdź, czy upuszczono pliki graficzne z dysku / eksploratora
+    const files = e.dataTransfer?.files;
+    if (files && files.length > 0) {
+      let imageCount = 0;
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(file.name)) {
+          imageCount++;
+          await handleUploadImageToFolder(file, targetFolder);
+        }
+      }
+      if (imageCount > 0) {
+        return;
+      }
+    }
+
+    // 2. Standardowe przenoszenie notatki w drzewie
     let noteId = e.dataTransfer?.getData('application/noven-note-id');
     if (!noteId) {
       const raw = e.dataTransfer?.getData('application/noven-note');
@@ -233,13 +301,15 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
   };
 
   const handleDeleteNote = async (noteId: string, title: string) => {
-    if (!confirm(`Czy na pewno chcesz usunąć notatkę "${title}"?`)) return;
+    if (!(await confirmAction({ title: 'Usuń notatkę', message: `Czy na pewno chcesz usunąć notatkę "${title}"?`, confirmLabel: 'Usuń', variant: 'danger' }))) return;
     try {
       await invoke('delete_note', { noteId });
-      setNoteList((prev) => prev.filter((n) => n.id !== noteId));
+      const updated = noteList().filter((n) => n.id !== noteId);
+      setNoteList(updated);
       if (activeNoteId() === noteId) {
-        const remaining = noteList().filter((n) => n.id !== noteId);
-        setActiveNoteId(remaining.length > 0 ? remaining[0].id : null);
+        const nextId = updated.length > 0 ? updated[0].id : null;
+        setActiveNoteId(nextId);
+        props.onSelectNote?.(nextId);
       }
       toastStore.info(`Usunięto notatkę "${title}"`);
     } catch (err) {
@@ -421,6 +491,25 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
                       class="tree-folder-actions"
                       onClick={(e) => e.stopPropagation()}
                     >
+                      <label
+                        class="tree-folder-action-btn"
+                        title={`Prześlij grafikę do folderu ${folderName}`}
+                        style={{ cursor: 'pointer', display: 'inline-flex', 'align-items': 'center' }}
+                      >
+                        <ImagePlus size={12} color="#38bdf8" />
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const input = e.target as HTMLInputElement;
+                            if (input.files && input.files[0]) {
+                              handleUploadImageToFolder(input.files[0], folderName);
+                              input.value = '';
+                            }
+                          }}
+                        />
+                      </label>
                       <button
                         class="tree-folder-action-btn"
                         title={`Dodaj notatkę do folderu ${folderName}`}
@@ -516,6 +605,25 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
                       class="tree-folder-actions"
                       onClick={(e) => e.stopPropagation()}
                     >
+                      <label
+                        class="tree-folder-action-btn"
+                        title="Prześlij grafikę do folderu głównego"
+                        style={{ cursor: 'pointer', display: 'inline-flex', 'align-items': 'center' }}
+                      >
+                        <ImagePlus size={12} color="#38bdf8" />
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const input = e.target as HTMLInputElement;
+                            if (input.files && input.files[0]) {
+                              handleUploadImageToFolder(input.files[0], '');
+                              input.value = '';
+                            }
+                          }}
+                        />
+                      </label>
                       <button
                         class="tree-folder-action-btn"
                         title="Dodaj notatkę główną"
@@ -590,6 +698,7 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
               Wybierz folder docelowy:
             </div>
             <select
+              value={noteList().find((n) => n.id === movingNoteId())?.folder || ''}
               style={{
                 background: '#0d0d12',
                 border: '1px solid rgba(255,255,255,0.12)',

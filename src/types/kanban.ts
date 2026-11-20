@@ -5,6 +5,8 @@ export interface Project {
   color: string;
   cover_image?: string | null;
   project_dir?: string | null;
+  target_date?: string | null;
+  has_sprints?: boolean;
 }
 
 export interface KanbanColumn {
@@ -35,6 +37,7 @@ export interface Task {
   sprint_id?: string | null;
   short_id?: string | null;
   assignee_id?: string | null;
+  scheduled_date?: string | null;
   created_at?: string;
   updated_at?: string;
   source?: string;
@@ -50,5 +53,17 @@ export interface TeamMember {
   avatar_color: string;
   avatar_url?: string | null;
   created_at: string;
+}
+
+export interface Note {
+  id: string;
+  project_id: string;
+  title: string;
+  content: string;
+  content_hash: string;
+  created_at: string;
+  updated_at: string;
+  folder?: string | null;
+  file_path?: string | null;
 }
 

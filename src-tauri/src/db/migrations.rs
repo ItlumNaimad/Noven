@@ -1,6 +1,14 @@
 use rusqlite::Connection;
 
-pub fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
+fn apply_migration(conn: &mut Connection, version: i32, sql: &str) -> Result<(), rusqlite::Error> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(sql)?;
+    tx.execute("INSERT INTO schema_version (version) VALUES (?1)", [version])?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
     conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_version (
             version INTEGER PRIMARY KEY,
@@ -18,7 +26,9 @@ pub fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
         .unwrap_or(0);
 
     if current_version < 1 {
-        conn.execute_batch(
+        apply_migration(
+            conn,
+            1,
             "
             CREATE TABLE projects (
                 id TEXT PRIMARY KEY,
@@ -105,11 +115,12 @@ pub fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
             );
             "
         )?;
-        conn.execute("INSERT INTO schema_version (version) VALUES (1)", [])?;
     }
 
     if current_version < 2 {
-        conn.execute_batch(
+        apply_migration(
+            conn,
+            2,
             "
             CREATE TABLE sprints (
                 id TEXT PRIMARY KEY,
@@ -158,23 +169,26 @@ pub fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
             CREATE TRIGGER ensure_daily_stats_exists
             BEFORE INSERT ON tasks
             BEGIN
-                INSERT OR IGNORE INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
-                VALUES (lower(hex(randomblob(16))), NEW.project_id, date('now'), 0, 0, 0);
+                INSERT INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
+                VALUES (lower(hex(randomblob(16))), NEW.project_id, date('now'), 0, 0, 0)
+                ON CONFLICT(project_id, date) DO NOTHING;
             END;
 
             CREATE TRIGGER ensure_daily_stats_exists_update
-            BEFORE UPDATE ON tasks
+            BEFORE UPDATE OF completed_at ON tasks
             BEGIN
-                INSERT OR IGNORE INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
-                VALUES (lower(hex(randomblob(16))), NEW.project_id, date('now'), 0, 0, 0);
+                INSERT INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
+                VALUES (lower(hex(randomblob(16))), NEW.project_id, date('now'), 0, 0, 0)
+                ON CONFLICT(project_id, date) DO NOTHING;
             END;
 
             CREATE TRIGGER ensure_daily_stats_exists_move
             BEFORE INSERT ON task_movements
             BEGIN
-                INSERT OR IGNORE INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
+                INSERT INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
                 SELECT lower(hex(randomblob(16))), project_id, date('now'), 0, 0, 0
-                FROM tasks WHERE id = NEW.task_id;
+                FROM tasks WHERE id = NEW.task_id
+                ON CONFLICT(project_id, date) DO NOTHING;
             END;
 
             -- Trigger: Rejestrowanie utworzenia taska
@@ -216,11 +230,12 @@ pub fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
             END;
             "
         )?;
-        conn.execute("INSERT INTO schema_version (version) VALUES (2)", [])?;
     }
 
     if current_version < 3 {
-        conn.execute_batch(
+        apply_migration(
+            conn,
+            3,
             "
             CREATE TABLE notes (
                 id TEXT PRIMARY KEY,
@@ -245,22 +260,24 @@ pub fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
             CREATE INDEX idx_note_links_to ON note_links(to_note_id);
             "
         )?;
-        conn.execute("INSERT INTO schema_version (version) VALUES (3)", [])?;
     }
 
     if current_version < 4 {
-        conn.execute_batch(
+        apply_migration(
+            conn,
+            4,
             "
             ALTER TABLE tasks ADD COLUMN short_id TEXT;
             UPDATE tasks SET short_id = lower(substr(id, 1, 4)) WHERE short_id IS NULL AND id IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_tasks_short_id ON tasks(short_id);
             "
         )?;
-        conn.execute("INSERT INTO schema_version (version) VALUES (4)", [])?;
     }
 
     if current_version < 5 {
-        conn.execute_batch(
+        apply_migration(
+            conn,
+            5,
             "
             CREATE TABLE IF NOT EXISTS team_members (
                 id TEXT PRIMARY KEY,
@@ -278,27 +295,326 @@ pub fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
             ALTER TABLE projects ADD COLUMN cover_image TEXT;
             "
         )?;
-        conn.execute("INSERT INTO schema_version (version) VALUES (5)", [])?;
     }
 
     if current_version < 6 {
-        conn.execute_batch(
+        apply_migration(
+            conn,
+            6,
             "
             ALTER TABLE projects ADD COLUMN project_dir TEXT;
             "
         )?;
-        conn.execute("INSERT INTO schema_version (version) VALUES (6)", [])?;
     }
 
     if current_version < 7 {
-        conn.execute_batch(
+        apply_migration(
+            conn,
+            7,
             "
             ALTER TABLE notes ADD COLUMN folder TEXT DEFAULT '';
             CREATE INDEX IF NOT EXISTS idx_notes_folder ON notes(project_id, folder);
             "
         )?;
-        conn.execute("INSERT INTO schema_version (version) VALUES (7)", [])?;
+    }
+
+    if current_version < 8 {
+        apply_migration(
+            conn,
+            8,
+            "
+            -- 1. Poprawa triggerów daily_stats: zastąpienie kruchych INSERT OR IGNORE nowoczesnym ON CONFLICT DO NOTHING (fix błędu UPSERT z instrukcja.md)
+            DROP TRIGGER IF EXISTS ensure_daily_stats_exists;
+            DROP TRIGGER IF EXISTS ensure_daily_stats_exists_update;
+            DROP TRIGGER IF EXISTS ensure_daily_stats_exists_move;
+
+            CREATE TRIGGER ensure_daily_stats_exists
+            BEFORE INSERT ON tasks
+            BEGIN
+                INSERT INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
+                VALUES (lower(hex(randomblob(16))), NEW.project_id, date('now'), 0, 0, 0)
+                ON CONFLICT(project_id, date) DO NOTHING;
+            END;
+
+            CREATE TRIGGER ensure_daily_stats_exists_update
+            BEFORE UPDATE OF completed_at ON tasks
+            BEGIN
+                INSERT INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
+                VALUES (lower(hex(randomblob(16))), NEW.project_id, date('now'), 0, 0, 0)
+                ON CONFLICT(project_id, date) DO NOTHING;
+            END;
+
+            CREATE TRIGGER ensure_daily_stats_exists_move
+            BEFORE INSERT ON task_movements
+            BEGIN
+                INSERT INTO daily_stats (id, project_id, date, tasks_created, tasks_completed, tasks_moved)
+                SELECT lower(hex(randomblob(16))), project_id, date('now'), 0, 0, 0
+                FROM tasks WHERE id = NEW.task_id
+                ON CONFLICT(project_id, date) DO NOTHING;
+            END;
+
+            -- 2. Kolumna file_path w tabeli notes dla jednoznacznego powiązania z plikiem w Vault (MCP-05)
+            ALTER TABLE notes ADD COLUMN file_path TEXT;
+
+            -- 3. Kolumna source w tabeli task_movements do śledzenia źródła zmian (AGENTS.md P4 / DATA-07)
+            ALTER TABLE task_movements ADD COLUMN source TEXT DEFAULT 'ui';
+
+            -- 4. Indeksy dla gorących ścieżek zapytań (DATA-06)
+            CREATE INDEX IF NOT EXISTS idx_tasks_project_sort ON tasks(project_id, sort_order);
+            CREATE INDEX IF NOT EXISTS idx_tasks_column ON tasks(column_id);
+            CREATE INDEX IF NOT EXISTS idx_tasks_sprint ON tasks(sprint_id);
+            CREATE INDEX IF NOT EXISTS idx_tasks_completed ON tasks(project_id, completed_at);
+            "
+        )?;
+    }
+
+    if current_version < 9 {
+        apply_migration(
+            conn,
+            9,
+            "
+            -- 1. Termin oddania projektu (target_date / deadline)
+            ALTER TABLE projects ADD COLUMN target_date TEXT;
+
+            -- 2. Data zaplanowania zadania na dany dzień w układzie tygodnia (scheduled_date)
+            ALTER TABLE tasks ADD COLUMN scheduled_date TEXT;
+            CREATE INDEX IF NOT EXISTS idx_tasks_scheduled_date ON tasks(scheduled_date);
+
+            -- 3. Tabela wydarzeń, spotkań i terminów w kalendarzu
+            CREATE TABLE IF NOT EXISTS calendar_events (
+                id TEXT PRIMARY KEY,
+                project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+                title TEXT NOT NULL,
+                description TEXT DEFAULT '',
+                event_date TEXT NOT NULL,
+                end_date TEXT,
+                event_type TEXT DEFAULT 'event',
+                color TEXT DEFAULT '#6366f1',
+                all_day INTEGER DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_calendar_events_date ON calendar_events(event_date);
+            CREATE INDEX IF NOT EXISTS idx_calendar_events_project ON calendar_events(project_id);
+            "
+        )?;
+    }
+
+    if current_version < 10 {
+        apply_migration(
+            conn,
+            10,
+            "
+            -- 1. Konfiguracja połączenia projektu z GitHubem
+            CREATE TABLE IF NOT EXISTS github_integrations (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+                repo_owner TEXT NOT NULL,
+                repo_name TEXT NOT NULL,
+                sync_direction TEXT DEFAULT 'bidirectional',
+                auto_sync_interval_mins INTEGER DEFAULT 0,
+                sync_labels INTEGER DEFAULT 1,
+                sync_milestones INTEGER DEFAULT 1,
+                last_synced_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            -- 2. Mapowanie kolumn Kanbanu na statusy / etykiety GitHub
+            CREATE TABLE IF NOT EXISTS github_column_mappings (
+                id TEXT PRIMARY KEY,
+                integration_id TEXT NOT NULL REFERENCES github_integrations(id) ON DELETE CASCADE,
+                column_id TEXT NOT NULL REFERENCES kanban_columns(id) ON DELETE CASCADE,
+                github_status_name TEXT NOT NULL,
+                github_state TEXT DEFAULT 'open',
+                status_label TEXT,
+                UNIQUE(integration_id, column_id)
+            );
+
+            -- 3. Powiązanie zadań (Atomów) z GitHub Issues
+            CREATE TABLE IF NOT EXISTS github_task_links (
+                task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+                integration_id TEXT NOT NULL REFERENCES github_integrations(id) ON DELETE CASCADE,
+                github_issue_id INTEGER NOT NULL,
+                github_issue_number INTEGER NOT NULL,
+                github_node_id TEXT NOT NULL,
+                github_html_url TEXT NOT NULL,
+                github_updated_at TEXT NOT NULL,
+                local_hash_at_sync TEXT NOT NULL,
+                last_synced_at TEXT NOT NULL,
+                sync_status TEXT DEFAULT 'synced'
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_github_task_links_issue ON github_task_links(github_issue_number);
+            CREATE INDEX IF NOT EXISTS idx_github_task_links_integration ON github_task_links(integration_id);
+            "
+        )?;
+    }
+
+    if current_version < 11 {
+        apply_migration(
+            conn,
+            11,
+            "
+            -- Rozszerzenie integracji GitHub o Projects v2 (Faza 2)
+            ALTER TABLE github_integrations ADD COLUMN project_v2_number INTEGER;
+            ALTER TABLE github_integrations ADD COLUMN project_v2_node_id TEXT;
+            ALTER TABLE github_column_mappings ADD COLUMN github_field_option_id TEXT;
+            ALTER TABLE github_task_links ADD COLUMN github_project_item_id TEXT;
+            "
+        )?;
+    }
+
+    if current_version < 12 {
+        apply_migration(
+            conn,
+            12,
+            "
+            -- Rozszerzenie wydarzeń kalendarza o short_id (referencje @event{}) oraz lokalizację
+            ALTER TABLE calendar_events ADD COLUMN short_id TEXT;
+            ALTER TABLE calendar_events ADD COLUMN location TEXT DEFAULT '';
+            UPDATE calendar_events SET short_id = lower(substr(id, 1, 4)) WHERE short_id IS NULL OR short_id = '';
+            CREATE INDEX IF NOT EXISTS idx_calendar_events_short_id ON calendar_events(short_id);
+            "
+        )?;
+    }
+
+    if current_version < 13 {
+        apply_migration(
+            conn,
+            13,
+            "
+            -- Historia konwersacji Novus AI (persystencja wątków i wiadomości w SQLite)
+            CREATE TABLE IF NOT EXISTS novus_conversations (
+                id TEXT PRIMARY KEY,
+                project_id TEXT,
+                title TEXT NOT NULL,
+                spectrum_mode TEXT NOT NULL DEFAULT 'all',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS novus_messages (
+                id TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system')),
+                content TEXT NOT NULL,
+                problems_json TEXT NOT NULL DEFAULT '[]',
+                related_notes_json TEXT NOT NULL DEFAULT '[]',
+                related_tasks_json TEXT NOT NULL DEFAULT '[]',
+                suggested_tasks_json TEXT NOT NULL DEFAULT '[]',
+                spectrum_mode TEXT,
+                model_name TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (conversation_id) REFERENCES novus_conversations(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_novus_conversations_project_updated
+                ON novus_conversations(project_id, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_novus_messages_conversation_created
+                ON novus_messages(conversation_id, created_at ASC);
+            "
+        )?;
     }
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_migrations_apply_successfully() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run_migrations(&mut conn).unwrap();
+
+        let version: i32 = conn
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM schema_version",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        assert_eq!(version, 13);
+    }
+
+    #[test]
+    fn test_upsert_on_conflict_with_triggers() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run_migrations(&mut conn).unwrap();
+
+        // Stwórz projekt i kolumnę kanban
+        conn.execute(
+            "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p-upsert', 'Test Upsert', '2026-10-21', '2026-10-21')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO kanban_columns (id, project_id, name, sort_order, created_at) VALUES ('c-todo', 'p-upsert', 'To Do', 0, '2026-10-21')",
+            [],
+        ).unwrap();
+
+        // 1. Pierwszy INSERT zadania (uruchamia BEFORE INSERT trigger)
+        conn.execute(
+            "INSERT INTO tasks (id, project_id, column_id, title, sort_order, created_at, updated_at)
+             VALUES ('task-upsert-1', 'p-upsert', 'c-todo', 'Pierwotny tytuł', 0, '2026-10-21', '2026-10-21')",
+            [],
+        ).unwrap();
+
+        // 2. Operacja UPSERT z ON CONFLICT (wcześniej rzucała IntegrityError na daily_stats z powodu triggerów)
+        let upsert_res = conn.execute(
+            "INSERT INTO tasks (id, project_id, column_id, title, sort_order, created_at, updated_at)
+             VALUES ('task-upsert-1', 'p-upsert', 'c-todo', 'Zaktualizowany tytuł', 1, '2026-10-21', '2026-10-21')
+             ON CONFLICT(id) DO UPDATE SET title = excluded.title, sort_order = excluded.sort_order",
+            [],
+        );
+
+        assert!(upsert_res.is_ok(), "Operacja UPSERT powinna przejść bez błędów IntegrityError");
+
+        let title: String = conn.query_row(
+            "SELECT title FROM tasks WHERE id = 'task-upsert-1'",
+            [],
+            |r| r.get(0),
+        ).unwrap();
+        assert_eq!(title, "Zaktualizowany tytuł");
+    }
+
+    #[test]
+    fn test_failed_migration_rolls_back_atomically() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run_migrations(&mut conn).unwrap();
+
+        // Próba migracji z błędem w SQL
+        let res = apply_migration(&mut conn, 14,
+            "
+            CREATE TABLE test_partial (id TEXT PRIMARY KEY);
+            THIS_IS_INVALID_SQL_THAT_FAILS;
+            ",
+        );
+        assert!(res.is_err());
+
+        // Wersja 14 nie powinna zostać zarejestrowana (stan bazy pozostaje na v13)
+        let version: i32 = conn
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM schema_version",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(version, 13);
+
+        // Tabela test_partial nie powinna istnieć w bazie (wycofana przez rollback transakcji)
+        let table_exists: bool = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='test_partial'",
+                [],
+                |row| Ok(row.get::<_, i64>(0)? > 0),
+            )
+            .unwrap();
+        assert!(!table_exists);
+    }
+}
+

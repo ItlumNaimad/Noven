@@ -2,17 +2,34 @@ import { createSignal } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import type { Sprint } from '../types/sprint';
 import type { Task } from '../types/kanban';
+import { toastStore } from '../services/toastStore';
 
 export const [sprints, setSprints] = createSignal<Sprint[]>([]);
 export const [activeSprint, setActiveSprint] = createSignal<Sprint | null>(null);
 
+let latestSprintProjectId: string | null = null;
+
 export async function loadSprints(projectId: string) {
+  if (!projectId) {
+    setSprints([]);
+    setActiveSprint(null);
+    return;
+  }
+  const switching = latestSprintProjectId !== projectId;
+  latestSprintProjectId = projectId;
+  if (switching) {
+    // Wyczyść poprzedni projekt natychmiast, aby uniknąć migotania starych sprintów
+    setSprints([]);
+    setActiveSprint(null);
+  }
   try {
     const data = await invoke<Sprint[]>('list_sprints', { projectId });
+    if (latestSprintProjectId !== projectId) return;
     setSprints(data);
-    setActiveSprint(data.find(s => s.is_active) || null);
+    setActiveSprint(data.find((s) => s.is_active) || null);
   } catch (error) {
     console.error('Failed to load sprints:', error);
+    toastStore.error('Nie udało się wczytać sprintów');
   }
 }
 
@@ -34,6 +51,7 @@ export async function createSprint(projectId: string, name: string, goal: string
     await loadSprints(projectId);
   } catch (error) {
     console.error('Failed to create sprint:', error);
+    toastStore.error(`Nie udało się utworzyć sprintu: ${error}`);
   }
 }
 
@@ -43,6 +61,7 @@ export async function startSprint(sprintId: string, projectId: string) {
     await loadSprints(projectId);
   } catch (error) {
     console.error('Failed to start sprint:', error);
+    toastStore.error(`Nie udało się uruchomić sprintu: ${error}`);
   }
 }
 
@@ -52,6 +71,7 @@ export async function endSprint(sprintId: string, projectId: string, velocity: n
     await loadSprints(projectId);
   } catch (error) {
     console.error('Failed to end sprint:', error);
+    toastStore.error(`Nie udało się zakończyć sprintu: ${error}`);
   }
 }
 
@@ -61,6 +81,7 @@ export async function deleteSprint(sprintId: string, projectId: string) {
     await loadSprints(projectId);
   } catch (error) {
     console.error('Failed to delete sprint:', error);
+    toastStore.error(`Nie udało się usunąć sprintu: ${error}`);
   }
 }
 
@@ -70,6 +91,7 @@ export async function assignTaskToSprint(taskId: string, sprintId: string | null
     await loadSprints(projectId);
   } catch (error) {
     console.error('Failed to assign task to sprint:', error);
+    toastStore.error(`Nie udało się przypisać zadania do sprintu: ${error}`);
   }
 }
 

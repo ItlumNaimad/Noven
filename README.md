@@ -7,12 +7,12 @@
 [![Rust](https://img.shields.io/badge/Rust-1.77+-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![SolidJS](https://img.shields.io/badge/SolidJS-1.9-2C4F7C?logo=solid&logoColor=white)](https://www.solidjs.com)
 [![SQLite WAL](https://img.shields.io/badge/SQLite-WAL_SingleWriter-003B57?logo=sqlite&logoColor=white)](https://sqlite.org)
-[![MCP Protocol](https://img.shields.io/badge/MCP-Protocol_v2.0-8A2BE2?logo=anthropic&logoColor=white)](https://modelcontextprotocol.io)
-[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC_BY--NC--SA_4.0-lightgrey.svg)](LICENSE)
+[![MCP Protocol](https://img.shields.io/badge/MCP-Server_v2.1_(49_Tools)-8A2BE2?logo=anthropic&logoColor=white)](docs/AI_AGENTS_AND_MCP.md)
+[![License: Non-Commercial Source-Available](https://img.shields.io/badge/License-Non--Commercial_v1.0-orange.svg)](LICENSE)
 
-*Noven to lekka, szybka i w 100% lokalna (offline-first) aplikacja desktopowa łącząca tablicę Kanban, system sprintów Scrum, interaktywny graf wiedzy oraz aktywne dokumenty w autorskim formacie **NovumText (.nvt)**, w pełni zintegrowana z agentami AI (Cursor, Claude Desktop, Antigravity).*
+*Noven (**Open Beta v0.9.0**) to lekka, szybka i w 100% lokalna (offline-first) aplikacja desktopowa łącząca tablicę Kanban, Kokpit Dnia i Plan Tygodniowy, system sprintów Scrum, interaktywny graf wiedzy, lokalnego asystenta **Novus AI** z historią rozmów oraz aktywne dokumenty **NovumText (.nvt)**, w pełni zintegrowana z agentami AI (Antigravity, Cursor, Claude Desktop, Claude Code CLI).*
 
-[Pobierz Beta Release](https://github.com/ItlumNaimad/Noven/releases) • [Instrukcja Szybkiego Startu](#-szybki-start) • [Serwer MCP dla AI](#-integracja-z-agentami-ai-mcp-server) • [Pełna Specyfikacja Techniczna](docs/SPECIFICATION.md)
+[Pobierz Open Beta (v0.9.0)](https://github.com/ItlumNaimad/Noven/releases) • [Instrukcja Szybkiego Startu](#-szybki-start) • [Agenci AI, MCP & Skill (.nvt)](docs/AI_AGENTS_AND_MCP.md) • [Skill NovenText](.agents/skills/noven-text/SKILL.md) • [Specyfikacja Techniczna](docs/SPECIFICATION.md)
 
 </div>
 
@@ -61,7 +61,10 @@ Tradycyjny workflow dewelopera i twórcy wymusza ciągłe przeskakiwanie między
 - Miniaturowe, frameless okno pulpitu typu *always-on-top*, które możesz umieścić w dowolnym rogu ekranu podczas pracy w IDE.
 - Precyzyjny licznik skupienia synchronizowany ze statystykami sprintu.
 
-### 🤖 6. Głęboka Integracja AI (MCP Server v2.0)
+### 🤖 6. Głęboka Integracja AI: Novus AI & MCP Server v2.1.0 (49 narzędzi)
+- **Novus AI w aplikacji:** Multispektralny czat osadzony w bazie SQLite — trwała historia konwersacji (`novus_conversations` / `novus_messages`), kontekstowe prompty z zadaniami, kalendarzem i sprintami oraz zapis odpowiedzi bezpośrednio jako notatka `.nvt`.
+- **Zewnętrzni Agenci AI (MCP + Skill `.nvt`):** Wbudowany serwer MCP (`mcp-server/index.js`, 49 narzędzi i 3 zasoby w tym `noven://nvt-syntax`) oraz skill **NovenText** (`.agents/skills/noven-text/SKILL.md`) dla Antigravity, Cursor, Claude Code CLI, Claude Desktop i Codex.
+- **Kokpit Dnia i Plan Tygodniowy:** Widok dnia Focus oraz harmonogram tygodniowy typu plan lekcji z wydarzeniami przedziałowymi i wielodniowymi oraz importem `.ics`.
 Noven zawiera wbudowany serwer **Model Context Protocol** z **25 gotowymi narzędziami**, umożliwiając agentom AI (Cursor, Claude Desktop, Antigravity, Kimi, Freebuff) pełną kontrolę nad Twoim workspace'em:
 - Tworzenie i reorganizacja zadań na tablicy Kanban,
 - Planowanie sprintów,
@@ -106,24 +109,29 @@ npm run tauri dev
 ```bash
 npm run tauri build
 ```
-Gotowy instalator (`.msi` / `.exe`) znajdziesz w katalogu `src-tauri/target/release/bundle/`.
+Gotowy instalator (`.msi` / `.exe`) znajdziesz w katalogu `src-tauri/target/release/bundle/`. Oficjalne paczki binarne Open Beta dla użytkowników publikowane są w sekcji **GitHub Releases** (nie w drzewie gita).
 
 ---
 
-## 🤖 Integracja z Agentami AI (MCP Server)
+## 🤖 Integracja z Agentami AI (MCP Server & Skill NovenText)
 
-Noven udostępnia automatyczny konfigurator dla najpopularniejszych klientów AI:
+Noven dostarcza gotowy **Serwer MCP (`mcp-server/index.js`, v2.1.0)** z **49 narzędziami** i **3 zasobami** (`noven://projects`, `noven://cockpit`, `noven://nvt-syntax`) oraz dedykowany **Skill NovenText** (`.agents/skills/noven-text/SKILL.md`), dzięki któremu agenci AI potrafią poprawnie pisać aktywne notatki `.nvt` (`@task{}`, `@event{}`, `calendar{}`, tabele, Mermaid).
+
+> Pełna instrukcja pobierania, konfiguracji, weryfikacji i gotowe prompty dla użytkowników oraz agentów AI: [`docs/AI_AGENTS_AND_MCP.md`](docs/AI_AGENTS_AND_MCP.md).
 
 ```bash
 cd mcp-server
 node setup-clients.js
+# Opcjonalna weryfikacja protokołu MCP (stdio JSON-RPC):
+node test-mcp.js
 ```
 
 Skrypt automatycznie doda wpis serwera Noven do:
 - **Cursor:** `~/.cursor/mcp.json`
 - **Claude Desktop:** `%APPDATA%\Claude\claude_desktop_config.json`
+- Wypisze gotowy fragment JSON dla **Antigravity IDE**, **Claude Code CLI** i innych klientów MCP.
 
-### Ręczna konfiguracja w `mcp.json`:
+### Ręczna konfiguracja w `mcp.json` / `mcp_config.json`:
 ```json
 {
   "mcpServers": {
@@ -135,8 +143,12 @@ Skrypt automatycznie doda wpis serwera Noven do:
 }
 ```
 
-Po uruchomieniu aplikacji Noven, asystent AI w Twoim IDE może bezpośrednio zarządzać Twoimi projektami, np.:
-> *"Sprawdź zadania w aktywnej tablicy Novena i przenieś zadanie 'Refaktor bazy' do kolumny Done."*
+### Skill NovenText (`.agents/skills/noven-text/SKILL.md`):
+- Jeśli używasz agenta AI obsługującego `.agents/skills/` (np. Antigravity, Codex, Claude Code), skopiuj katalog `.agents/skills/noven-text/` do katalogu skilli swojego projektu lub globalnej konfiguracji agenta.
+- W innych narzędziach wskaż agentowi zasób MCP `noven://nvt-syntax` albo plik `.agents/skills/noven-text/SKILL.md`.
+
+Po uruchomieniu aplikacji Noven asystent AI może bezpośrednio zarządzać Twoimi projektami, harmonogramem i notatkami:
+> *"Sprawdź zadania w aktywnej tablicy Novena, dodaj spotkanie do kalendarza i wygeneruj podsumowanie sprintu jako notatkę .nvt."*
 
 ---
 
@@ -153,9 +165,15 @@ Po uruchomieniu aplikacji Noven, asystent AI w Twoim IDE może bezpośrednio zar
 
 ---
 
-## 📄 Licencja
+## 📄 Licencja i Zasady Dystrybucji (Open Beta v0.9.0)
 
-Projekt udostępniany jest na licencji **Creative Commons Uznanie autorstwa - Użycie niekomercyjne - Na tych samych warunkach 4.0 Międzynarodowe ([CC BY-NC-SA 4.0](LICENSE))**.
+Projekt udostępniany jest na autorskiej licencji **Noven Non-Commercial Source-Available License v1.0** ([pełny tekst w pliku `LICENSE`](LICENSE)).
+
+Najważniejsze zasady:
+1. **Zakaz zarabiania i użycia komercyjnego:** Zabrania się sprzedaży, płatnego hostingu (SaaS), płatnych wdrożeń oraz jakiegokolwiek zarabiania na aplikacji Noven lub jej modyfikacjach.
+2. **Modyfikacje tylko z oznaczeniem autora:** Możesz tworzyć własne wersje i modyfikacje do użytku niekomercyjnego, pod warunkiem wyraźnego i widocznego oznaczenia autora aplikacji bazowej (**Damian / ItlumNaimad**) oraz wskazania zmian.
+3. **Zakaz redystrybucji w innych miejscach:** Oficjalne wydania oraz instalatory Open Beta dostępne są wyłącznie w [GitHub Releases](https://github.com/ItlumNaimad/Noven/releases). Zabrania się ponownego hostowania lub rozpowszechniania aplikacji i instalatorów na innych portalach, mirrorach czy repozytoriach.
+4. **Zakaz podszywania się pod autorstwo:** Zabrania się przypisywania sobie autorstwa aplikacji bazowej Noven oraz podszywania własnych forków pod oficjalne wydanie.
 
 - ✅ **Darmowy użytek:** Zezwala się na bezpłatną instalację, uruchamianie i edycję kodu we własnym zakresie.
 - 🔗 **Forki i atrybucja:** Wszelkie forki i publiczne redystrybucje wymagają oznaczenia oryginalnego autora (**Damian / ItlumNaimad**) oraz publikacji na tej samej licencji.

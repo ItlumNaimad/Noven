@@ -1,6 +1,8 @@
 import { type Component, createSignal, onMount, onCleanup, Switch, Match } from 'solid-js';
 import { Sidebar } from './Sidebar';
 import { HomeScreen } from './HomeScreen';
+import { DailyCockpit } from '../cockpit/DailyCockpit';
+import { ProjectCalendarView } from '../cockpit/ProjectCalendarView';
 import { KanbanBoard } from '../kanban/KanbanBoard';
 import { TaskTableView } from '../dashboard/TaskTableView';
 import { TimelineView } from '../timeline/TimelineView';
@@ -19,16 +21,22 @@ import { SettingsModal } from '../settings/SettingsModal';
 import { NvtGuideModal } from '../notes/NvtGuideModal';
 import { QuickTaskModal } from '../kanban/QuickTaskModal';
 import { NovenLiteModal } from '../novenlite/NovenLiteModal';
+import { ShortcutSettingsModal } from '../common/ShortcutSettingsModal';
+import { CustomSlashCommandsModal } from '../notes/CustomSlashCommandsModal';
 import { ToastContainer } from '../common/ToastContainer';
+import { ConfirmModal } from '../common/ConfirmModal';
 import { themeManager } from '../../services/themeManager';
 import { toastStore } from '../../services/toastStore';
+import { matchesShortcut } from '../../stores/shortcutStore';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { type Project } from '../../types/kanban';
 import '../../styles/layout.css';
 
 export const AppShell: Component = () => {
-  const [projects, setProjects] = createSignal<any[]>([]);
+  const [projects, setProjects] = createSignal<Project[]>([]);
   const [activeProjectId, setActiveProjectId] = createSignal<string | null>(null);
+  const [activeMainView, setActiveMainView] = createSignal<'home' | 'cockpit'>('cockpit');
   const [activeTab, setActiveTab] = createSignal('kanban');
   const [taskSubView, setTaskSubView] = createSignal<'kanban' | 'table' | 'timeline'>('kanban');
   const [isGlobalNovus, setIsGlobalNovus] = createSignal(false);
@@ -37,40 +45,59 @@ export const AppShell: Component = () => {
   const [isNvtGuideOpen, setIsNvtGuideOpen] = createSignal(false);
   const [isTeamModalOpen, setIsTeamModalOpen] = createSignal(false);
   const [isNovenLiteOpen, setIsNovenLiteOpen] = createSignal(false);
+  const [startupExternalFile, setStartupExternalFile] = createSignal<{
+    path: string;
+    fileName: string;
+    title: string;
+    extension: string;
+    content: string;
+  } | null>(null);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = createSignal(false);
   const [isQuickTaskOpen, setIsQuickTaskOpen] = createSignal(false);
-  const [editingProject, setEditingProject] = createSignal<any | null>(null);
+  const [isShortcutsModalOpen, setIsShortcutsModalOpen] = createSignal(false);
+  const [isSlashCommandsModalOpen, setIsSlashCommandsModalOpen] = createSignal(false);
+  const [editingProject, setEditingProject] = createSignal<Project | null>(null);
   const [selectedNoteId, setSelectedNoteId] = createSignal<string | null>(null);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = createSignal(false);
+
+  const selectProject = (id: string | null) => {
+    setIsGlobalNovus(false);
+    setSelectedNoteId(null);
+    setActiveProjectId(id);
+  };
+
+  const navigateProjectTab = (tab: string) => {
+    if (['kanban', 'table', 'timeline'].includes(tab)) {
+      setTaskSubView(tab as 'kanban' | 'table' | 'timeline');
+    }
+    setActiveTab(tab);
+  };
 
   const fetchProjects = async () => {
     try {
-      const fetchedProjects = await invoke<any[]>('list_projects');
+      const fetchedProjects = await invoke<Project[]>('list_projects');
       setProjects(fetchedProjects || []);
     } catch (e) {
       console.error('Failed to fetch projects:', e);
-      setProjects([
-        { id: 'mock-1', name: 'Mock Project', short_desc: 'Browser fallback' }
-      ]);
+      setProjects([]);
+      toastStore.error('Nie udało się pobrać listy projektów');
     }
   };
 
   const handleGlobalKeyDown = (e: KeyboardEvent) => {
-    // Nie przechwytuj skrótów jeśli użytkownik pisze w polach formularzy (poza Ctrl+K, Ctrl+Shift+N itp.)
-    const isCtrl = e.ctrlKey || e.metaKey;
-
-    if (isCtrl && e.key.toLowerCase() === 'k') {
+    if (matchesShortcut(e, 'open_command_palette')) {
       e.preventDefault();
       setIsCommandPaletteOpen((prev) => !prev);
       return;
     }
 
-    if (isCtrl && e.key === ',') {
+    if (matchesShortcut(e, 'open_settings')) {
       e.preventDefault();
       setIsSettingsOpen((prev) => !prev);
       return;
     }
 
-    if (isCtrl && e.shiftKey && e.key.toLowerCase() === 'a') {
+    if (matchesShortcut(e, 'open_novus')) {
       e.preventDefault();
       if (activeProjectId()) {
         setActiveTab('novus');
@@ -80,71 +107,111 @@ export const AppShell: Component = () => {
       return;
     }
 
-    if (isCtrl && e.shiftKey && e.key.toLowerCase() === 'l') {
+    if (matchesShortcut(e, 'open_noven_lite')) {
       e.preventDefault();
       setIsNovenLiteOpen((prev) => !prev);
       return;
     }
 
-    if (isCtrl && e.shiftKey && e.key.toLowerCase() === 'n') {
+    if (matchesShortcut(e, 'open_quick_task')) {
       e.preventDefault();
       setIsQuickTaskOpen(true);
       return;
     }
 
-    if (isCtrl && !e.shiftKey && e.key.toLowerCase() === 'n') {
+    if (matchesShortcut(e, 'new_project')) {
       e.preventDefault();
       setIsCreateModalOpen(true);
       return;
     }
 
-    // Nawigacja widoków w projekcie (Alt+1..6)
-    if (e.altKey && activeProjectId()) {
-      if (e.key === '1') {
+    if (matchesShortcut(e, 'toggle_sidebar')) {
+      e.preventDefault();
+      setIsSidebarCollapsed((prev) => !prev);
+      return;
+    }
+
+    if (matchesShortcut(e, 'nav_home')) {
+      e.preventDefault();
+      selectProject(null);
+      setActiveMainView('home');
+      return;
+    }
+
+    // Nawigacja widoków wewnątrz aktywnego projektu
+    if (activeProjectId()) {
+      if (matchesShortcut(e, 'nav_kanban')) {
         e.preventDefault();
         setActiveTab(taskSubView());
-      } else if (e.key === '2') {
+        return;
+      }
+      if (matchesShortcut(e, 'nav_sprints')) {
         e.preventDefault();
         setActiveTab('sprints');
-      } else if (e.key === '3') {
+        return;
+      }
+      if (matchesShortcut(e, 'nav_notes')) {
         e.preventDefault();
         setActiveTab('notes');
-      } else if (e.key === '4') {
+        return;
+      }
+      if (matchesShortcut(e, 'nav_charts')) {
         e.preventDefault();
         setActiveTab('charts');
-      } else if (e.key === '5') {
+        return;
+      }
+      if (matchesShortcut(e, 'nav_graph')) {
         e.preventDefault();
         setActiveTab('graph');
-      } else if (e.key === '6') {
+        return;
+      }
+      if (matchesShortcut(e, 'nav_table')) {
         e.preventDefault();
-        setActiveTab('novus');
+        navigateProjectTab('table');
+        return;
       }
     }
   };
 
-  let unlistenVault: (() => void) | undefined;
-
   onMount(() => {
     themeManager.initTheme();
+    invoke<any>('get_app_settings')
+      .then((s) => {
+        if (s?.general && s.general.start_with_cockpit === false) {
+          setActiveMainView('home');
+        }
+      })
+      .catch(() => {});
     fetchProjects();
+    invoke<{
+      path: string;
+      fileName: string;
+      title: string;
+      extension: string;
+      content: string;
+    } | null>('get_startup_external_file')
+      .then((extFile) => {
+        if (extFile) {
+          setStartupExternalFile(extFile);
+          setIsNovenLiteOpen(true);
+          toastStore.info(`Otwarto w Noven Lite: ${extFile.fileName}`);
+        }
+      })
+      .catch(() => {});
     window.addEventListener('keydown', handleGlobalKeyDown);
 
-    listen('vault-changed', (event: any) => {
+    const vaultPromise = listen('vault-changed', (event: { payload?: { projectId?: string; tasksSynced?: number; notesSynced?: number } }) => {
       const payload = event.payload;
       if (payload?.projectId === activeProjectId()) {
         toastStore.info(`Zaktualizowano projekt w tle z plików dysku (${payload.tasksSynced || 0} zadań, ${payload.notesSynced || 0} notatek)`);
         fetchProjects();
       }
-    }).then((unlisten) => {
-      unlistenVault = unlisten;
-    }).catch((err) => {
-      console.warn('Nie można zasubskrybować eventu vault-changed:', err);
     });
-  });
 
-  onCleanup(() => {
-    window.removeEventListener('keydown', handleGlobalKeyDown);
-    if (unlistenVault) unlistenVault();
+    onCleanup(() => {
+      window.removeEventListener('keydown', handleGlobalKeyDown);
+      vaultPromise.then((u) => u()).catch(() => {});
+    });
   });
 
   const handleAddProject = () => {
@@ -155,25 +222,35 @@ export const AppShell: Component = () => {
 
   return (
     <div class="app-shell">
-      <Sidebar 
-        projects={projects()} 
-        activeProjectId={activeProjectId()} 
-        onProjectSelect={(id) => {
-          setIsGlobalNovus(false);
-          setActiveProjectId(id ? id : null);
-        }}
-        onAddProject={handleAddProject}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        onOpenTeam={() => setIsTeamModalOpen(true)}
-        onOpenNovenLite={() => setIsNovenLiteOpen(true)}
-        onOpenNovus={() => {
-          if (activeProjectId()) {
-            setActiveTab('novus');
-          } else {
-            setIsGlobalNovus(true);
-          }
-        }}
-      />
+      {!isSidebarCollapsed() && (
+        <Sidebar 
+          projects={projects()} 
+          activeProjectId={activeProjectId()} 
+          activeMainView={activeMainView()}
+          onOpenHome={() => {
+            selectProject(null);
+            setActiveMainView('home');
+          }}
+          onOpenCockpit={() => {
+            selectProject(null);
+            setActiveMainView('cockpit');
+          }}
+          onProjectSelect={(id) => {
+            selectProject(id ? id : null);
+          }}
+          onAddProject={handleAddProject}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenTeam={() => setIsTeamModalOpen(true)}
+          onOpenNovenLite={() => setIsNovenLiteOpen(true)}
+          onOpenNovus={() => {
+            if (activeProjectId()) {
+              setActiveTab('novus');
+            } else {
+              setIsGlobalNovus(true);
+            }
+          }}
+        />
+      )}
       
       <main class="main-area">
         {activeProjectId() ? (
@@ -203,7 +280,7 @@ export const AppShell: Component = () => {
             <div class="content-area">
               <Switch>
                 <Match when={activeTab() === 'kanban'}>
-                  <KanbanBoard projectId={activeProjectId()!} />
+                  <KanbanBoard projectId={activeProjectId()!} projectName={activeProject()?.name} />
                 </Match>
                 <Match when={activeTab() === 'table'}>
                   <TaskTableView projectId={activeProjectId()!} />
@@ -213,6 +290,14 @@ export const AppShell: Component = () => {
                 </Match>
                 <Match when={activeTab() === 'sprints'}>
                   <SprintDashboard projectId={activeProjectId()!} />
+                </Match>
+                <Match when={activeTab() === 'calendar'}>
+                  <ProjectCalendarView
+                    projectId={activeProjectId()!}
+                    project={activeProject()}
+                    projects={projects()}
+                    onProjectsChange={() => fetchProjects()}
+                  />
                 </Match>
                 <Match when={activeTab() === 'charts'}>
                   <ChartDashboard projectId={activeProjectId()!} />
@@ -237,14 +322,16 @@ export const AppShell: Component = () => {
                   <NovusDashboard
                     projectId={activeProjectId()!}
                     projects={projects()}
-                    onOpenNote={(noteId) => {
+                    onOpenNote={(noteId, noteProjId) => {
+                      if (noteProjId && noteProjId !== activeProjectId()) {
+                        selectProject(noteProjId);
+                      }
                       setSelectedNoteId(noteId);
                       setActiveTab('notes');
                     }}
                     onCreateProject={handleAddProject}
                     onSelectProject={(id) => {
-                      setIsGlobalNovus(false);
-                      setActiveProjectId(id);
+                      selectProject(id);
                     }}
                   />
                 </Match>
@@ -259,12 +346,29 @@ export const AppShell: Component = () => {
           <div class="content-area">
             <NovusDashboard
               projects={projects()}
-              onOpenNote={(_noteId) => {}}
+              onOpenNote={(noteId, noteProjId) => {
+                const targetProj = noteProjId || projects()[0]?.id;
+                if (!targetProj) {
+                  toastStore.info('Brak projektu docelowego do otwarcia notatki');
+                  return;
+                }
+                selectProject(targetProj);
+                setSelectedNoteId(noteId);
+                setActiveTab('notes');
+              }}
               onCreateProject={handleAddProject}
               onSelectProject={(id) => {
-                setIsGlobalNovus(false);
-                setActiveProjectId(id);
+                selectProject(id);
               }}
+            />
+          </div>
+        ) : activeMainView() === 'cockpit' ? (
+          <div class="content-area">
+            <DailyCockpit
+              onSelectProject={(id) => {
+                selectProject(id);
+              }}
+              onOpenQuickTask={() => setIsQuickTaskOpen(true)}
             />
           </div>
         ) : (
@@ -273,9 +377,18 @@ export const AppShell: Component = () => {
               projects={projects()}
               onNewProject={handleAddProject}
               onSelectProject={(id) => {
-                setIsGlobalNovus(false);
-                setActiveProjectId(id);
+                selectProject(id);
               }}
+              onOpenTab={(projectId, tab) => {
+                selectProject(projectId);
+                navigateProjectTab(tab);
+              }}
+              onOpenNote={(projectId, noteId) => {
+                selectProject(projectId);
+                setSelectedNoteId(noteId);
+                setActiveTab('notes');
+              }}
+              onQuickTask={() => setIsQuickTaskOpen(true)}
               onEditProject={(p) => setEditingProject(p)}
               onProjectsChange={() => fetchProjects()}
               onOpenSettings={() => setIsSettingsOpen(true)}
@@ -324,6 +437,10 @@ export const AppShell: Component = () => {
       <NovenLiteModal
         isOpen={isNovenLiteOpen()}
         onClose={() => setIsNovenLiteOpen(false)}
+        initialTitle={startupExternalFile()?.title}
+        initialContent={startupExternalFile()?.content}
+        initialFilePath={startupExternalFile()?.path}
+        initialExtension={startupExternalFile()?.extension}
         projectId={activeProjectId() || undefined}
       />
 
@@ -332,23 +449,56 @@ export const AppShell: Component = () => {
         projects={projects()}
         activeProjectId={activeProjectId()}
         onClose={() => setIsCommandPaletteOpen(false)}
-        onSelectProject={(id) => setActiveProjectId(id)}
+        onSelectProject={(id) => selectProject(id)}
         onNavigateTab={(tab) => {
           if (tab === 'novus' && !activeProjectId()) {
             setIsGlobalNovus(true);
-          } else {
-            setActiveTab(tab);
+            return;
           }
+          if (!activeProjectId()) {
+            toastStore.info('Wybierz najpierw projekt, aby otworzyć ten widok');
+            return;
+          }
+          navigateProjectTab(tab);
+        }}
+        onSelectNote={(noteId) => {
+          if (activeProjectId()) {
+            setSelectedNoteId(noteId);
+            setActiveTab('notes');
+          }
+        }}
+        onOpenCockpit={() => {
+          selectProject(null);
+          setActiveMainView('cockpit');
+        }}
+        onOpenHome={() => {
+          selectProject(null);
+          setActiveMainView('home');
         }}
         onOpenNewProject={() => setIsCreateModalOpen(true)}
         onOpenQuickTask={() => setIsQuickTaskOpen(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenNvtGuide={() => setIsNvtGuideOpen(true)}
         onOpenNovenLite={() => setIsNovenLiteOpen(true)}
+        onOpenShortcuts={() => setIsShortcutsModalOpen(true)}
+        onOpenSlashCommands={() => setIsSlashCommandsModalOpen(true)}
+      />
+
+      {/* Modal konfiguracji skrótów klawiszowych */}
+      <ShortcutSettingsModal
+        isOpen={isShortcutsModalOpen()}
+        onClose={() => setIsShortcutsModalOpen(false)}
+      />
+
+      {/* Modal konfiguracji komend slash (/) */}
+      <CustomSlashCommandsModal
+        isOpen={isSlashCommandsModalOpen()}
+        onClose={() => setIsSlashCommandsModalOpen(false)}
       />
 
       {/* Kontener powiadomień Toast */}
       <ToastContainer />
+      <ConfirmModal />
     </div>
   );
 };

@@ -21,6 +21,12 @@ impl VaultWatcherState {
     }
 }
 
+impl Default for VaultWatcherState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Skanuje pliki w katalogu Vault i zwraca mapę ich ścieżek oraz czasów ostatniej modyfikacji
 fn scan_vault_mtimes(vault_dir: &Path) -> HashMap<PathBuf, SystemTime> {
     let mut mtimes = HashMap::new();
@@ -97,18 +103,37 @@ pub fn start_vault_watcher(app_handle: tauri::AppHandle, db: Database) {
                     let mut has_changes = false;
 
                     if !project_mtimes.is_empty() {
+                        let sync_hashes_path = vault_path.join(".noven").join("sync_hashes.json");
+                        let sync_hashes: HashMap<String, String> = if sync_hashes_path.exists() {
+                            fs::read_to_string(&sync_hashes_path)
+                                .ok()
+                                .and_then(|s| serde_json::from_str(&s).ok())
+                                .unwrap_or_default()
+                        } else {
+                            HashMap::new()
+                        };
+
                         for (path, mtime) in &current_mtimes {
-                            match project_mtimes.get(path) {
-                                Some(last_mtime) if mtime > last_mtime => {
-                                    has_changes = true;
-                                    break;
+                            let is_candidate = match project_mtimes.get(path) {
+                                Some(last_mtime) if mtime > last_mtime => true,
+                                None => true,
+                                _ => false,
+                            };
+
+                            if is_candidate {
+                                // Sprawdź czy treść pliku faktycznie różni się od ostatniego znanego hasha eksportu/importu
+                                if let Ok(rel) = path.strip_prefix(&vault_path) {
+                                    let rel_str = rel.to_string_lossy().replace('\\', "/");
+                                    if let Ok(bytes) = fs::read(path) {
+                                        let cur_hash = format!("{:x}", md5::compute(&bytes));
+                                        if sync_hashes.get(&rel_str) == Some(&cur_hash) {
+                                            // Plik ma ten sam hash co nasz zapis z aplikacji -> ignoruj echo
+                                            continue;
+                                        }
+                                    }
                                 }
-                                None => {
-                                    // Nowy plik na dysku
-                                    has_changes = true;
-                                    break;
-                                }
-                                _ => {}
+                                has_changes = true;
+                                break;
                             }
                         }
                     }

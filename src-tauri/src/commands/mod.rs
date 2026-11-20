@@ -11,6 +11,8 @@ pub mod team_commands;
 pub mod timer_commands;
 pub mod sync_commands;
 pub mod pdf_commands;
+pub mod calendar_commands;
+pub mod github_commands;
 
 use tauri::generate_handler;
 
@@ -74,6 +76,11 @@ pub fn get_handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         note_commands::list_note_folders,
         note_commands::delete_note,
         note_commands::toggle_nvt_task,
+        note_commands::list_all_notes,
+        note_commands::save_project_image,
+        note_commands::get_startup_external_file,
+        note_commands::pick_external_text_file,
+        note_commands::save_external_text_file,
         pdf_commands::pick_pdf_file,
         pdf_commands::extract_pdf_from_path,
         pdf_commands::extract_pdf_from_bytes,
@@ -87,5 +94,35 @@ pub fn get_handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         ai_commands::ai_generate_subtasks,
         ai_commands::ai_extract_tasks_from_note,
         ai_commands::ai_novus_analyze,
+        ai_commands::novus_list_conversations,
+        ai_commands::novus_create_conversation,
+        ai_commands::novus_rename_conversation,
+        ai_commands::novus_delete_conversation,
+        ai_commands::novus_get_messages,
+        ai_commands::novus_save_answer_to_note,
+        calendar_commands::get_daily_cockpit_data,
+        calendar_commands::get_week_schedule,
+        calendar_commands::get_calendar_event,
+        calendar_commands::list_calendar_events,
+        calendar_commands::create_calendar_event,
+        calendar_commands::update_calendar_event,
+        calendar_commands::delete_calendar_event,
+        calendar_commands::schedule_task,
+        calendar_commands::set_project_target_date,
+        calendar_commands::import_ics_content,
+        calendar_commands::pick_and_import_ics,
+        github_commands::check_github_auth,
+        github_commands::save_github_pat,
+        github_commands::list_github_repos,
+        github_commands::get_project_github_integration,
+        github_commands::setup_project_github_integration,
+        github_commands::disconnect_project_github,
+        github_commands::sync_project_github,
+        github_commands::get_project_github_links,
+        github_commands::open_external_url,
+        github_commands::list_github_projects_v2,
+        github_commands::get_github_project_v2_statuses,
+        github_commands::get_github_conflicts,
+        github_commands::resolve_github_conflict,
     ]
 }

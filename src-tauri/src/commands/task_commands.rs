@@ -1,12 +1,15 @@
 use crate::db::connection::Database;
-use crate::db::models::{Task, Priority};
-use crate::db::tasks;
+use crate::db::models::{Priority, Task};
+use crate::events::{EventBus, Source};
+use crate::services::TaskService;
 use tauri::{AppHandle, Emitter, State};
 use std::str::FromStr;
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn create_task(
     db: State<'_, Database>,
+    event_bus: State<'_, EventBus>,
     project_id: String,
     column_id: String,
     title: String,
@@ -18,6 +21,7 @@ pub fn create_task(
     estimated_hours: Option<f64>,
     sprint_id: Option<String>,
 ) -> Result<Task, String> {
+    let src = source.parse::<Source>().unwrap_or(Source::Ui);
     let task = Task {
         id: String::new(),
         short_id: None,
@@ -37,48 +41,57 @@ pub fn create_task(
         is_active: false,
         nvt_source_id: None,
         nvt_checkbox_id: None,
-        source,
+        source: src.to_string(),
         sync_status: "synced".to_string(),
         assignee_id,
+        scheduled_date: None,
     };
-    
-    tasks::create_task(&db, task).map_err(|e| e.to_string())
+
+    TaskService::create_task(&db, &event_bus, task, src).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn list_tasks(db: State<'_, Database>, project_id: String) -> Result<Vec<Task>, String> {
-    tasks::list_tasks(&db, &project_id).map_err(|e| e.to_string())
+    TaskService::list_tasks(&db, &project_id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn list_all_tasks(db: State<'_, Database>) -> Result<Vec<Task>, String> {
-    tasks::list_all_tasks(&db).map_err(|e| e.to_string())
+    TaskService::list_all_tasks(&db).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn update_task(db: State<'_, Database>, task: Task) -> Result<(), String> {
-    tasks::update_task(&db, task).map_err(|e| e.to_string())
+pub fn update_task(
+    db: State<'_, Database>,
+    event_bus: State<'_, EventBus>,
+    task: Task,
+) -> Result<(), String> {
+    TaskService::update_task(&db, &event_bus, task, Source::Ui)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn delete_task(db: State<'_, Database>, task_id: String) -> Result<(), String> {
-    tasks::delete_task(&db, &task_id).map_err(|e| e.to_string())
+pub fn delete_task(
+    db: State<'_, Database>,
+    event_bus: State<'_, EventBus>,
+    task_id: String,
+) -> Result<(), String> {
+    TaskService::delete_task(&db, &event_bus, &task_id, None, Source::Ui).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn move_task(
-    app: AppHandle,
     db: State<'_, Database>,
+    event_bus: State<'_, EventBus>,
     task_id: String,
     new_column_id: String,
     new_sort_order: i32,
     source: String,
 ) -> Result<Task, String> {
-    let task = tasks::move_task(&db, &task_id, &new_column_id, new_sort_order, &source)
-        .map_err(|e| e.to_string())?;
-
-    let _ = app.emit("task-moved", &task);
-    Ok(task)
+    let src = source.parse::<Source>().unwrap_or(Source::Ui);
+    TaskService::move_task(&db, &event_bus, &task_id, &new_column_id, new_sort_order, src)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -88,20 +101,22 @@ pub fn log_task_work(
     task_id: String,
     hours: f64,
 ) -> Result<Task, String> {
-    let task = tasks::log_task_work(&db, &task_id, hours).map_err(|e| e.to_string())?;
+    let task = crate::db::tasks::log_task_work(&db, &task_id, hours).map_err(|e| e.to_string())?;
     let _ = app.emit("task-updated", &task);
     Ok(task)
 }
 
 #[tauri::command]
 pub fn quick_complete_task(
-    app: AppHandle,
     db: State<'_, Database>,
+    event_bus: State<'_, EventBus>,
     task_id: String,
 ) -> Result<Task, String> {
-    let task = tasks::quick_complete_task(&db, &task_id).map_err(|e| e.to_string())?;
-    let _ = app.emit("task-moved", &task);
-    let _ = app.emit("task-updated", &task);
+    let task = crate::db::tasks::quick_complete_task(&db, &task_id).map_err(|e| e.to_string())?;
+    event_bus.publish(
+        crate::events::DomainEvent::TaskUpdated(task.clone()),
+        Source::Ui,
+    );
     Ok(task)
 }
 
@@ -116,18 +131,23 @@ pub struct CreateTaskBatchItem {
 
 #[tauri::command]
 pub fn create_tasks_batch(
-    app: AppHandle,
     db: State<'_, Database>,
+    event_bus: State<'_, EventBus>,
     project_id: String,
     column_id: String,
     tasks: Vec<CreateTaskBatchItem>,
     source: Option<String>,
 ) -> Result<Vec<Task>, String> {
-    let source_str = source.unwrap_or_else(|| "novus".to_string());
-    let mut created_tasks = Vec::new();
+    let src = source
+        .as_deref()
+        .unwrap_or("novus")
+        .parse::<Source>()
+        .unwrap_or(Source::Novus);
 
-    for (idx, item) in tasks.into_iter().enumerate() {
-        let task = Task {
+    let batch: Vec<Task> = tasks
+        .into_iter()
+        .enumerate()
+        .map(|(idx, item)| Task {
             id: String::new(),
             short_id: None,
             project_id: project_id.clone(),
@@ -135,7 +155,8 @@ pub fn create_tasks_batch(
             sprint_id: None,
             title: item.title,
             description: item.description.unwrap_or_default(),
-            priority: Priority::from_str(&item.priority.unwrap_or_else(|| "medium".to_string())).unwrap_or(Priority::Medium),
+            priority: Priority::from_str(&item.priority.unwrap_or_else(|| "medium".to_string()))
+                .unwrap_or(Priority::Medium),
             sort_order: idx as i32,
             created_at: String::new(),
             updated_at: String::new(),
@@ -146,16 +167,12 @@ pub fn create_tasks_batch(
             is_active: false,
             nvt_source_id: None,
             nvt_checkbox_id: None,
-            source: source_str.clone(),
+            source: src.to_string(),
             sync_status: "synced".to_string(),
             assignee_id: None,
-        };
+            scheduled_date: None,
+        })
+        .collect();
 
-        let created = tasks::create_task(&db, task).map_err(|e| e.to_string())?;
-        created_tasks.push(created);
-    }
-
-    let _ = app.emit("task-created", ());
-    Ok(created_tasks)
+    TaskService::create_tasks_batch(&db, &event_bus, batch, src).map_err(|e| e.to_string())
 }
-

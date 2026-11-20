@@ -1,4 +1,4 @@
-import { type Component, createSignal, onMount, Switch, Match } from 'solid-js';
+import { type Component, createSignal, createEffect, Switch, Match } from 'solid-js';
 import { Flame, Layers, History } from 'lucide-solid';
 import { SprintView } from './SprintView';
 import { SprintPlanner } from './SprintPlanner';
@@ -9,8 +9,10 @@ import '../../styles/charts.css';
 export const SprintDashboard: Component<{ projectId: string }> = (props) => {
   const [subTab, setSubTab] = createSignal<'view' | 'planner' | 'history'>('view');
 
-  onMount(() => {
-    loadSprints(props.projectId);
+  createEffect(() => {
+    if (props.projectId) {
+      loadSprints(props.projectId);
+    }
   });
 
   return (

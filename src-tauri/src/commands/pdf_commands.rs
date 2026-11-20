@@ -14,54 +14,66 @@ pub struct PdfExtractResult {
 }
 
 #[tauri::command]
-pub fn pick_pdf_file() -> Result<Option<String>, String> {
-    let file = rfd::FileDialog::new()
-        .add_filter("Dokumenty PDF (*.pdf)", &["pdf"])
-        .pick_file();
-    Ok(file.map(|p| p.to_string_lossy().to_string()))
+pub async fn pick_pdf_file() -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(|| {
+        let file = rfd::FileDialog::new()
+            .add_filter("Dokumenty PDF (*.pdf)", &["pdf"])
+            .pick_file();
+        Ok(file.map(|p| p.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn extract_pdf_from_path(path: String) -> Result<PdfExtractResult, String> {
-    let path_buf = PathBuf::from(&path);
-    if !path_buf.exists() {
-        return Err(format!("Plik nie istnieje: {}", path));
-    }
+pub async fn extract_pdf_from_path(path: String) -> Result<PdfExtractResult, String> {
+    tokio::task::spawn_blocking(move || {
+        let path_buf = PathBuf::from(&path);
+        if !path_buf.exists() {
+            return Err(format!("Plik nie istnieje: {}", path));
+        }
 
-    let file_name = path_buf
-        .file_name()
-        .map(|f| f.to_string_lossy().to_string())
-        .unwrap_or_else(|| "dokument.pdf".to_string());
+        let file_name = path_buf
+            .file_name()
+            .map(|f| f.to_string_lossy().to_string())
+            .unwrap_or_else(|| "dokument.pdf".to_string());
 
-    let text = pdf_extract::extract_text(&path_buf)
-        .map_err(|e| format!("Błąd ekstrakcji tekstu z PDF: {}", e))?;
+        let text = pdf_extract::extract_text(&path_buf)
+            .map_err(|e| format!("Błąd ekstrakcji tekstu z PDF: {}", e))?;
 
-    let word_count = text.split_whitespace().count();
-    let char_count = text.chars().count();
+        let word_count = text.split_whitespace().count();
+        let char_count = text.chars().count();
 
-    Ok(PdfExtractResult {
-        file_name,
-        text,
-        word_count,
-        char_count,
+        Ok(PdfExtractResult {
+            file_name,
+            text,
+            word_count,
+            char_count,
+        })
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn extract_pdf_from_bytes(bytes: Vec<u8>, file_name: Option<String>) -> Result<PdfExtractResult, String> {
-    let text = pdf_extract::extract_text_from_mem(&bytes)
-        .map_err(|e| format!("Błąd ekstrakcji tekstu z pamięci PDF: {}", e))?;
+pub async fn extract_pdf_from_bytes(bytes: Vec<u8>, file_name: Option<String>) -> Result<PdfExtractResult, String> {
+    tokio::task::spawn_blocking(move || {
+        let text = pdf_extract::extract_text_from_mem(&bytes)
+            .map_err(|e| format!("Błąd ekstrakcji tekstu z pamięci PDF: {}", e))?;
 
-    let name = file_name.unwrap_or_else(|| "dokument.pdf".to_string());
-    let word_count = text.split_whitespace().count();
-    let char_count = text.chars().count();
+        let name = file_name.unwrap_or_else(|| "dokument.pdf".to_string());
+        let word_count = text.split_whitespace().count();
+        let char_count = text.chars().count();
 
-    Ok(PdfExtractResult {
-        file_name: name,
-        text,
-        word_count,
-        char_count,
+        Ok(PdfExtractResult {
+            file_name: name,
+            text,
+            word_count,
+            char_count,
+        })
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

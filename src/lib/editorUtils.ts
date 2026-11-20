@@ -110,3 +110,20 @@ export function handleEditorKeyDown(
     }
   }
 }
+
+export function extractHeadingsFromText(text: string): { level: number; text: string; slug: string }[] {
+  if (!text) return [];
+  const lines = text.split('\n');
+  const result: { level: number; text: string; slug: string }[] = [];
+  lines.forEach((line) => {
+    const match = line.match(/^(#{1,4})\s+(.+)$/);
+    if (match) {
+      const level = match[1].length;
+      const hText = match[2].trim();
+      const slug = hText.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+      result.push({ level, text: hText, slug });
+    }
+  });
+  return result;
+}
+

@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'solid-js';
+import { lazy, Suspense, ErrorBoundary } from 'solid-js';
 import { DetachedTimerWindow } from './components/timer/DetachedTimerWindow';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
@@ -78,12 +78,61 @@ function App() {
   }
 
   return (
-    <Suspense fallback={<div style={{ width: '100vw', height: '100vh', background: '#131316' }} />}>
-      <AppShell />
-      <InAppTimerWidget />
-    </Suspense>
+    <ErrorBoundary
+      fallback={(err, reset) => (
+        <div
+          style={{
+            width: '100vw',
+            height: '100vh',
+            background: '#0d0d12',
+            color: '#f87171',
+            display: 'flex',
+            'flex-direction': 'column',
+            'align-items': 'center',
+            'justify-content': 'center',
+            gap: '16px',
+            padding: '24px',
+            'box-sizing': 'border-box',
+            'font-family': 'sans-serif',
+          }}
+        >
+          <h2 style={{ margin: 0, color: '#f1f5f9' }}>Wystąpił błąd podczas ładowania Noven</h2>
+          <pre
+            style={{
+              background: 'rgba(255,255,255,0.05)',
+              padding: '16px',
+              'border-radius': '8px',
+              'max-width': '800px',
+              overflow: 'auto',
+              color: '#fca5a5',
+              'font-size': '13px',
+            }}
+          >
+            {err?.toString() || 'Nieznany błąd'}
+          </pre>
+          <button
+            style={{
+              padding: '10px 20px',
+              background: '#6366f1',
+              color: '#fff',
+              border: 'none',
+              'border-radius': '8px',
+              cursor: 'pointer',
+              'font-weight': 'bold',
+            }}
+            onClick={reset}
+          >
+            Spróbuj ponownie
+          </button>
+        </div>
+      )}
+    >
+      <Suspense fallback={<div style={{ width: '100vw', height: '100vh', background: '#131316' }} />}>
+        <AppShell />
+        <InAppTimerWidget />
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 
 export default App;
-

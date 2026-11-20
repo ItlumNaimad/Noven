@@ -1,6 +1,7 @@
 import { type Component, createSignal, createEffect, For, Show, onCleanup } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import { Search } from 'lucide-solid';
+import { getShortcutKey } from '../../stores/shortcutStore';
 import '../../styles/command-palette.css';
 
 export interface CommandItem {
@@ -25,7 +26,11 @@ interface CommandPaletteProps {
   onOpenSettings: () => void;
   onOpenNvtGuide?: () => void;
   onOpenNovenLite?: () => void;
+  onOpenShortcuts?: () => void;
+  onOpenSlashCommands?: () => void;
   onSelectNote?: (noteId: string) => void;
+  onOpenCockpit?: () => void;
+  onOpenHome?: () => void;
 }
 
 export const CommandPalette: Component<CommandPaletteProps> = (props) => {
@@ -34,6 +39,16 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
   const [tasks, setTasks] = createSignal<any[]>([]);
   const [notes, setNotes] = createSignal<any[]>([]);
   let inputRef: HTMLInputElement | undefined;
+  let listBodyRef: HTMLDivElement | undefined;
+
+  createEffect(() => {
+    const idx = selectedIndex();
+    if (props.isOpen && listBodyRef) {
+      const items = listBodyRef.querySelectorAll('.cp-item');
+      const target = items[idx] as HTMLElement | undefined;
+      target?.scrollIntoView({ block: 'nearest' });
+    }
+  });
 
   createEffect(async () => {
     if (props.isOpen) {
@@ -71,10 +86,33 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         title: 'Nowe zadanie',
         subtitle: 'Szybkie dodanie taska',
         icon: '⚡',
-        shortcut: 'Ctrl+Shift+N',
+        shortcut: getShortcutKey('open_quick_task') || 'Ctrl+Shift+N',
         action: () => {
           props.onClose();
           props.onOpenQuickTask();
+        },
+      },
+      {
+        id: 'cmd-shortcuts',
+        category: 'KOMENDY',
+        title: 'Konfiguracja skrótów klawiszowych',
+        subtitle: 'Dostosuj przypisania klawiszy i paletę komend',
+        icon: '⌨',
+        shortcut: getShortcutKey('open_command_palette') || 'Ctrl+K',
+        action: () => {
+          props.onClose();
+          props.onOpenShortcuts?.();
+        },
+      },
+      {
+        id: 'cmd-slash-commands',
+        category: 'KOMENDY',
+        title: 'Dostosuj komendy Slash (/) w edytorze',
+        subtitle: 'Zarządzaj szablonami wyróżnień, wykresów i bloków NVT',
+        icon: '⚡',
+        action: () => {
+          props.onClose();
+          props.onOpenSlashCommands?.();
         },
       },
       {
@@ -94,7 +132,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         title: 'Noven Lite — Czytnik & Edytor Zen',
         subtitle: 'Błyskawiczny czytnik i edytor notatek Markdown & NVT',
         icon: '⚡',
-        shortcut: 'Ctrl+Shift+L',
+        shortcut: getShortcutKey('open_noven_lite') || 'Ctrl+Shift+L',
         action: () => {
           props.onClose();
           props.onOpenNovenLite?.();
@@ -106,7 +144,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         title: 'Nowy projekt',
         subtitle: 'Utwórz nowy projekt',
         icon: '⊕',
-        shortcut: 'Ctrl+N',
+        shortcut: getShortcutKey('new_project') || 'Ctrl+N',
         action: () => {
           props.onClose();
           props.onOpenNewProject();
@@ -118,10 +156,33 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         title: 'Ustawienia aplikacji & AI Matrix',
         subtitle: 'Motywy, modele LLM, parametry',
         icon: '⚙',
-        shortcut: 'Ctrl+,',
+        shortcut: getShortcutKey('open_settings') || 'Ctrl+,',
         action: () => {
           props.onClose();
           props.onOpenSettings();
+        },
+      },
+      {
+        id: 'cmd-cockpit',
+        category: 'KOMENDY',
+        title: 'Przejdź do: Mój Dzień & Kalendarz (Kokpit)',
+        subtitle: 'Plan tygodnia, wydarzenia i zadania na dziś',
+        icon: '☀',
+        action: () => {
+          props.onClose();
+          props.onOpenCockpit?.();
+        },
+      },
+      {
+        id: 'cmd-home',
+        category: 'KOMENDY',
+        title: 'Przejdź do: Ekran Startowy (Home)',
+        subtitle: 'Widżety Bento i lista projektów',
+        icon: '⌂',
+        shortcut: getShortcutKey('nav_home') || 'Alt+H',
+        action: () => {
+          props.onClose();
+          props.onOpenHome?.();
         },
       },
       {
@@ -129,7 +190,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         category: 'KOMENDY',
         title: 'Przejdź do: Tablica Kanban',
         icon: '📋',
-        shortcut: 'Alt+1',
+        shortcut: getShortcutKey('nav_kanban') || 'Alt+1',
         action: () => {
           props.onClose();
           props.onNavigateTab('kanban');
@@ -140,6 +201,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         category: 'KOMENDY',
         title: 'Przejdź do: Tabela Wszystkich Zadań',
         icon: '📋',
+        shortcut: getShortcutKey('nav_table') || 'Alt+6',
         action: () => {
           props.onClose();
           props.onNavigateTab('table');
@@ -156,11 +218,21 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         },
       },
       {
+        id: 'cmd-tab-calendar',
+        category: 'KOMENDY',
+        title: 'Przejdź do: Kalendarz Projektu',
+        icon: '🗓',
+        action: () => {
+          props.onClose();
+          props.onNavigateTab('calendar');
+        },
+      },
+      {
         id: 'cmd-tab-notes',
         category: 'KOMENDY',
         title: 'Przejdź do: Notatki NovumText',
         icon: '📝',
-        shortcut: 'Alt+2',
+        shortcut: getShortcutKey('nav_notes') || 'Alt+2',
         action: () => {
           props.onClose();
           props.onNavigateTab('notes');
@@ -171,7 +243,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         category: 'KOMENDY',
         title: 'Przejdź do: Wykresy i Statystyki',
         icon: '📊',
-        shortcut: 'Alt+3',
+        shortcut: getShortcutKey('nav_charts') || 'Alt+3',
         action: () => {
           props.onClose();
           props.onNavigateTab('charts');
@@ -182,7 +254,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         category: 'KOMENDY',
         title: 'Przejdź do: Graf Powiązań Wiedzy',
         icon: '🕸',
-        shortcut: 'Alt+4',
+        shortcut: getShortcutKey('nav_graph') || 'Alt+4',
         action: () => {
           props.onClose();
           props.onNavigateTab('graph');
@@ -193,7 +265,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         category: 'KOMENDY',
         title: 'Przejdź do: Sprinty i Planowanie',
         icon: '⏱',
-        shortcut: 'Alt+5',
+        shortcut: getShortcutKey('nav_sprints') || 'Alt+5',
         action: () => {
           props.onClose();
           props.onNavigateTab('sprints');
@@ -205,7 +277,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         title: 'Przejdź do: Agent Novus AI',
         subtitle: 'Multi-projektowy agent i orkiestrator wiedzy',
         icon: '🤖',
-        shortcut: 'Ctrl+Shift+A',
+        shortcut: getShortcutKey('open_novus') || 'Ctrl+Shift+A',
         action: () => {
           props.onClose();
           props.onNavigateTab('novus');
@@ -329,7 +401,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
             <kbd class="command-palette-badge">ESC</kbd>
           </div>
 
-          <div class="command-palette-body">
+          <div class="command-palette-body" ref={listBodyRef}>
             <Show
               when={filteredItems().length > 0}
               fallback={<div class="cp-empty">Brak wyników dla "{query()}"</div>}

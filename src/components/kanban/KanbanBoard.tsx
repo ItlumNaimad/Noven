@@ -1,17 +1,22 @@
-import { type Component, createSignal, createEffect, onMount, For } from 'solid-js';
+import { type Component, createSignal, createEffect, onMount, onCleanup, For } from 'solid-js';
+import { confirmAction } from '../../stores/confirmStore';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import type { Task, KanbanColumn } from '../../types/kanban';
 import { KanbanColumnView } from './KanbanColumn';
 import { KanbanHeader } from './KanbanHeader';
 import { TaskModal } from './TaskModal';
 import { CreateTaskModal } from './CreateTaskModal';
+import { GitHubProjectModal } from '../github/GitHubProjectModal';
+import { SyncConflictModal } from '../github/SyncConflictModal';
+import { githubStore } from '../../stores/githubStore';
 import { MemberWorkloadWidget } from './MemberWorkloadWidget';
 import { toastStore } from '../../services/toastStore';
 import { loadTeamMembers } from '../../stores/teamStore';
 import { draggedTaskId, startDraggingTask, clearDraggingTaskImmediate } from '../../stores/kanbanDragStore';
 import '../../styles/kanban.css';
 
-export const KanbanBoard: Component<{ projectId: string }> = (props) => {
+export const KanbanBoard: Component<{ projectId: string; projectName?: string }> = (props) => {
   const [columns, setColumns] = createSignal<KanbanColumn[]>([]);
   const [tasks, setTasks] = createSignal<Task[]>([]);
   const [editingTask, setEditingTask] = createSignal<Task | null>(null);
@@ -21,6 +26,8 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
   // Modal tworzenia zadania
   const [isCreateTaskModalOpen, setIsCreateTaskModalOpen] = createSignal(false);
   const [createTaskColumnId, setCreateTaskColumnId] = createSignal<string>('');
+  const [isGitHubModalOpen, setIsGitHubModalOpen] = createSignal(false);
+  const [isConflictModalOpen, setIsConflictModalOpen] = createSignal(false);
 
   const fetchData = async () => {
     try {
@@ -29,6 +36,8 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
       
       setColumns(cols);
       setTasks(t);
+      githubStore.registerSyncCallback(fetchData);
+      githubStore.loadForProject(props.projectId);
     } catch (e: any) {
       console.error('Failed to load board data:', e);
       toastStore.error(`Błąd ładowania zadań: ${e?.message || e}`);
@@ -37,12 +46,79 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
 
   createEffect(() => {
     if (props.projectId) {
+      setSearchQuery('');
+      setSelectedPriority('all');
+      setEditingTask(null);
       fetchData();
     }
   });
 
-  onMount(() => {
+  onMount(async () => {
     loadTeamMembers();
+
+    let unlistenCreated: (() => void) | undefined;
+    let unlistenMoved: (() => void) | undefined;
+    let unlistenUpdated: (() => void) | undefined;
+    let unlistenDeleted: (() => void) | undefined;
+
+    try {
+      unlistenCreated = await listen('task-created', (event: any) => {
+        const createdTask: any = event.payload?.task || event.payload;
+        if (createdTask && createdTask.project_id === props.projectId) {
+          setTasks((prev) => {
+            if (prev.some((t) => t.id === createdTask.id)) return prev;
+            return [...prev, createdTask];
+          });
+        }
+      });
+
+      unlistenMoved = await listen('task-moved', (event: any) => {
+        const movedTask: any = event.payload?.task || event.payload;
+        if (movedTask && movedTask.project_id === props.projectId) {
+          setTasks((prev) => {
+            const idx = prev.findIndex((t) => t.id === movedTask.id || (movedTask.short_id && t.short_id === movedTask.short_id));
+            if (idx !== -1) {
+              const next = [...prev];
+              next[idx] = { ...next[idx], ...movedTask };
+              return next;
+            } else {
+              return [...prev, movedTask];
+            }
+          });
+        }
+      });
+
+      unlistenUpdated = await listen('task-updated', (event: any) => {
+        const updatedTask: any = event.payload;
+        if (updatedTask && updatedTask.project_id === props.projectId) {
+          setTasks((prev) => {
+            const idx = prev.findIndex((t) => t.id === updatedTask.id || (updatedTask.short_id && t.short_id === updatedTask.short_id));
+            if (idx !== -1) {
+              const next = [...prev];
+              next[idx] = { ...next[idx], ...updatedTask };
+              return next;
+            }
+            return prev;
+          });
+        }
+      });
+
+      unlistenDeleted = await listen('task-deleted', (event: any) => {
+        const deletedId: string | undefined = typeof event.payload === 'string' ? event.payload : event.payload?.id;
+        if (deletedId) {
+          setTasks((prev) => prev.filter((t) => t.id !== deletedId));
+        }
+      });
+    } catch (err) {
+      console.error('Failed to attach Kanban live sync listeners:', err);
+    }
+
+    onCleanup(() => {
+      unlistenCreated?.();
+      unlistenMoved?.();
+      unlistenUpdated?.();
+      unlistenDeleted?.();
+    });
   });
 
   const handleDragStart = (taskId: string) => {
@@ -116,7 +192,7 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
   };
 
   const handleDeleteTask = async (taskId: string) => {
-    if (!confirm('Czy na pewno chcesz usunąć ten atom zadania?')) return;
+    if (!(await confirmAction({ title: 'Usuń atom', message: 'Czy na pewno chcesz usunąć ten atom zadania?', confirmLabel: 'Usuń', variant: 'danger' }))) return;
     try {
       await invoke('delete_task', { taskId });
       fetchData();
@@ -154,6 +230,9 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
         selectedPriority={selectedPriority()}
         onSelectPriority={setSelectedPriority}
         onQuickTask={() => openCreateTaskModal()}
+        onOpenGitHubModal={() => setIsGitHubModalOpen(true)}
+        onOpenConflicts={() => setIsConflictModalOpen(true)}
+        onSyncCompleted={fetchData}
       />
       <div class="kanban-board">
         <For each={columns()}>
@@ -189,6 +268,23 @@ export const KanbanBoard: Component<{ projectId: string }> = (props) => {
         initialColumnId={createTaskColumnId()}
         onClose={() => setIsCreateTaskModalOpen(false)}
         onTaskCreated={fetchData}
+      />
+
+      <GitHubProjectModal
+        isOpen={isGitHubModalOpen()}
+        projectId={props.projectId}
+        projectName={props.projectName || props.projectId}
+        columns={columns()}
+        onClose={() => setIsGitHubModalOpen(false)}
+        onSyncCompleted={fetchData}
+        onOpenConflicts={() => setIsConflictModalOpen(true)}
+      />
+
+      <SyncConflictModal
+        isOpen={isConflictModalOpen()}
+        projectId={props.projectId}
+        onClose={() => setIsConflictModalOpen(false)}
+        onResolved={fetchData}
       />
     </div>
   );

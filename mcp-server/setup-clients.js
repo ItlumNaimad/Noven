@@ -76,5 +76,22 @@ try {
   console.log(`[!] Błąd konfiguracji Cursor: ${e.message}`);
 }
 
+console.log('\nDla Antigravity IDE / Claude Code CLI / Codex / innych klientów MCP wklej do konfiguracji MCP:');
+console.log(
+  JSON.stringify(
+    {
+      mcpServers: {
+        noven: {
+          command: 'node',
+          args: [serverScriptPath],
+        },
+      },
+    },
+    null,
+    2
+  )
+);
+
+console.log('\nDla pełnej znajomości składni .nvt wskaż agentowi również skill: .agents/skills/noven-text/SKILL.md');
 console.log('\nKonfiguracja serwera Noven MCP gotowa!');
 console.log('Możesz teraz sterować aplikacją Noven z poziomu dowolnego agenta AI.');

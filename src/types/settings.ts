@@ -1,6 +1,7 @@
 export interface GeneralSettings {
   language: string;
   start_with_last_project: boolean;
+  start_with_cockpit?: boolean;
   auto_save_interval_sec: number;
   default_project_columns: string[];
   date_format: string;
