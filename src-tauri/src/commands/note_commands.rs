@@ -266,3 +266,124 @@ pub fn save_project_image(
     })
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalFilePayload {
+    pub path: String,
+    pub file_name: String,
+    pub title: String,
+    pub extension: String,
+    pub content: String,
+}
+
+static STARTUP_FILE_CONSUMED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn read_external_file_payload(path: &std::path::Path) -> Result<ExternalFilePayload, String> {
+    let content = std::fs::read_to_string(path)
+        .map_err(|e| format!("Nie udało się odczytać pliku {}: {}", path.display(), e))?;
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("dokument.nvt")
+        .to_string();
+    let title = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Dokument")
+        .to_string();
+    let extension = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("txt")
+        .to_lowercase();
+
+    Ok(ExternalFilePayload {
+        path: path.to_string_lossy().to_string(),
+        file_name,
+        title,
+        extension,
+        content,
+    })
+}
+
+#[tauri::command]
+pub fn get_startup_external_file() -> Result<Option<ExternalFilePayload>, String> {
+    if STARTUP_FILE_CONSUMED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Ok(None);
+    }
+
+    for arg in std::env::args().skip(1) {
+        if arg.starts_with('-') {
+            continue;
+        }
+        let candidate = std::path::PathBuf::from(&arg);
+        if candidate.is_file() {
+            let ext = candidate
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if matches!(ext.as_str(), "nvt" | "md" | "markdown" | "txt" | "json") {
+                return read_external_file_payload(&candidate).map(Some);
+            }
+        }
+    }
+
+    Ok(None)
+}
+
+#[tauri::command]
+pub fn pick_external_text_file() -> Result<Option<ExternalFilePayload>, String> {
+    let picked = rfd::FileDialog::new()
+        .set_title("Otwórz plik w Noven Lite (.nvt, .md, .txt, .json)")
+        .add_filter(
+            "Dokumenty Noven Lite (*.nvt, *.md, *.markdown, *.txt, *.json)",
+            &["nvt", "md", "markdown", "txt", "json"],
+        )
+        .pick_file();
+
+    match picked {
+        Some(path) => read_external_file_payload(&path).map(Some),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+pub fn save_external_text_file(
+    path: Option<String>,
+    default_name: Option<String>,
+    content: String,
+) -> Result<Option<ExternalFilePayload>, String> {
+    let target_path = if let Some(existing) = path.filter(|p| !p.trim().is_empty()) {
+        std::path::PathBuf::from(existing)
+    } else {
+        let suggested = default_name
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| "dokument.nvt".to_string());
+        let picked = rfd::FileDialog::new()
+            .set_title("Zapisz plik z Noven Lite")
+            .set_file_name(&suggested)
+            .add_filter("NovumText (*.nvt)", &["nvt"])
+            .add_filter("Markdown (*.md)", &["md", "markdown"])
+            .add_filter("Plik tekstowy (*.txt)", &["txt"])
+            .add_filter("JSON (*.json)", &["json"])
+            .save_file();
+        match picked {
+            Some(p) => p,
+            None => return Ok(None),
+        }
+    };
+
+    std::fs::write(&target_path, &content).map_err(|e| {
+        format!(
+            "Nie udało się zapisać pliku {}: {}",
+            target_path.display(),
+            e
+        )
+    })?;
+
+    read_external_file_payload(&target_path).map(Some)
+}
+
+

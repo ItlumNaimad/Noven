@@ -1,7 +1,7 @@
 import { type Component, createSignal, createEffect, onMount, onCleanup, Show, For } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import mermaid from 'mermaid';
+import { renderMermaidDiagrams } from '../../lib/mermaidRenderer';
 import {
   Code2,
   Columns2,
@@ -396,7 +396,7 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
     return () => clearTimeout(timer);
   });
 
-  // Renderowanie interaktywnych diagramów Mermaid w podglądzie
+  // Zastosowanie dyrektywy font_base{} i renderowanie interaktywnych diagramów Mermaid w podglądzie
   createEffect(() => {
     const _html = html();
     if (!_html) return;
@@ -404,12 +404,9 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
       try {
         const previewEl = previewPaneRef;
         if (previewEl) {
-          const els = previewEl.querySelectorAll('.mermaid:not([data-processed="true"])');
-          if (els.length > 0) {
-            await mermaid.run({
-              nodes: Array.from(els) as HTMLElement[],
-            });
-          }
+          const fontEl = previewEl.querySelector('[data-font-base]') as HTMLElement | null;
+          previewEl.style.fontSize = fontEl?.dataset.fontBase ? `${fontEl.dataset.fontBase}px` : '';
+          await renderMermaidDiagrams(previewEl);
         }
       } catch (err) {
         console.warn('NoteSplitView Mermaid render error:', err);

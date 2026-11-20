@@ -25,24 +25,27 @@ Format **NovumText (`.nvt`)** w aplikacji **Noven** to standard **aktywnego doku
 
 ## 2. Typografia Inline i Formatowanie Tekstu
 
-### Style Podstawowe
+### Rozmiar Bazowy i Style Podstawowe
+- **Bazowy rozmiar czcionki dokumentu**: `font_base{15}` (opcjonalna dyrektywa blokowa na początku notatki, zakres `10`–`32` px; domyślnie `14` px).
+- **Ważna zasada zamykania stylów inline**: Formatowanie kończy się wyłącznie klamrą `}` — **NIE** dopisuj gwiazdki ani podkreślenia po nawiasie (pisz `*{tekst}`, **nie** `*{tekst}*` ani `*{tekst*}`). Podobnie checkboxy pisz samodzielnie na początku linii (`+[x] Zadanie`), **bez** myślnika `- +[x]` przed nimi.
+
 | Styl | Składnia NVT | Przykład |
 | :--- | :--- | :--- |
-| **Pogrubienie** | `*{tekst}` | `*{Kluczowy moduł}*` |
-| **Kursywa** | `_{tekst}` | `_{Wymagane wyjaśnienie}_` |
-| **Przekreślenie** | `~{tekst}` | `~{Przestarzała funkcja}~` |
-| **Podkreślenie** | `__{tekst}` | `__{Ważna data}__` |
+| **Pogrubienie** | `*{tekst}` | `*{Kluczowy moduł}` |
+| **Kursywa** | `_{tekst}` | `_{Wymagane wyjaśnienie}` |
+| **Przekreślenie** | `~{tekst}` | `~{Przestarzała funkcja}` |
+| **Podkreślenie** | `__{tekst}` | `__{Ważna data}` |
 | **Kod w linii** | `` `kod` `` | `` `cargo test` `` |
 
 ### Skalowanie Rozmiaru Tekstu
 * **Powiększanie**:
-  * `+{tekst}+` — powiększony (+4px)
-  * `++{tekst}++` — duży (+8px)
-  * `+++{tekst}+++` — bardzo duży (+14px)
+  * `+{tekst}` — powiększony (+4px)
+  * `++{tekst}` — duży (+8px)
+  * `+++{tekst}` — bardzo duży (+14px)
 * **Zmniejszanie**:
-  * `-{tekst}-` — mniejszy / przypis (-2px)
-  * `--{tekst}--` — drobny druk (-4px)
-  * `---{tekst}---` — mikro-tekst (-8px)
+  * `-{tekst}` — mniejszy / przypis (-2px)
+  * `--{tekst}` — drobny druk (-4px)
+  * `---{tekst}` — mikro-tekst (-8px)
 * **Łączenie stylów**:
   * `*+{pogrubiony i większy}`
   * `~*{przekreślony i wytłuszczony}`

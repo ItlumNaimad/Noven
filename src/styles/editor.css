@@ -511,7 +511,7 @@
   width: 100%;
   border-collapse: collapse;
   text-align: left;
-  font-size: 13.5px;
+  font-size: 0.93em;
 }
 
 .nvt-table th, .nvt-table td {
@@ -558,7 +558,7 @@
 
 .nvt-callout-body {
   padding: 13px 16px;
-  font-size: 13.5px;
+  font-size: 0.95em;
   line-height: 1.55;
 }
 
@@ -1836,12 +1836,17 @@
   align-items: center;
   background: transparent;
   overflow-x: auto;
+  white-space: normal;
   font-family: inherit;
+  font-size: 13px;
+  line-height: 1.35;
   color: #e2e8f0;
 }
 
 .nvt-mermaid-code svg {
-  max-width: 100% !important;
+  max-width: 100%;
   height: auto !important;
+  display: block;
+  flex-shrink: 0;
   filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.3));
 }

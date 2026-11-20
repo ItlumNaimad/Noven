@@ -9,6 +9,9 @@ impl Parser {
         let mut nodes = Vec::new();
         let mut current_bullet_items: Vec<(usize, String)> = Vec::new();
         let mut current_enum_items: Vec<(usize, u32, String)> = Vec::new();
+        let mut current_paragraph: Vec<AstNode> = Vec::new();
+        let mut consecutive_newlines: usize = 0;
+        let mut pending_newline_space = false;
 
         let flush_lists = |nodes: &mut Vec<AstNode>,
                            bullet_items: &mut Vec<(usize, String)>,
@@ -29,9 +32,68 @@ impl Parser {
             }
         };
 
+        let flush_paragraph = |nodes: &mut Vec<AstNode>,
+                               paragraph: &mut Vec<AstNode>,
+                               pending_space: &mut bool| {
+            if !paragraph.is_empty() {
+                nodes.push(AstNode::Paragraph(std::mem::take(paragraph)));
+            }
+            *pending_space = false;
+        };
+
         for token in tokens {
+            if matches!(token, Token::Newline) {
+                consecutive_newlines += 1;
+                if !current_paragraph.is_empty() {
+                    if consecutive_newlines >= 2 {
+                        flush_paragraph(&mut nodes, &mut current_paragraph, &mut pending_newline_space);
+                    } else {
+                        pending_newline_space = true;
+                    }
+                }
+                continue;
+            }
+            if matches!(token, Token::Eof) {
+                break;
+            }
+            consecutive_newlines = 0;
+
             match token {
+                Token::Text(_)
+                | Token::LineBreak
+                | Token::Bold(_)
+                | Token::Italic(_)
+                | Token::Strikethrough(_)
+                | Token::Underline(_)
+                | Token::SizePlus(_, _)
+                | Token::SizeMinus(_, _)
+                | Token::InlineCode(_)
+                | Token::ColoredText { .. }
+                | Token::PointLink(_)
+                | Token::LiveEvent(_) => {
+                    flush_lists(&mut nodes, &mut current_bullet_items, &mut current_enum_items);
+                    let inline_nodes = match token {
+                        Token::Text(content) => vec![AstNode::Text(content)],
+                        Token::LineBreak => vec![AstNode::LineBreak],
+                        Token::Bold(c) => vec![AstNode::Bold(Self::parse_inline(&c))],
+                        Token::Italic(c) => vec![AstNode::Italic(Self::parse_inline(&c))],
+                        Token::Strikethrough(c) => vec![AstNode::Strikethrough(Self::parse_inline(&c))],
+                        Token::Underline(c) => vec![AstNode::Underline(Self::parse_inline(&c))],
+                        Token::SizePlus(lvl, c) => vec![AstNode::SizePlus(lvl, Self::parse_inline(&c))],
+                        Token::SizeMinus(lvl, c) => vec![AstNode::SizeMinus(lvl, Self::parse_inline(&c))],
+                        Token::InlineCode(c) => vec![AstNode::InlineCode(c)],
+                        Token::ColoredText { color, content } => vec![AstNode::ColoredText {
+                            color,
+                            content: Self::parse_inline(&content),
+                        }],
+                        Token::PointLink(slug) => vec![AstNode::PointLink(slug)],
+                        Token::LiveEvent(query) => vec![AstNode::LiveEvent(query)],
+                        _ => Vec::new(),
+                    };
+                    append_inline_nodes(&mut current_paragraph, inline_nodes, &mut pending_newline_space);
+                }
                 Token::ListItem { indent, content } => {
+                    flush_paragraph(&mut nodes, &mut current_paragraph, &mut pending_newline_space);
                     if !current_enum_items.is_empty() {
                         let base_indent = current_enum_items.first().map(|(i, _, _)| *i).unwrap_or(0);
                         let mut idx = 0;
@@ -42,6 +104,7 @@ impl Parser {
                     current_bullet_items.push((indent, content));
                 }
                 Token::EnumItem { indent, num, content } => {
+                    flush_paragraph(&mut nodes, &mut current_paragraph, &mut pending_newline_space);
                     if !current_bullet_items.is_empty() {
                         let base_indent = current_bullet_items.first().map(|(i, _)| *i).unwrap_or(0);
                         let mut idx = 0;
@@ -53,6 +116,7 @@ impl Parser {
                 }
                 other => {
                     flush_lists(&mut nodes, &mut current_bullet_items, &mut current_enum_items);
+                    flush_paragraph(&mut nodes, &mut current_paragraph, &mut pending_newline_space);
 
                     match other {
                         Token::Heading(level, content, custom_id) => {
@@ -63,12 +127,6 @@ impl Parser {
                                 custom_id,
                                 content: Self::parse_inline(&content),
                             });
-                        }
-                        Token::Text(content) => {
-                            nodes.push(AstNode::Paragraph(Self::parse_inline(&content)));
-                        }
-                        Token::LineBreak => {
-                            nodes.push(AstNode::LineBreak);
                         }
                         Token::Checkbox { indent, state, content, task_annotation } => {
                             let task_id = task_annotation.as_ref().and_then(|t| t.id.clone());
@@ -122,12 +180,6 @@ impl Parser {
                                 params,
                             });
                         }
-                        Token::LiveEvent(query) => {
-                            nodes.push(AstNode::LiveEvent(query));
-                        }
-                        Token::PointLink(slug) => {
-                            nodes.push(AstNode::PointLink(slug));
-                        }
                         Token::HorizontalRule(params) => {
                             nodes.push(AstNode::HorizontalRule(params));
                         }
@@ -140,14 +192,6 @@ impl Parser {
                         Token::RawBlock(code) => {
                             nodes.push(AstNode::RawBlock(code));
                         }
-                        Token::Bold(c) => nodes.push(AstNode::Paragraph(vec![AstNode::Bold(Self::parse_inline(&c))])),
-                        Token::Italic(c) => nodes.push(AstNode::Paragraph(vec![AstNode::Italic(Self::parse_inline(&c))])),
-                        Token::Strikethrough(c) => nodes.push(AstNode::Paragraph(vec![AstNode::Strikethrough(Self::parse_inline(&c))])),
-                        Token::Underline(c) => nodes.push(AstNode::Paragraph(vec![AstNode::Underline(Self::parse_inline(&c))])),
-                        Token::SizePlus(lvl, c) => nodes.push(AstNode::Paragraph(vec![AstNode::SizePlus(lvl, Self::parse_inline(&c))])),
-                        Token::SizeMinus(lvl, c) => nodes.push(AstNode::Paragraph(vec![AstNode::SizeMinus(lvl, Self::parse_inline(&c))])),
-                        Token::InlineCode(c) => nodes.push(AstNode::Paragraph(vec![AstNode::InlineCode(c)])),
-                        Token::ColoredText { color, content } => nodes.push(AstNode::Paragraph(vec![AstNode::ColoredText { color, content: Self::parse_inline(&content) }])),
                         Token::TextAlign { align, content } => {
                             let mut lexer = super::lexer::Lexer::new(&content);
                             let inner_tokens = lexer.tokenize();
@@ -159,6 +203,7 @@ impl Parser {
                         }
                         Token::MermaidBlock(code) => nodes.push(AstNode::MermaidBlock(code)),
                         Token::ModuleHeader(content) => nodes.push(AstNode::ModuleHeader(content)),
+                        Token::FontBase(size) => nodes.push(AstNode::FontBase(size)),
                         _ => {}
                     }
                 }
@@ -166,6 +211,7 @@ impl Parser {
         }
 
         flush_lists(&mut nodes, &mut current_bullet_items, &mut current_enum_items);
+        flush_paragraph(&mut nodes, &mut current_paragraph, &mut pending_newline_space);
         AstNode::Document(nodes)
     }
 
@@ -173,29 +219,83 @@ impl Parser {
         let mut lexer = super::lexer::Lexer::new(text);
         let tokens = lexer.tokenize();
         let mut nodes = Vec::new();
+        let mut pending_newline_space = false;
 
         for t in tokens {
-            match t {
-                Token::Text(c) => nodes.push(AstNode::Text(c)),
-                Token::LineBreak => nodes.push(AstNode::LineBreak),
-                Token::Bold(c) => nodes.push(AstNode::Bold(Self::parse_inline(&c))),
-                Token::Italic(c) => nodes.push(AstNode::Italic(Self::parse_inline(&c))),
-                Token::Strikethrough(c) => nodes.push(AstNode::Strikethrough(Self::parse_inline(&c))),
-                Token::Underline(c) => nodes.push(AstNode::Underline(Self::parse_inline(&c))),
-                Token::SizePlus(lvl, c) => nodes.push(AstNode::SizePlus(lvl, Self::parse_inline(&c))),
-                Token::SizeMinus(lvl, c) => nodes.push(AstNode::SizeMinus(lvl, Self::parse_inline(&c))),
-                Token::InlineCode(c) => nodes.push(AstNode::InlineCode(c)),
-                Token::PointLink(slug) => nodes.push(AstNode::PointLink(slug)),
-                Token::LiveEvent(query) => nodes.push(AstNode::LiveEvent(query)),
-                Token::LiveWidget { widget_type, params } => nodes.push(AstNode::LiveWidget { widget_type, params }),
-                Token::VerticalRule(params) => nodes.push(AstNode::VerticalRule(params)),
-                Token::ColoredText { color, content } => nodes.push(AstNode::ColoredText { color, content: Self::parse_inline(&content) }),
-                Token::TextAlign { align, content } => nodes.push(AstNode::TextAlign { align, content: Self::parse_inline(&content) }),
-                Token::MermaidBlock(code) => nodes.push(AstNode::MermaidBlock(code)),
-                _ => {}
+            if matches!(t, Token::Newline) {
+                if !nodes.is_empty() {
+                    pending_newline_space = true;
+                }
+                continue;
             }
+            let chunk = match t {
+                Token::Text(c) => vec![AstNode::Text(c)],
+                Token::LineBreak => vec![AstNode::LineBreak],
+                Token::Bold(c) => vec![AstNode::Bold(Self::parse_inline(&c))],
+                Token::Italic(c) => vec![AstNode::Italic(Self::parse_inline(&c))],
+                Token::Strikethrough(c) => vec![AstNode::Strikethrough(Self::parse_inline(&c))],
+                Token::Underline(c) => vec![AstNode::Underline(Self::parse_inline(&c))],
+                Token::SizePlus(lvl, c) => vec![AstNode::SizePlus(lvl, Self::parse_inline(&c))],
+                Token::SizeMinus(lvl, c) => vec![AstNode::SizeMinus(lvl, Self::parse_inline(&c))],
+                Token::InlineCode(c) => vec![AstNode::InlineCode(c)],
+                Token::PointLink(slug) => vec![AstNode::PointLink(slug)],
+                Token::LiveEvent(query) => vec![AstNode::LiveEvent(query)],
+                Token::LiveWidget { widget_type, params } => vec![AstNode::LiveWidget { widget_type, params }],
+                Token::VerticalRule(params) => vec![AstNode::VerticalRule(params)],
+                Token::ColoredText { color, content } => vec![AstNode::ColoredText { color, content: Self::parse_inline(&content) }],
+                Token::TextAlign { align, content } => vec![AstNode::TextAlign { align, content: Self::parse_inline(&content) }],
+                Token::MermaidBlock(code) => vec![AstNode::MermaidBlock(code)],
+                _ => Vec::new(),
+            };
+            append_inline_nodes(&mut nodes, chunk, &mut pending_newline_space);
         }
         nodes
+    }
+}
+
+fn ends_with_whitespace_or_break(node: Option<&AstNode>) -> bool {
+    match node {
+        Some(AstNode::LineBreak) => true,
+        Some(AstNode::Text(s)) => s.chars().next_back().is_some_and(|c| c.is_whitespace()),
+        _ => false,
+    }
+}
+
+fn starts_with_whitespace_or_break(node: Option<&AstNode>) -> bool {
+    match node {
+        Some(AstNode::LineBreak) => true,
+        Some(AstNode::Text(s)) => s.chars().next().is_some_and(|c| c.is_whitespace()),
+        _ => false,
+    }
+}
+
+fn append_inline_nodes(
+    target: &mut Vec<AstNode>,
+    mut incoming: Vec<AstNode>,
+    pending_newline_space: &mut bool,
+) {
+    if incoming.is_empty() {
+        return;
+    }
+    if *pending_newline_space
+        && !target.is_empty()
+        && !ends_with_whitespace_or_break(target.last())
+        && !starts_with_whitespace_or_break(incoming.first())
+    {
+        if let Some(AstNode::Text(last_text)) = target.last_mut() {
+            last_text.push(' ');
+        } else {
+            target.push(AstNode::Text(" ".to_string()));
+        }
+    }
+    *pending_newline_space = false;
+
+    for node in incoming.drain(..) {
+        if let (Some(AstNode::Text(last_text)), AstNode::Text(next_text)) = (target.last_mut(), &node) {
+            last_text.push_str(next_text);
+        } else {
+            target.push(node);
+        }
     }
 }
 
@@ -636,5 +736,40 @@ Wykorzystaj wektoryzację AVX2 / NEON do bezkopiącego parsowania AST.
         assert!(html.contains("<br />"), "HTML powinien zawierać <br /> dla jawnego \\n: {html}");
         assert!(html.contains("Komórka A<br />Komórka B"), "Tabela powinna renderować <br /> dla \\n: {html}");
         assert!(html.contains("C:novennotes") || html.contains("C:\\noven") || !html.contains("C:<br />oven"), "Ścieżka C:\\noven nie powinna łamać linii: {html}");
+    }
+
+    #[test]
+    fn test_inline_tokens_coalesce_into_single_paragraph() {
+        let input = "Analiza skryptów (`main_menu_ui`, `pause_menu_ui`,\n`tutorial_director`) ujawniła *{5 realnych pułapek} w kodzie.\n\nDrugi akapit z _{kursywą} i p{notatka|linkiem}.";
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize();
+        let ast = Parser::parse(tokens);
+        let html = Renderer::render(&ast);
+
+        let p_count = html.matches("<p>").count();
+        assert_eq!(p_count, 2, "Oczekiwano dokładnie 2 akapitów <p>, otrzymano {p_count}: {html}");
+        assert!(
+            html.contains("(<code>main_menu_ui</code>, <code>pause_menu_ui</code>, <code>tutorial_director</code>) ujawniła <strong>5 realnych pułapek</strong> w kodzie."),
+            "Nieoczekiwany HTML: {html}"
+        );
+        assert!(html.contains("<em>kursywą</em>"));
+        assert!(html.contains("nvt-point-link"));
+    }
+
+    #[test]
+    fn test_font_base_directive_and_mixed_list_checkbox() {
+        let input = "font_base{15}\n\n- +[x] UX-01 Zadanie @task{id=t1, column=\"Done\", priority=3}\n- +[] QA-01 Otwarte @task{id=t2, column=\"Backlog\", priority=2}\n- [x] Markdown check\n- [Katalizator]{cyan} Zwykły punkt z kolorem\n";
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize();
+        let ast = Parser::parse(tokens);
+        let html = Renderer::render(&ast);
+
+        assert!(!html.contains("font_base{15}"), "Dyrektywa font_base nie powinna renderować się dosłownie: {html}");
+        assert!(html.contains("data-font-base=\"15\""), "Brak atrybutu data-font-base: {html}");
+        assert!(html.contains("UX-01 Zadanie"), "Checkbox - +[x] nie powinien znikać: {html}");
+        assert!(html.contains("QA-01 Otwarte"));
+        assert!(html.contains("Markdown check"));
+        assert!(html.contains("Zwykły punkt z kolorem"));
+        assert!(html.contains("nvt-colored-text"));
     }
 }

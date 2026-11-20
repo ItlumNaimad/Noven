@@ -1,6 +1,6 @@
 import { type Component, createSignal, createEffect, onCleanup, Show } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
-import mermaid from 'mermaid';
+import { ensureMermaidInitialized, renderMermaidDiagrams } from '../../lib/mermaidRenderer';
 import {
   BookOpen,
   Edit3,
@@ -20,18 +20,54 @@ import { toastStore } from '../../services/toastStore';
 import '../../styles/novenlite.css';
 import '../../styles/editor.css';
 
-mermaid.initialize({
-  startOnLoad: false,
-  theme: 'dark',
-  securityLevel: 'loose',
-  fontFamily: 'Inter, system-ui, sans-serif',
-});
+ensureMermaidInitialized();
+
+interface ExternalFilePayload {
+  path: string;
+  fileName: string;
+  title: string;
+  extension: string;
+  content: string;
+}
+
+type LiteFormat = 'nvt' | 'md' | 'txt' | 'json';
+
+function detectLiteFormat(ext?: string, rawContent?: string): LiteFormat {
+  const cleanExt = (ext || '').toLowerCase().replace(/^\./, '');
+  if (cleanExt === 'json') return 'json';
+  if (cleanExt === 'txt') return 'txt';
+  if (cleanExt === 'md' || cleanExt === 'markdown') return 'md';
+  if (cleanExt === 'nvt') return 'nvt';
+
+  const trimmed = (rawContent || '').trim();
+  if (
+    (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+    (trimmed.startsWith('[') && trimmed.endsWith(']'))
+  ) {
+    try {
+      JSON.parse(trimmed);
+      return 'json';
+    } catch {
+      // not valid JSON
+    }
+  }
+  return 'nvt';
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 interface NovenLiteModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialTitle?: string;
   initialContent?: string;
+  initialFilePath?: string;
+  initialExtension?: string;
   projectId?: string;
   onSaveAsNote?: (title: string, content: string) => void;
   onSendToNovus?: (text: string) => void;
@@ -70,10 +106,43 @@ box{}
 
   const [parseMs, setParseMs] = createSignal(0);
   const [savedNoteId, setSavedNoteId] = createSignal<string | null>(null);
+  const [filePath, setFilePath] = createSignal<string | null>(props.initialFilePath || null);
+  const [fileFormat, setFileFormat] = createSignal<LiteFormat>(
+    detectLiteFormat(props.initialExtension, props.initialContent)
+  );
+  const [jsonError, setJsonError] = createSignal<string | null>(null);
+  let fallbackFileInputRef: HTMLInputElement | undefined;
+
+  const handleSaveToDisk = async (saveAs = false) => {
+    try {
+      const ext = fileFormat();
+      const safeTitle = (title() || 'dokument').trim() || 'dokument';
+      const defaultName = safeTitle.endsWith(`.${ext}`) ? safeTitle : `${safeTitle}.${ext}`;
+      const saved = await invoke<ExternalFilePayload | null>('save_external_text_file', {
+        path: saveAs ? null : filePath(),
+        defaultName,
+        content: content(),
+      });
+      if (saved) {
+        setFilePath(saved.path);
+        setTitle(saved.title);
+        setFileFormat(detectLiteFormat(saved.extension, saved.content));
+        toastStore.success(`Zapisano plik: ${saved.fileName}`);
+      }
+    } catch (err) {
+      toastStore.error(`Nie udało się zapisać pliku na dysku: ${err}`);
+    }
+  };
 
   createEffect(() => {
     if (!props.isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        e.stopPropagation();
+        void handleSaveToDisk(false);
+        return;
+      }
       if (e.key === 'Escape') {
         e.stopPropagation();
         props.onClose();
@@ -89,6 +158,10 @@ box{}
       setSavedNoteId(null);
       if (props.initialTitle) setTitle(props.initialTitle);
       if (props.initialContent) setContent(props.initialContent);
+      setFilePath(props.initialFilePath || null);
+      if (props.initialExtension || props.initialContent) {
+        setFileFormat(detectLiteFormat(props.initialExtension, props.initialContent));
+      }
     }
   });
 
@@ -97,6 +170,19 @@ box{}
     const isOpen = props.isOpen;
     const raw = content();
     const pid = props.projectId || null;
+    const fmt = fileFormat();
+
+    // Walidacja JSON gdy aktywny jest tryb JSON
+    if (fmt === 'json') {
+      try {
+        if (raw.trim()) JSON.parse(raw);
+        setJsonError(null);
+      } catch (e: any) {
+        setJsonError(e?.message || 'Nieprawidłowy JSON');
+      }
+    } else {
+      setJsonError(null);
+    }
 
     // Obliczanie statystyk lokalnych synchronicznie
     const words = raw.trim() ? raw.trim().split(/\s+/).length : 0;
@@ -114,6 +200,34 @@ box{}
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       const started = performance.now();
+      if (fmt === 'json') {
+        let displayJson = raw;
+        try {
+          if (raw.trim()) {
+            displayJson = JSON.stringify(JSON.parse(raw), null, 2);
+          }
+        } catch {
+          displayJson = raw;
+        }
+        if (!cancelled) {
+          setRenderedHtml(
+            `<div class="nvt-code-block"><div class="nvt-code-header"><span class="nvt-code-lang">JSON</span></div><pre class="nvt-code-content"><code>${escapeHtml(displayJson)}</code></pre></div>`
+          );
+          setParseMs(performance.now() - started);
+        }
+        return;
+      }
+
+      if (fmt === 'txt') {
+        if (!cancelled) {
+          setRenderedHtml(
+            `<pre style="white-space: pre-wrap; font-family: inherit; line-height: 1.65; margin: 0;">${escapeHtml(raw)}</pre>`
+          );
+          setParseMs(performance.now() - started);
+        }
+        return;
+      }
+
       try {
         const html = await invoke<string>('parse_nvt_content', {
           content: raw,
@@ -125,11 +239,7 @@ box{}
         }
       } catch {
         if (!cancelled) {
-          const escaped = raw
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;');
-          setRenderedHtml(`<pre style="white-space: pre-wrap;">${escaped}</pre>`);
+          setRenderedHtml(`<pre style="white-space: pre-wrap;">${escapeHtml(raw)}</pre>`);
           setParseMs(performance.now() - started);
         }
       }
@@ -148,14 +258,7 @@ box{}
     setTimeout(async () => {
       try {
         const container = document.querySelector('.noven-lite-article');
-        if (container) {
-          const els = container.querySelectorAll('.mermaid:not([data-processed="true"])');
-          if (els.length > 0) {
-            await mermaid.run({
-              nodes: Array.from(els) as HTMLElement[],
-            });
-          }
-        }
+        await renderMermaidDiagrams(container);
       } catch (err) {
         console.warn('Noven Lite Mermaid rendering error:', err);
       }
@@ -213,20 +316,49 @@ box{}
     }
   };
 
+  const handleNativeOpenFile = async () => {
+    try {
+      const loaded = await invoke<ExternalFilePayload | null>('pick_external_text_file');
+      if (loaded) {
+        setTitle(loaded.title);
+        setContent(loaded.content);
+        setFilePath(loaded.path);
+        setFileFormat(detectLiteFormat(loaded.extension, loaded.content));
+        toastStore.success(`Otwarto plik: ${loaded.fileName}`);
+      }
+    } catch {
+      fallbackFileInputRef?.click();
+    }
+  };
+
   const handleOpenFile = (e: Event) => {
     const input = e.target as HTMLInputElement;
     if (input.files && input.files[0]) {
       const file = input.files[0];
+      const ext = file.name.includes('.') ? file.name.split('.').pop() || 'txt' : 'txt';
       const reader = new FileReader();
       reader.onload = (loadEvt) => {
         const text = loadEvt.target?.result as string;
-        if (text) {
+        if (typeof text === 'string') {
           setTitle(file.name.replace(/\.[^/.]+$/, ''));
           setContent(text);
+          setFilePath(null);
+          setFileFormat(detectLiteFormat(ext, text));
           toastStore.success(`Otwarto plik: ${file.name}`);
         }
       };
       reader.readAsText(file);
+    }
+  };
+
+  const handleFormatJson = (minify = false) => {
+    try {
+      const parsed = JSON.parse(content());
+      setContent(JSON.stringify(parsed, null, minify ? 0 : 2));
+      setFileFormat('json');
+      toastStore.success(minify ? 'Zminifikowano JSON' : 'Sformatowano JSON (2 spacje)');
+    } catch (e: any) {
+      toastStore.error(`Nieprawidłowy JSON: ${e?.message || e}`);
     }
   };
 
@@ -334,17 +466,66 @@ box{}
                 </button>
               </div>
 
-              {/* Otwórz plik */}
-              <label class="noven-lite-btn" title="Otwórz plik Markdown lub NVT z dysku" style={{ cursor: 'pointer' }}>
+              {/* Przełącznik formatu pliku (.nvt / .md / .txt / .json) */}
+              <div class="noven-lite-btn-group" title="Format interpretacji dokumentu">
+                {(['nvt', 'md', 'txt', 'json'] as LiteFormat[]).map((fmt) => (
+                  <button
+                    class={`noven-lite-tab-btn ${fileFormat() === fmt ? 'active' : ''}`}
+                    onClick={() => setFileFormat(fmt)}
+                    title={`Tryb formatu .${fmt.toUpperCase()}`}
+                  >
+                    .{fmt.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+
+              <Show when={fileFormat() === 'json'}>
+                <button
+                  class="noven-lite-btn"
+                  onClick={() => handleFormatJson(false)}
+                  title="Sformatuj wcięcia JSON (Prettify)"
+                >
+                  <span>Formatuj JSON</span>
+                </button>
+                <span
+                  style={{
+                    'font-size': '11px',
+                    'font-weight': 600,
+                    color: jsonError() ? '#f87171' : '#34d399',
+                    padding: '0 4px',
+                  }}
+                  title={jsonError() || 'Poprawna składnia JSON'}
+                >
+                  {jsonError() ? 'JSON Błąd' : 'JSON OK'}
+                </span>
+              </Show>
+
+              {/* Otwórz plik (.nvt, .md, .txt, .json) */}
+              <button
+                class="noven-lite-btn"
+                onClick={handleNativeOpenFile}
+                title="Otwórz plik .nvt, .md, .txt lub .json z dysku"
+              >
                 <FolderOpen size={12} />
                 <span>Otwórz</span>
-                <input
-                  type="file"
-                  accept=".md,.nvt,.txt"
-                  style={{ display: 'none' }}
-                  onChange={handleOpenFile}
-                />
-              </label>
+              </button>
+              <input
+                ref={fallbackFileInputRef}
+                type="file"
+                accept=".md,.markdown,.nvt,.txt,.json"
+                style={{ display: 'none' }}
+                onChange={handleOpenFile}
+              />
+
+              {/* Zapisz na dysku */}
+              <button
+                class="noven-lite-btn"
+                onClick={() => void handleSaveToDisk(false)}
+                title={filePath() ? `Zapisz na dysku (${filePath()}) [Ctrl+S]` : 'Zapisz jako plik na dysku [Ctrl+S]'}
+              >
+                <Save size={12} />
+                <span>{filePath() ? 'Zapisz plik' : 'Zapisz na dysku'}</span>
+              </button>
 
               {/* Kopiuj */}
               <button class="noven-lite-btn" onClick={handleCopy} title="Kopiuj zawartość">

@@ -45,6 +45,13 @@ export const AppShell: Component = () => {
   const [isNvtGuideOpen, setIsNvtGuideOpen] = createSignal(false);
   const [isTeamModalOpen, setIsTeamModalOpen] = createSignal(false);
   const [isNovenLiteOpen, setIsNovenLiteOpen] = createSignal(false);
+  const [startupExternalFile, setStartupExternalFile] = createSignal<{
+    path: string;
+    fileName: string;
+    title: string;
+    extension: string;
+    content: string;
+  } | null>(null);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = createSignal(false);
   const [isQuickTaskOpen, setIsQuickTaskOpen] = createSignal(false);
   const [isShortcutsModalOpen, setIsShortcutsModalOpen] = createSignal(false);
@@ -176,6 +183,21 @@ export const AppShell: Component = () => {
       })
       .catch(() => {});
     fetchProjects();
+    invoke<{
+      path: string;
+      fileName: string;
+      title: string;
+      extension: string;
+      content: string;
+    } | null>('get_startup_external_file')
+      .then((extFile) => {
+        if (extFile) {
+          setStartupExternalFile(extFile);
+          setIsNovenLiteOpen(true);
+          toastStore.info(`Otwarto w Noven Lite: ${extFile.fileName}`);
+        }
+      })
+      .catch(() => {});
     window.addEventListener('keydown', handleGlobalKeyDown);
 
     const vaultPromise = listen('vault-changed', (event: { payload?: { projectId?: string; tasksSynced?: number; notesSynced?: number } }) => {
@@ -415,6 +437,10 @@ export const AppShell: Component = () => {
       <NovenLiteModal
         isOpen={isNovenLiteOpen()}
         onClose={() => setIsNovenLiteOpen(false)}
+        initialTitle={startupExternalFile()?.title}
+        initialContent={startupExternalFile()?.content}
+        initialFilePath={startupExternalFile()?.path}
+        initialExtension={startupExternalFile()?.extension}
         projectId={activeProjectId() || undefined}
       />
 

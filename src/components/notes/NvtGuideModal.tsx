@@ -1,7 +1,7 @@
 import { type Component, createSignal, createEffect, For, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { invoke } from '@tauri-apps/api/core';
-import mermaid from 'mermaid';
+import { renderMermaidDiagrams } from '../../lib/mermaidRenderer';
 import { BookOpen, FileText, Search, Copy, Check, ExternalLink, Sparkles, Plus, Grid, Columns } from 'lucide-solid';
 import { handleEditorKeyDown } from '../../lib/editorUtils';
 import { toastStore } from '../../services/toastStore';
@@ -620,14 +620,7 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
     setTimeout(async () => {
       try {
         const previewEl = document.querySelector('.nvt-guide-preview');
-        if (previewEl) {
-          const els = previewEl.querySelectorAll('.mermaid:not([data-processed="true"])');
-          if (els.length > 0) {
-            await mermaid.run({
-              nodes: Array.from(els) as HTMLElement[],
-            });
-          }
-        }
+        await renderMermaidDiagrams(previewEl);
       } catch (err) {
         console.warn('NvtGuideModal Mermaid render error:', err);
       }

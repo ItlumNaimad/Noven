@@ -51,6 +51,7 @@ pub enum AstNode {
     PointLink(String),
     RawBlock(String),
     ModuleHeader(String),
+    FontBase(u8),
     
     // Inline nodes
     Text(String),

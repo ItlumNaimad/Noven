@@ -63,6 +63,7 @@ pub enum Token {
     },
     MermaidBlock(String),
     ModuleHeader(String),
+    FontBase(u8),
     Newline,
     LineBreak,
     Eof,

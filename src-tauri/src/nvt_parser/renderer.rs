@@ -517,6 +517,9 @@ impl Renderer {
                 let resolved = resolve_nvt_color(color);
                 format!("<span class=\"nvt-colored-text\" style=\"color: {resolved};\">{}</span>", render_inlines_with_db(content, db, project_id))
             }
+            AstNode::FontBase(size) => {
+                format!("<span class=\"nvt-font-base\" data-font-base=\"{size}\" style=\"display:none\" aria-hidden=\"true\"></span>")
+            }
         }
     }
 

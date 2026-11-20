@@ -736,11 +736,40 @@ impl<'a> Lexer<'a> {
                     }
                 }
 
-                // Checkboxy: +[] Zadanie lub +[] Zadanie @task{...}
-                if after_ws.starts_with("+[") {
-                    if let Some(end_bracket) = after_ws.find(']') {
-                        let state = after_ws[2..end_bracket].to_string();
-                        self.pos += ws_len + end_bracket + 1;
+                // Dyrektywa bazowego rozmiaru czcionki: font_base{15} lub font_base{15px}
+                if after_ws.starts_with("font_base{") {
+                    self.pos += ws_len;
+                    if let Some(inner) = self.extract_bracketed(10) {
+                        let num_str = inner.trim().trim_end_matches("px").trim();
+                        if let Ok(size) = num_str.parse::<u8>() {
+                            tokens.push(Token::FontBase(size.clamp(10, 32)));
+                        }
+                        continue;
+                    }
+                }
+
+                // Checkboxy: +[] Zadanie, - +[] Zadanie, * +[] Zadanie lub - [ ] / - [x]
+                let checkbox_open_len = if after_ws.starts_with("+[") {
+                    Some(2)
+                } else if after_ws.starts_with("- +[") || after_ws.starts_with("* +[") {
+                    Some(4)
+                } else if (after_ws.starts_with("- [") || after_ws.starts_with("* ["))
+                    && after_ws.get(3..).and_then(|s| s.find(']')).is_some_and(|end| {
+                        let state_slice = &after_ws[3..3 + end];
+                        let after_bracket = &after_ws[3 + end + 1..];
+                        !after_bracket.starts_with('{')
+                            && matches!(state_slice.trim(), "" | "x" | "X" | "/" | "~")
+                    })
+                {
+                    Some(3)
+                } else {
+                    None
+                };
+
+                if let Some(open_len) = checkbox_open_len {
+                    if let Some(end_bracket_rel) = after_ws[open_len..].find(']') {
+                        let state = after_ws[open_len..open_len + end_bracket_rel].to_string();
+                        self.pos += ws_len + open_len + end_bracket_rel + 1;
                         if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b' ' {
                             self.pos += 1;
                         }

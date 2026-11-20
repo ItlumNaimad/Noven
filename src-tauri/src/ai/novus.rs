@@ -198,7 +198,8 @@ ZASADY ODPOWIEDZI (KLUCZOWE):\n\
 {focus_instruction}\n\
 \n\
 POPRAWNA SKŁADNIA NOVUMTEXT (.nvt) — używaj jej zamiast Markdown przy formatowaniu notatek i bloków:\n\
-- Styl tekstu: *{{pogrubienie}}, _{{kursywa}}, __{{podkreślenie}}, ~{{przekreślenie}} (NIE używaj **gwiazdek**!).\n\
+- Dyrektywa bazy czcionki (opcjonalnie na górze): font_base{{15}} (NIE renderuje tekstu dosłownie!).
+- Styl tekstu: *{{pogrubienie}}, _{{kursywa}}, __{{podkreślenie}}, ~{{przekreślenie}} — ZAMYKAJ TYLKO NAWIAS `}}` (NIE pisz `*{{tekst}}*` ani `**gwiazdek**`!).\n\
 - Bloki: note{{ treść }}, tip{{ treść }}, warn{{ treść }}, error{{ treść }} (NIE istnieje @callout{{}}!).\n\
 - Tabele i diagramy: table{{border=1}} z wierszami [! Kolumna !] i [ Dane ], oraz mermaid{{s}} ... mermaid{{e}}.\n\
 - Wiązania z bazą: +[] Nazwa zadania @task{{priority=high, column=\"To Do\"}} | @event{{short_id}} | calendar{{days=7, project=current}} | p{{Tytuł Notatki}} | burndown{{sprint=current}}.\n\
@@ -857,7 +858,7 @@ pub async fn run_novus_analysis(
 
     msg.push_str(&format!(
         "### Przegląd zakresu ({today})\n\n\
-Aktywne projekty w zakresie: *{{{}}}* | Otwarte zadania: *{{{}}}* (na dziś: *{{{}}}*, po terminie: *{{{}}}*) | Wydarzenia (14 dni): *{{{}}}* | Notatki: *{{{}}}*.\n",
+Aktywne projekty w zakresie: *{{{}}} | Otwarte zadania: *{{{}}} (na dziś: *{{{}}}, po terminie: *{{{}}}) | Wydarzenia (14 dni): *{{{}}} | Notatki: *{{{}}}.\n",
         context_stats.projects_count,
         context_stats.open_tasks_count,
         context_stats.today_tasks_count,
