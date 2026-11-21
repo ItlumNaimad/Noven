@@ -1,5 +1,6 @@
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, USER_AGENT};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,7 +53,8 @@ impl GitHubGraphQLClient {
         })
     }
 
-    async fn execute(&self, query: &str, variables: serde_json::Value) -> Result<serde_json::Value, String> {
+    /// Wykonuje zapytanie GraphQL, opcjonalnie dopuszczając częściowe dane mimo błędów uprawnień pod-pól
+    async fn execute_raw(&self, query: &str, variables: serde_json::Value) -> Result<(serde_json::Value, Vec<String>), String> {
         let payload = serde_json::json!({
             "query": query,
             "variables": variables,
@@ -77,28 +79,61 @@ impl GitHubGraphQLClient {
             .await
             .map_err(|e| format!("Błąd parsowania odpowiedzi GraphQL: {}", e))?;
 
-        if let Some(errors) = body.get("errors").and_then(|e| e.as_array()) {
-            if !errors.is_empty() {
-                let msgs: Vec<String> = errors
-                    .iter()
+        let error_msgs: Vec<String> = body
+            .get("errors")
+            .and_then(|e| e.as_array())
+            .map(|arr| {
+                arr.iter()
                     .filter_map(|e| e.get("message").and_then(|m| m.as_str()).map(|s| s.to_string()))
-                    .collect();
-                if !msgs.is_empty() {
-                    return Err(format!("GitHub GraphQL błąd: {}", msgs.join("; ")));
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        Ok((
+            body.get("data").cloned().unwrap_or(serde_json::Value::Null),
+            error_msgs,
+        ))
+    }
+
+    async fn execute(&self, query: &str, variables: serde_json::Value) -> Result<serde_json::Value, String> {
+        let (data, error_msgs) = self.execute_raw(query, variables).await?;
+        if !error_msgs.is_empty() && data.is_null() {
+            return Err(format!("GitHub GraphQL błąd: {}", error_msgs.join("; ")));
+        }
+        if !error_msgs.is_empty() {
+            return Err(format!("GitHub GraphQL błąd: {}", error_msgs.join("; ")));
+        }
+        Ok(data)
+    }
+
+    fn parse_project_v2_nodes(nodes: &[serde_json::Value], owner_login: &str, out: &mut Vec<GitHubProjectV2Info>, seen_ids: &mut HashSet<String>) {
+        for node in nodes {
+            if let (Some(id), Some(number), Some(title), Some(url)) = (
+                node.get("id").and_then(|v| v.as_str()),
+                node.get("number").and_then(|v| v.as_i64()),
+                node.get("title").and_then(|v| v.as_str()),
+                node.get("url").and_then(|v| v.as_str()),
+            ) {
+                if seen_ids.insert(id.to_string()) {
+                    out.push(GitHubProjectV2Info {
+                        id: id.to_string(),
+                        number,
+                        title: title.to_string(),
+                        url: url.to_string(),
+                        owner_login: owner_login.to_string(),
+                    });
                 }
             }
         }
-
-        Ok(body.get("data").cloned().unwrap_or(serde_json::Value::Null))
     }
 
-    /// Pobiera listę projektów Projects v2 użytkownika i jego organizacji
+    /// Pobiera listę projektów Projects v2 użytkownika i (opcjonalnie) jego organizacji
     pub async fn list_projects_v2(&self) -> Result<Vec<GitHubProjectV2Info>, String> {
-        let query = r#"
+        let viewer_query = r#"
             query {
               viewer {
                 login
-                projectsV2(first: 20, orderBy: {field: UPDATED_AT, direction: DESC}) {
+                projectsV2(first: 30, orderBy: {field: UPDATED_AT, direction: DESC}) {
                   nodes {
                     id
                     number
@@ -106,7 +141,45 @@ impl GitHubGraphQLClient {
                     url
                   }
                 }
-                organizations(first: 10) {
+              }
+            }
+        "#;
+
+        let (viewer_data, viewer_errors) = self.execute_raw(viewer_query, serde_json::json!({})).await?;
+        let mut projects = Vec::new();
+        let mut seen_ids = HashSet::new();
+
+        let has_viewer_nodes = viewer_data
+            .pointer("/viewer/projectsV2/nodes")
+            .and_then(|n| n.as_array())
+            .is_some();
+
+        if !has_viewer_nodes && !viewer_errors.is_empty() {
+            let joined = viewer_errors.join("; ");
+            if joined.to_lowercase().contains("scope") || joined.to_lowercase().contains("resource not accessible") {
+                return Err(format!(
+                    "Brak uprawnienia (scope 'project') do odczytu GitHub Projects v2: {}. Uruchom 'gh auth refresh -s project' lub dodaj uprawnienie 'project' / 'Projects: Read & write' w tokenie PAT.",
+                    joined
+                ));
+            }
+            return Err(format!("GitHub GraphQL błąd: {}", joined));
+        }
+
+        if let Some(viewer) = viewer_data.get("viewer") {
+            let viewer_login = viewer
+                .get("login")
+                .and_then(|v| v.as_str())
+                .unwrap_or("viewer");
+            if let Some(nodes) = viewer.pointer("/projectsV2/nodes").and_then(|n| n.as_array()) {
+                Self::parse_project_v2_nodes(nodes, viewer_login, &mut projects, &mut seen_ids);
+            }
+        }
+
+        // Osobne, best-effort zapytanie o projekty organizacji (brak `read:org` nie psuje listy projektów użytkownika)
+        let org_query = r#"
+            query {
+              viewer {
+                organizations(first: 15) {
                   nodes {
                     login
                     projectsV2(first: 15, orderBy: {field: UPDATED_AT, direction: DESC}) {
@@ -123,65 +196,104 @@ impl GitHubGraphQLClient {
             }
         "#;
 
-        let data = self.execute(query, serde_json::json!({})).await?;
-        let mut projects = Vec::new();
-
-        if let Some(viewer) = data.get("viewer") {
-            let viewer_login = viewer
-                .get("login")
-                .and_then(|v| v.as_str())
-                .unwrap_or("viewer")
-                .to_string();
-
-            if let Some(nodes) = viewer.pointer("/projectsV2/nodes").and_then(|n| n.as_array()) {
-                for node in nodes {
-                    if let (Some(id), Some(number), Some(title), Some(url)) = (
-                        node.get("id").and_then(|v| v.as_str()),
-                        node.get("number").and_then(|v| v.as_i64()),
-                        node.get("title").and_then(|v| v.as_str()),
-                        node.get("url").and_then(|v| v.as_str()),
-                    ) {
-                        projects.push(GitHubProjectV2Info {
-                            id: id.to_string(),
-                            number,
-                            title: title.to_string(),
-                            url: url.to_string(),
-                            owner_login: viewer_login.clone(),
-                        });
-                    }
-                }
-            }
-
-            if let Some(orgs) = viewer.pointer("/organizations/nodes").and_then(|o| o.as_array()) {
+        if let Ok((org_data, _)) = self.execute_raw(org_query, serde_json::json!({})).await {
+            if let Some(orgs) = org_data.pointer("/viewer/organizations/nodes").and_then(|o| o.as_array()) {
                 for org in orgs {
                     let org_login = org
                         .get("login")
                         .and_then(|v| v.as_str())
-                        .unwrap_or("org")
-                        .to_string();
+                        .unwrap_or("org");
                     if let Some(nodes) = org.pointer("/projectsV2/nodes").and_then(|n| n.as_array()) {
-                        for node in nodes {
-                            if let (Some(id), Some(number), Some(title), Some(url)) = (
-                                node.get("id").and_then(|v| v.as_str()),
-                                node.get("number").and_then(|v| v.as_i64()),
-                                node.get("title").and_then(|v| v.as_str()),
-                                node.get("url").and_then(|v| v.as_str()),
-                            ) {
-                                projects.push(GitHubProjectV2Info {
-                                    id: id.to_string(),
-                                    number,
-                                    title: title.to_string(),
-                                    url: url.to_string(),
-                                    owner_login: org_login.clone(),
-                                });
-                            }
-                        }
+                        Self::parse_project_v2_nodes(nodes, org_login, &mut projects, &mut seen_ids);
                     }
                 }
             }
         }
 
         Ok(projects)
+    }
+
+    /// Pobiera mapę numer Issue -> (project_v2_item_id, Option<status_option_id>) z tablicy Project v2
+    pub async fn get_project_items_statuses(
+        &self,
+        project_node_id: &str,
+        status_field_name: &str,
+    ) -> Result<HashMap<i64, (String, Option<String>)>, String> {
+        let query = r#"
+            query($projectId: ID!, $fieldName: String!, $cursor: String) {
+              node(id: $projectId) {
+                ... on ProjectV2 {
+                  items(first: 100, after: $cursor) {
+                    pageInfo {
+                      hasNextPage
+                      endCursor
+                    }
+                    nodes {
+                      id
+                      fieldValueByName(name: $fieldName) {
+                        ... on ProjectV2ItemFieldSingleSelectValue {
+                          optionId
+                        }
+                      }
+                      content {
+                        ... on Issue {
+                          number
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+        "#;
+
+        let mut map = HashMap::new();
+        let mut cursor: Option<String> = None;
+
+        for _page in 0..5 {
+            let data = self
+                .execute(
+                    query,
+                    serde_json::json!({
+                        "projectId": project_node_id,
+                        "fieldName": status_field_name,
+                        "cursor": cursor,
+                    }),
+                )
+                .await?;
+
+            if let Some(nodes) = data.pointer("/node/items/nodes").and_then(|n| n.as_array()) {
+                for item in nodes {
+                    let item_id = item.get("id").and_then(|v| v.as_str()).map(|s| s.to_string());
+                    let issue_num = item.pointer("/content/number").and_then(|v| v.as_i64());
+                    let option_id = item
+                        .pointer("/fieldValueByName/optionId")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string());
+
+                    if let (Some(iid), Some(num)) = (item_id, issue_num) {
+                        map.insert(num, (iid, option_id));
+                    }
+                }
+            }
+
+            let has_next = data
+                .pointer("/node/items/pageInfo/hasNextPage")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if !has_next {
+                break;
+            }
+            cursor = data
+                .pointer("/node/items/pageInfo/endCursor")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            if cursor.is_none() {
+                break;
+            }
+        }
+
+        Ok(map)
     }
 
     /// Pobiera definicję kolumn Status (SingleSelect) z wybranego Project v2

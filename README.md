@@ -12,7 +12,7 @@
 
 *Noven (**Open Beta v0.9.0**) to lekka, szybka i w 100% lokalna (offline-first) aplikacja desktopowa łącząca tablicę Kanban, Kokpit Dnia i Plan Tygodniowy, system sprintów Scrum, interaktywny graf wiedzy, lokalnego asystenta **Novus AI** z historią rozmów oraz aktywne dokumenty **NovumText (.nvt)**, w pełni zintegrowana z agentami AI (Antigravity, Cursor, Claude Desktop, Claude Code CLI).*
 
-[Pobierz Open Beta (v0.9.0)](https://github.com/ItlumNaimad/Noven/releases) • [Instrukcja Szybkiego Startu](#-szybki-start) • [Agenci AI, MCP & Skill (.nvt)](docs/AI_AGENTS_AND_MCP.md) • [Skill NovenText](.agents/skills/noven-text/SKILL.md) • [Specyfikacja Techniczna](docs/SPECIFICATION.md)
+[Pobierz Open Beta (v0.9.0)](https://github.com/ItlumNaimad/Noven/releases) • [Instrukcja Szybkiego Startu](#-szybki-start) • [GitHub Issues & Projects v2](docs/GITHUB_INTEGRATION.md) • [Agenci AI, MCP & Skill (.nvt)](docs/AI_AGENTS_AND_MCP.md) • [Skill NovenText](.agents/skills/noven-text/SKILL.md) • [Specyfikacja Techniczna](docs/SPECIFICATION.md)
 
 </div>
 

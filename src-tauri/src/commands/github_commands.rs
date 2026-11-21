@@ -105,15 +105,25 @@ pub async fn setup_project_github_integration(
     tokio::task::spawn_blocking(move || {
         let conn = db.writer.lock().map_err(|e| e.to_string())?;
         let existing = sync::get_integration(&conn, &project_id).map_err(|e| e.to_string())?;
+        let clean_owner = repo_owner.trim().to_string();
+        let clean_name = repo_name.trim().to_string();
+        let repo_changed = existing.as_ref().is_some_and(|e| {
+            !e.repo_owner.eq_ignore_ascii_case(&clean_owner)
+                || !e.repo_name.eq_ignore_ascii_case(&clean_name)
+        });
         let id = existing.as_ref().map(|e| e.id.clone()).unwrap_or_else(|| Uuid::new_v4().to_string());
-        let last_synced = existing.and_then(|e| e.last_synced_at);
+        let last_synced = if repo_changed {
+            None
+        } else {
+            existing.and_then(|e| e.last_synced_at)
+        };
         let now_str = Utc::now().to_rfc3339();
 
         let integration = GitHubIntegration {
             id: id.clone(),
             project_id: project_id.clone(),
-            repo_owner: repo_owner.trim().to_string(),
-            repo_name: repo_name.trim().to_string(),
+            repo_owner: clean_owner,
+            repo_name: clean_name,
             sync_direction: sync_direction.unwrap_or_else(|| "bidirectional".to_string()),
             auto_sync_interval_mins: auto_sync_interval_mins.unwrap_or(0),
             sync_labels: true,
@@ -124,6 +134,11 @@ pub async fn setup_project_github_integration(
             project_v2_number,
             project_v2_node_id: project_v2_node_id.filter(|s| !s.trim().is_empty()),
         };
+
+        if repo_changed {
+            // Po zmianie repozytorium usuwamy powiązania Issue ze starego repo
+            let _ = conn.execute("DELETE FROM github_task_links WHERE integration_id = ?1", [&id]);
+        }
 
         sync::save_integration(&conn, &integration).map_err(|e| e.to_string())?;
 
@@ -205,28 +220,53 @@ pub async fn resolve_github_conflict(
     sync::resolve_task_conflict(db.inner(), &task_id, &resolution, &settings).await
 }
 
+pub fn validate_external_http_url(url: &str) -> Result<&str, String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Dozwolone są wyłącznie adresy http:// lub https://".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_control() || matches!(c, '"' | '\'' | '`' | ' ' | '|' | '&' | ';')) {
+        return Err("Nieprawidłowe znaki w adresie URL".to_string());
+    }
+    Ok(trimmed)
+}
+
 #[tauri::command]
 pub fn open_external_url(url: String) -> Result<(), String> {
+    let safe_url = validate_external_http_url(&url)?;
     #[cfg(target_os = "windows")]
     {
         std::process::Command::new("cmd")
-            .args(["/C", "start", "", &url])
+            .args(["/C", "start", "", safe_url])
             .spawn()
             .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
-            .arg(&url)
+            .arg(safe_url)
             .spawn()
             .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "linux")]
     {
         std::process::Command::new("xdg-open")
-            .arg(&url)
+            .arg(safe_url)
             .spawn()
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_external_http_url;
+
+    #[test]
+    fn test_validate_external_http_url_blocks_shell_injection() {
+        assert!(validate_external_http_url("https://github.com/ItlumNaimad/Noven/issues/1").is_ok());
+        assert!(validate_external_http_url("javascript:alert(1)").is_err());
+        assert!(validate_external_http_url("https://github.com/a\" & calc").is_err());
+        assert!(validate_external_http_url("file:///C:/Windows/win.ini").is_err());
+    }
 }

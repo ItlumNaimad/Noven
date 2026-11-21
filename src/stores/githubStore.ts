@@ -10,6 +10,7 @@ const [authStatus, setAuthStatus] = createSignal<GitHubAuthStatus | null>(null);
 
 let autoSyncTimer: number | undefined;
 let autoSyncProjectId: string | null = null;
+let autoSyncIntervalMins = 0;
 let onAutoSyncCallback: (() => void) | undefined;
 
 function clearAutoSync() {
@@ -18,6 +19,7 @@ function clearAutoSync() {
     autoSyncTimer = undefined;
   }
   autoSyncProjectId = null;
+  autoSyncIntervalMins = 0;
 }
 
 export const githubStore = {
@@ -71,9 +73,14 @@ export const githubStore = {
       // Ustaw automatyczną synchronizację w tle jeśli skonfigurowano interwał > 0
       const intervalMins = integData?.integration.auto_sync_interval_mins || 0;
       if (intervalMins > 0) {
-        if (autoSyncProjectId !== projectId || autoSyncTimer === undefined) {
+        if (
+          autoSyncProjectId !== projectId ||
+          autoSyncIntervalMins !== intervalMins ||
+          autoSyncTimer === undefined
+        ) {
           clearAutoSync();
           autoSyncProjectId = projectId;
+          autoSyncIntervalMins = intervalMins;
           autoSyncTimer = window.setInterval(async () => {
             if (!isSyncing() && autoSyncProjectId === projectId) {
               try {
