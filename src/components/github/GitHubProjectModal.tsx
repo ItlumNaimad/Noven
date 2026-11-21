@@ -30,6 +30,8 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
   const [isVerifyingAuth, setIsVerifyingAuth] = createSignal(false);
   const [repos, setRepos] = createSignal<GitHubRepoInfo[]>([]);
   const [projectsV2, setProjectsV2] = createSignal<GitHubProjectV2Info[]>([]);
+  const [projectsV2Error, setProjectsV2Error] = createSignal<string | null>(null);
+  const [manualRepoMode, setManualRepoMode] = createSignal(false);
   const [v2StatusField, setV2StatusField] = createSignal<GitHubProjectV2StatusField | null>(null);
 
   const [selectedRepo, setSelectedRepo] = createSignal('');
@@ -111,15 +113,24 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
   };
 
   const loadAccountLists = async () => {
-    try {
-      const [r, p2] = await Promise.all([
-        githubService.listRepos(),
-        githubService.listProjectsV2().catch(() => [] as GitHubProjectV2Info[]),
-      ]);
-      setRepos(r);
-      setProjectsV2(p2);
-    } catch (e) {
-      console.warn('Could not load repos/projects:', e);
+    setProjectsV2Error(null);
+    const [reposRes, pv2Res] = await Promise.allSettled([
+      githubService.listRepos(),
+      githubService.listProjectsV2(),
+    ]);
+
+    if (reposRes.status === 'fulfilled') {
+      setRepos(reposRes.value);
+    } else {
+      console.warn('Could not load repos:', reposRes.reason);
+    }
+
+    if (pv2Res.status === 'fulfilled') {
+      setProjectsV2(pv2Res.value);
+    } else {
+      console.warn('Could not load Projects v2:', pv2Res.reason);
+      setProjectsV2([]);
+      setProjectsV2Error(String(pv2Res.reason || 'Nie udało się pobrać tablic Projects v2'));
     }
   };
 
@@ -306,8 +317,9 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
           when={githubStore.authStatus()?.is_authenticated}
           fallback={
             <div>
-              <p style={{ 'font-size': '12px', color: 'var(--text-muted)', 'margin-bottom': '10px' }}>
-                Podaj Personal Access Token (PAT) z uprawnieniami <code>repo</code> oraz <code>project</code> lub zaloguj się w terminalu przez <code>gh auth login</code>.
+              <p style={{ 'font-size': '12px', color: 'var(--text-muted)', 'margin-bottom': '10px', 'line-height': '1.5' }}>
+                Podaj Personal Access Token (PAT) z uprawnieniami <code>repo</code> oraz <code>project</code> (dla Projects v2 w Fine-grained PAT: <strong>Issues: R/W</strong> + <strong>Account → Projects: R/W</strong>) lub zaloguj się przez CLI:{' '}
+                <code>gh auth login</code> + <code>gh auth refresh -s project</code>.
               </p>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <input
@@ -343,26 +355,48 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm"
-              onClick={async () => {
-                await githubService.savePat(null);
-                await githubStore.refreshAuth();
-              }}
-            >
-              Zmień token
-            </button>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                onClick={loadAccountLists}
+                title="Odśwież listę repozytoriów i tablic Projects v2"
+              >
+                <RefreshCw size={12} /> Odśwież listy
+              </button>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                onClick={async () => {
+                  await githubService.savePat(null);
+                  await githubStore.refreshAuth();
+                }}
+              >
+                Zmień token
+              </button>
+            </div>
           </div>
         </Show>
       </div>
 
       {/* 2. Repozytorium & Kierunek Syncu */}
       <div class="form-group">
-        <label class="form-label">Repozytorium GitHub i Kierunek Synchronizacji</label>
+        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center', 'margin-bottom': '6px' }}>
+          <label class="form-label" style={{ margin: 0 }}>Repozytorium GitHub i Kierunek Synchronizacji</label>
+          <Show when={repos().length > 0}>
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              style={{ padding: '2px 8px', 'font-size': '11px' }}
+              onClick={() => setManualRepoMode((v) => !v)}
+            >
+              {manualRepoMode() ? 'Wybierz z listy konta' : 'Wpisz ręcznie owner/repo'}
+            </button>
+          </Show>
+        </div>
         <div class="gh-grid-2">
           <Show
-            when={repos().length > 0}
+            when={repos().length > 0 && !manualRepoMode()}
             fallback={
               <input
                 type="text"
@@ -379,6 +413,9 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
               onChange={(e) => setSelectedRepo(e.currentTarget.value)}
             >
               <option value="">-- Wybierz repozytorium z konta --</option>
+              <Show when={selectedRepo() && !repos().some((r) => r.full_name === selectedRepo())}>
+                <option value={selectedRepo()}>{selectedRepo()} [Poza listą top-100]</option>
+              </Show>
               <For each={repos()}>
                 {(r) => (
                   <option value={r.full_name}>
@@ -449,6 +486,23 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
             </select>
           </div>
         </div>
+
+        <Show when={projectsV2Error()}>
+          <div
+            style={{
+              'margin-top': '10px',
+              padding: '8px 10px',
+              'border-radius': '8px',
+              background: 'rgba(245, 158, 11, 0.1)',
+              border: '1px solid rgba(245, 158, 11, 0.35)',
+              color: '#fcd34d',
+              'font-size': '11.5px',
+              'line-height': '1.45',
+            }}
+          >
+            <strong>Projects v2 niedostępne:</strong> {projectsV2Error()}
+          </div>
+        </Show>
 
         <label class="gh-toggle-row" style={{ 'margin-top': '10px' }}>
           <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '8px', 'font-size': '12.5px', color: 'var(--text-secondary)' }}>

@@ -115,21 +115,33 @@ impl GitHubClient {
         }).collect())
     }
 
-    /// Pobiera wszystkie Issues z repozytorium (z pominięciem Pull Requestów)
+    /// Pobiera Issues z repozytorium (z paginacją do 300 najnowszych i z pominięciem Pull Requestów)
     pub async fn list_issues(&self, owner: &str, repo: &str) -> Result<Vec<GitHubApiIssue>, String> {
-        let url = format!("{}/repos/{}/{}/issues?state=all&per_page=100&sort=updated", self.base_url, owner, repo);
-        let resp = self.client.get(&url).send().await
-            .map_err(|e| format!("Błąd pobierania zadań z GitHuba: {}", e))?;
+        let mut all_issues = Vec::new();
+        for page in 1..=3 {
+            let url = format!(
+                "{}/repos/{}/{}/issues?state=all&per_page=100&page={}&sort=updated",
+                self.base_url, owner, repo, page
+            );
+            let resp = self.client.get(&url).send().await
+                .map_err(|e| format!("Błąd pobierania zadań z GitHuba: {}", e))?;
 
-        if !resp.status().is_success() {
-            return Err(format!("GitHub API błąd pobierania Issues: status {}", resp.status()));
+            if !resp.status().is_success() {
+                return Err(format!("GitHub API błąd pobierania Issues: status {}", resp.status()));
+            }
+
+            let items = resp.json::<Vec<GitHubApiIssue>>().await
+                .map_err(|e| format!("Błąd parsowania Issues: {}", e))?;
+
+            let count = items.len();
+            // Filtrujemy Pull Requesty (GitHub zwraca PRy w endpointzie issues)
+            all_issues.extend(items.into_iter().filter(|i| i.pull_request.is_none()));
+            if count < 100 {
+                break;
+            }
         }
 
-        let issues = resp.json::<Vec<GitHubApiIssue>>().await
-            .map_err(|e| format!("Błąd parsowania Issues: {}", e))?;
-
-        // Filtrujemy Pull Requesty (GitHub zwraca PRy w endpointzie issues)
-        Ok(issues.into_iter().filter(|i| i.pull_request.is_none()).collect())
+        Ok(all_issues)
     }
 
     /// Tworzy nowe Issue na GitHubie
@@ -263,11 +275,17 @@ impl GitHubClient {
     }
 }
 
-// Proste kodowanie URL dla nazw etykiet bez dodatkowych bibliotek zewnętrznych
+// Proste percent-encoding UTF-8 dla nazw etykiet w URL bez dodatkowych zależności
 mod urlencoding {
     pub fn encode(s: &str) -> String {
-        s.replace(' ', "%20")
-            .replace(':', "%3A")
-            .replace('/', "%2F")
+        let mut out = String::with_capacity(s.len());
+        for b in s.as_bytes() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                out.push(*b as char);
+            } else {
+                out.push_str(&format!("%{:02X}", b));
+            }
+        }
+        out
     }
 }
