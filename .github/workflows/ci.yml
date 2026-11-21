@@ -1,15 +1,31 @@
-name: 'CI: Lint, Test & Build'
+name: 'CI: Quality Gate & Auto-PR'
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - 'ui/**'
+      - 'backend/**'
+      - 'nvt/**'
+      - 'sync/**'
+      - 'mcp/**'
+      - 'ci/**'
+      - 'docs/**'
+      - 'feat/**'
+      - 'fix/**'
+      - 'refactor/**'
+      - 'test/**'
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  validate:
-    name: 'Validate Frontend & Rust Backend'
-    runs-on: windows-latest
+  frontend-quality:
+    name: 'Frontend (Typecheck, Vitest, Vite, MCP)'
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
@@ -18,7 +34,36 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npx tsc -p tsconfig.app.json --noEmit
+
+      - name: Run Frontend Unit Tests (Vitest)
+        run: npm test
+
+      - name: Build Frontend Production Bundle
+        run: npm run build
+
+      - name: Validate MCP Server (JSON-RPC stdio)
+        run: node mcp-server/test-mcp.js
+
+  rust-quality:
+    name: 'Backend Rust (Clippy -D warnings & Cargo Test)'
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js (for Tauri resource context)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
           cache: 'npm'
 
       - name: Install Rust stable
@@ -32,22 +77,92 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
-      - name: Install frontend dependencies
-        run: npm ci
+      - name: Strict Rust Clippy (--all-targets -- -D warnings)
+        working-directory: ./src-tauri
+        run: cargo clippy --all-targets -- -D warnings
 
-      - name: Typecheck & Build Frontend
-        run: npm run build
-
-      - name: Run Frontend Unit Tests
-        run: npm test
-
-      - name: Run MCP Server Validation Tests
-        run: node mcp-server/test-mcp.js
-
-      - name: Run Backend Unit Tests
+      - name: Run Backend Unit & Integration Tests (cargo test --lib)
+        working-directory: ./src-tauri
         run: cargo test --lib
-        working-directory: ./src-tauri
 
-      - name: Run Rust Clippy
-        run: cargo clippy -- -D warnings
-        working-directory: ./src-tauri
+  hygiene-and-policy:
+    name: 'Git Hygiene, Branch Category & Commit Audit'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository with history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check branch taxonomy, commit segregation & repository hygiene
+        shell: bash
+        run: |
+          BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+          echo "### 🛡️ Raport higieny gałęzi i commitów (\`$BRANCH\`)" >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$BRANCH" != "main" ]]; then
+            if [[ "$BRANCH" =~ ^(ui|backend|nvt|sync|mcp|ci|docs|feat|fix|refactor|test|release)/[a-z0-9._-]+$ ]]; then
+              echo "- ✅ Gałąź zgodna z taksonomią kategorii." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- ⚠️ Gałąź \`$BRANCH\` nie używa zalecanego prefiksu kategorii (\`ui/\`, \`backend/\`, \`nvt/\`, \`sync/\`, \`mcp/\`, \`ci/\`, \`docs/\`)." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
+          # Wykryj nowe pliki baz danych lub markery konfliktów w trackowanych plikach
+          NEW_DBS=$(git ls-files "*.db" "*.sqlite" "*.sqlite3" | grep -v '^test\.db$' || true)
+          if [[ -n "$NEW_DBS" ]]; then
+            echo "❌ Wykryto nowe pliki baz danych w repozytorium Git:"
+            echo "$NEW_DBS"
+            exit 1
+          fi
+          if git grep -l -E '^(<<<<<<<|=======|>>>>>>>) ' -- ':(exclude).github/**' ':(exclude)*.md' | grep -q .; then
+            echo "❌ Wykryto nierozwiązane markery konfliktów Git!"
+            exit 1
+          fi
+
+          # Raport wielkości commitów na gałęzi względem origin/main (ochrona przed chaotyczną wrzutką)
+          if git rev-parse --verify origin/main >/dev/null 2>&1 && [[ "$BRANCH" != "main" ]]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Commit | Pliki | Opis |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| :--- | ---: | :--- |" >> "$GITHUB_STEP_SUMMARY"
+            while IFS='|' read -r sha subject; do
+              [[ -z "$sha" ]] && continue
+              count=$(git diff-tree --no-commit-id --name-only -r "$sha" | wc -l)
+              short="${sha:0:7}"
+              warn=""
+              if (( count > 15 )); then
+                warn=" ⚠️ (duży commit)"
+              fi
+              echo "| \`$short\` | $count$warn | $subject |" >> "$GITHUB_STEP_SUMMARY"
+            done < <(git log origin/main..HEAD --pretty=format:"%H|%s" | head -n 20)
+          fi
+
+  auto-pr-on-green:
+    name: 'Open / Update Verified PR to main'
+    if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+    needs: [frontend-quality, rust-quality, hygiene-and-policy]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure PR exists for verified branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ github.ref_name }}
+        continue-on-error: true
+        run: |
+          if gh pr view "$BRANCH" >/dev/null 2>&1; then
+            echo "PR dla gałęzi $BRANCH już istnieje — wszystkie checki CI przeszły pomyślnie."
+          else
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --fill \
+              --body "Automatycznie utworzony PR po przejściu pełnej bramki CI (\`frontend-quality\`, \`rust-quality\`, \`hygiene-and-policy\`)."
+          fi
