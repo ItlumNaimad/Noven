@@ -327,8 +327,8 @@ Podsumowanie: {} projektów | {} otwartych zadań ({} po terminie, {} na dziś) 
             ctx.push_str(&format!(
                 "- [{pname}] {} ({} .. {}, postęp: {}/{} zadań){goal}\n",
                 s.name,
-                &s.start_date.chars().take(10).collect::<String>(),
-                &s.end_date.chars().take(10).collect::<String>(),
+                s.start_date.chars().take(10).collect::<String>(),
+                s.end_date.chars().take(10).collect::<String>(),
                 done_cnt,
                 sprint_tasks.len()
             ));
@@ -1044,7 +1044,7 @@ mod tests {
     #[test]
     fn test_safe_snippet_with_multibyte_utf8_and_emojis() {
         let mut s = "a".repeat(178);
-        s.push_str("🛡");
+        s.push('🛡');
         s.push_str(" dalsza treść notatki z polskimi znakami: ąęśćółźż");
 
         let snippet = safe_snippet(&s, 180);
