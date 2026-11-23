@@ -1,7 +1,7 @@
 ---
 name: agents-coordination
 description: >-
-  Enforces multi-agent collaboration protocols, file locking with TTL and heartbeats, Git commit/branch conventions, and execution reporting based on AGENTS.md. Use this skill when preparing git commits, coordinating multi-agent workflows, managing file locks, or logging automated tasks.
+  Enforces multi-agent collaboration protocols, subagent/swarm model selection rules, file locking with TTL and heartbeats, Git commit/branch conventions, and execution reporting based on AGENTS.md. Use this skill when delegating work to subagents or a swarm, preparing git commits, coordinating multi-agent workflows, managing file locks, or logging automated tasks.
 ---
 
 # Multi-Agent Coordination Protocol in Noven
@@ -81,3 +81,20 @@ After finishing a non-trivial task or refactoring phase, agents write a standard
   "success": true
 }
 ```
+
+---
+
+## 4. Subagent & Swarm Model Allocation Policy
+
+To protect user rate limits and balance speed vs. reasoning power during parallel execution (`/swarm` or `invoke_subagent`):
+
+| Role | Allowed / Preferred Models | When to Use |
+| :--- | :--- | :--- |
+| **Orchestrator / Coordinator** | **`Gemini 4 Neon (Medium)`** (`gemini-4-neon-medium`) or **`Gemini 4 Hydrogen (XHigh)`** (`gemini-4-hydrogen-xhigh`) | Primary planning, task decomposition, cross-module judgment, landing diffs, and final quality decisions. |
+| **Subagents / Swarm Workers (Standard)** | **`Gemini 4 Hydrogen (Low)`** (`gemini-4-hydrogen-low`) → **`Gemini 4 Hydrogen (Medium)`** (`gemini-4-hydrogen-medium`) → **`Gemini 4 Hydrogen (High)`** (`gemini-4-hydrogen-high`) | Research, isolated component edits, CSS/UI fixes, verifier checks, stall monitor (`Low`), and standard backend/frontend tasks. |
+| **Subagents / Swarm Workers (Complex Work)** | **`Gemini 4 Neon (Low)`** (`gemini-4-neon-low`) | Tricky multi-file refactors, intricate lexer/parser state machines, concurrency/sync edge cases, or deep root-cause debugging. |
+
+**Execution rules:**
+- Avoid spawning multiple heavy **Argon** workers simultaneously; reserve quota cleanly by assigning `model` explicitly in `swarm{action:"add", ...}` (and `swarm{action:"model", name:"coordinator", model:...}` if switching orchestrator) according to the table above.
+- For single `invoke_subagent` calls (where `Model` takes `inherit` / `pro` / `flash` / `flash_lite`), pick `flash` / `flash_lite` for read-only lookups and lighter tasks unless deep reasoning is needed.
+- Always inspect live quotas via `swarm{action:"models", all:true}` before launching a large swarm.
