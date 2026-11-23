@@ -37,8 +37,7 @@ const NVT_PRESETS: NvtPreset[] = [
     category: 'all',
     name: '✦ Pełna Architektura AST (Stitch Showcase)',
     badge: 'AST v2.4',
-    code: `---
-module: "Noven.Core.Memory" | spec: 2.4.0
+    code: `module: "Noven.Core.Memory" | spec: 2.4.0
 # Architektura Pamięci Zera-Kopii & Zadania Sprintu
 
 :::callout[danger]{title="Krytyczny Rygor Pamięci WAL"}
@@ -578,6 +577,270 @@ const CATEGORIES = [
   { id: 'graph', label: 'Graf & Wikilinki' },
 ];
 
+function resolveNvtColorJs(raw: string): { hex: string; className: string } {
+  const trimmed = raw.trim().replace(/^['"]|['"]$/g, '');
+  const lower = trimmed.toLowerCase();
+  switch (lower) {
+    case 'cyan':
+    case 'sky':
+    case '#38bdf8':
+      return { hex: '#38bdf8', className: 'nvt-color-cyan' };
+    case 'emerald':
+    case 'green':
+    case '#10b981':
+      return { hex: '#10b981', className: 'nvt-color-emerald' };
+    case 'amber':
+    case 'yellow':
+    case '#fbbf24':
+      return { hex: '#fbbf24', className: 'nvt-color-amber' };
+    case 'orange':
+    case '#f59e0b':
+      return { hex: '#f59e0b', className: 'nvt-color-orange' };
+    case 'rose':
+    case 'red':
+    case 'pink':
+    case '#f43f5e':
+      return { hex: '#f43f5e', className: 'nvt-color-rose' };
+    case 'blue':
+    case '#60a5fa':
+      return { hex: '#60a5fa', className: 'nvt-color-blue' };
+    case '#93c5fd':
+      return { hex: '#93c5fd', className: 'nvt-color-blue' };
+    case 'indigo':
+    case '#818cf8':
+      return { hex: '#818cf8', className: 'nvt-color-indigo' };
+    case '#6366f1':
+      return { hex: '#6366f1', className: 'nvt-color-indigo' };
+    case 'violet':
+    case 'purple':
+    case '#a855f7':
+      return { hex: '#a855f7', className: 'nvt-color-violet' };
+    case '#c0c1ff':
+      return { hex: '#c0c1ff', className: 'nvt-color-indigo' };
+    case 'slate':
+    case 'gray':
+    case 'grey':
+    case '#94a3b8':
+      return { hex: '#94a3b8', className: 'nvt-color-slate' };
+    case 'zinc':
+    case 'white':
+    case '#f8fafc':
+      return { hex: '#f8fafc', className: 'nvt-color-white' };
+    default: {
+      const safe = /^[#(),.%a-zA-Z0-9 -]+$/.test(trimmed);
+      if (!safe) return { hex: 'inherit', className: '' };
+      const hex =
+        trimmed.startsWith('#') ||
+        trimmed.startsWith('rgb') ||
+        trimmed.startsWith('hsl') ||
+        trimmed.startsWith('var(')
+          ? trimmed
+          : `#${trimmed}`;
+      return { hex, className: '' };
+    }
+  }
+}
+
+function escapeHtmlJs(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatInlineNvtFallback(line: string): string {
+  let out = line;
+  // vline{...} or |||
+  out = out.replace(/vline\{([^}]*)\}/g, (_m, params: string) => {
+    let height = '1.25em';
+    let color = '#6366f1';
+    for (const part of params.split(',')) {
+      const [k, v] = part.split('=').map((s) => s?.trim());
+      if (!k || !v) continue;
+      const cleanV = v.replace(/^['"]|['"]$/g, '');
+      if (k === 'height' || k === 'h') height = /^\d+$/.test(cleanV) ? `${cleanV}px` : cleanV;
+      if (k === 'color' || k === 'c') color = resolveNvtColorJs(cleanV).hex;
+    }
+    return `<span class="nvt-vline-wrapper" data-nvt-height="${height}" style="display: inline-flex; align-items: stretch; margin: 0 8px; height: ${height}; vertical-align: middle;"><span class="nvt-vline" data-nvt-bg="${color}" style="display: inline-block; width: 2px; height: 100%; background-color: ${color}; border-radius: 1px;"></span></span>`;
+  });
+  out = out.replace(/\|\|\|/g, () => {
+    return `<span class="nvt-vline-wrapper" data-nvt-height="1.25em" style="display: inline-flex; align-items: stretch; margin: 0 8px; height: 1.25em; vertical-align: middle;"><span class="nvt-vline" data-nvt-bg="#6366f1" style="display: inline-block; width: 2px; height: 100%; background-color: #6366f1; border-radius: 1px;"></span></span>`;
+  });
+  // c{color}[[text]] and c{color}[text]
+  out = out.replace(/\b(?:c|color)\{([^}]+)\}\[\[([^\]]+)\]\]/g, (_m, rawCol: string, text: string) => {
+    const col = rawCol.includes('=') ? rawCol.split('=')[1] : rawCol;
+    const { hex, className } = resolveNvtColorJs(col);
+    const cls = ['nvt-colored-text', className].filter(Boolean).join(' ');
+    return `<span class="${cls}" data-nvt-color="${hex}" style="color: ${hex};">[${text}]</span>`;
+  });
+  out = out.replace(/\b(?:c|color)\{([^}]+)\}\[([^\]]+)\]/g, (_m, rawCol: string, text: string) => {
+    const col = rawCol.includes('=') ? rawCol.split('=')[1] : rawCol;
+    const { hex, className } = resolveNvtColorJs(col);
+    const cls = ['nvt-colored-text', className].filter(Boolean).join(' ');
+    return `<span class="${cls}" data-nvt-color="${hex}" style="color: ${hex};">${text}</span>`;
+  });
+  // [text]{color="..."}
+  out = out.replace(/\[([^\]]+)\]\{(?:color|c)=([^}]+)\}/g, (_m, text: string, rawCol: string) => {
+    const { hex, className } = resolveNvtColorJs(rawCol);
+    const cls = ['nvt-colored-text', className].filter(Boolean).join(' ');
+    return `<span class="${cls}" data-nvt-color="${hex}" style="color: ${hex};">${text}</span>`;
+  });
+  return out;
+}
+
+function compileNvtFallback(code: string): string {
+  const lines = code.split(/\r?\n/);
+  const blocks: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      i++;
+      continue;
+    }
+    if (trimmed.startsWith('module:')) {
+      const chips = trimmed
+        .split('|')
+        .map((part) => {
+          const [k, v] = part.split(':').map((s) => s?.trim());
+          const key = (k || '').toLowerCase();
+          const val = (v || '').replace(/^['"]|['"]$/g, '');
+          const cls =
+            key === 'module'
+              ? 'nvt-module-chip-primary'
+              : key === 'spec'
+                ? 'nvt-module-chip-spec'
+                : key === 'status'
+                  ? 'nvt-module-chip-status'
+                  : key === 'arch'
+                    ? 'nvt-module-chip-arch'
+                    : 'nvt-module-chip-default';
+          const label = key === 'module' ? 'MODUŁ' : key.toUpperCase();
+          return `<div class="nvt-module-chip ${cls}"><span class="nvt-chip-label">${escapeHtmlJs(label)}</span><span class="nvt-chip-val">${escapeHtmlJs(val)}</span></div>`;
+        })
+        .join('');
+      blocks.push(`<div class="nvt-module-header"><div class="nvt-module-header-glow"></div><div class="nvt-module-chips">${chips}</div></div>`);
+      i++;
+      continue;
+    }
+    if (trimmed.startsWith('@trace{') || trimmed.startsWith('trace{')) {
+      const titleMatch = trimmed.match(/title="([^"]+)"/);
+      const badgeMatch = trimmed.match(/badge="([^"]+)"/);
+      const title = titleMatch ? titleMatch[1] : 'Wielo-spektralny ślad myślenia (AST Trace)';
+      const badge = badgeMatch ? badgeMatch[1] : '4 fazy';
+      i++;
+      const stepHtml: string[] = [];
+      while (i < lines.length && lines[i].trim() !== '@end' && lines[i].trim() !== '}') {
+        const stepLine = lines[i].trim();
+        if (stepLine) {
+          stepHtml.push(`<div class="nvt-trace-step">${formatInlineNvtFallback(escapeHtmlJs(stepLine))}</div>`);
+        }
+        i++;
+      }
+      i++;
+      blocks.push(
+        `<details class="nvt-callout nvt-callout-trace nvt-collapsible-box" open><summary class="nvt-callout-header nvt-collapsible-summary"><div class="nvt-callout-header-left"><span class="nvt-callout-title">${escapeHtmlJs(title)}</span><span class="nvt-callout-badge">${escapeHtmlJs(badge)}</span></div></summary><div class="nvt-callout-body">${stepHtml.join('')}</div></details>`
+      );
+      continue;
+    }
+    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      const lvl = headingMatch[1].length;
+      const text = headingMatch[2].replace(/@id\{[^}]+\}/g, '').trim();
+      blocks.push(`<h${lvl} class="nvt-heading">${formatInlineNvtFallback(escapeHtmlJs(text))}</h${lvl}>`);
+      i++;
+      continue;
+    }
+    blocks.push(`<p>${formatInlineNvtFallback(escapeHtmlJs(trimmed))}</p>`);
+    i++;
+  }
+  return blocks.join('\n');
+}
+
+function enhanceRenderedNvtHtml(html: string): string {
+  if (!html) return html;
+  let enhanced = formatInlineNvtFallback(html);
+
+  // Ensure every .nvt-colored-text with style="color: ..." also carries data-nvt-color and semantic class
+  enhanced = enhanced.replace(
+    /<span\s+class="([^"]*\bnvt-colored-text\b[^"]*)"([^>]*)\bstyle="color:\s*([^;"]+?);?"([^>]*)>/gi,
+    (_full, cls: string, before: string, rawColor: string, after: string) => {
+      const { hex, className } = resolveNvtColorJs(rawColor);
+      const classes = new Set(cls.split(/\s+/).filter(Boolean));
+      if (className) classes.add(className);
+      const hasDataColor = /data-nvt-color=/i.test(before) || /data-nvt-color=/i.test(after);
+      const dataAttr = hasDataColor ? '' : ` data-nvt-color="${hex}"`;
+      return `<span class="${Array.from(classes).join(' ')}"${before} style="color: ${hex};"${dataAttr}${after}>`;
+    }
+  );
+
+  // Duplicate every style="..." into data-nvt-style="..." so CSP-blocked inline styles can be applied via CSSOM
+  enhanced = enhanced.replace(/\bstyle="([^"]*)"/gi, (match, styleContent: string) => {
+    return `${match} data-nvt-style="${styleContent}"`;
+  });
+
+  return enhanced;
+}
+
+export function applyPreviewDomStyles(container: Element | null): void {
+  if (!container) return;
+
+  const styledEls = container.querySelectorAll<HTMLElement>(
+    '[data-nvt-style], [style], [data-nvt-color], [data-nvt-bg], [data-nvt-height], [data-font-base]'
+  );
+
+  styledEls.forEach((el) => {
+    const rawStyle = el.getAttribute('data-nvt-style') || el.getAttribute('style');
+    const isForcePriority =
+      el.classList.contains('nvt-colored-text') ||
+      el.classList.contains('nvt-vline') ||
+      el.classList.contains('nvt-vline-wrapper');
+
+    if (rawStyle) {
+      for (const decl of rawStyle.split(';')) {
+        const colonIdx = decl.indexOf(':');
+        if (colonIdx === -1) continue;
+        const prop = decl.slice(0, colonIdx).trim();
+        const val = decl.slice(colonIdx + 1).trim();
+        if (!prop || !val) continue;
+        const hasImportant = val.toLowerCase().endsWith('!important');
+        const cleanVal = hasImportant ? val.slice(0, -10).trim() : val;
+        const priority = hasImportant || isForcePriority ? 'important' : '';
+        el.style.setProperty(prop, cleanVal, priority);
+      }
+    }
+
+    const dataColor = el.getAttribute('data-nvt-color');
+    if (dataColor) {
+      const { hex, className } = resolveNvtColorJs(dataColor);
+      if (className) el.classList.add(className);
+      el.style.setProperty('color', hex, 'important');
+    }
+
+    const dataBg = el.getAttribute('data-nvt-bg');
+    if (dataBg) {
+      const { hex } = resolveNvtColorJs(dataBg);
+      el.style.setProperty('background-color', hex, 'important');
+    }
+
+    const dataHeight = el.getAttribute('data-nvt-height');
+    if (dataHeight) {
+      el.style.setProperty('height', dataHeight, 'important');
+    }
+
+    const fontBase = el.getAttribute('data-font-base');
+    if (fontBase && el.classList.contains('nvt-font-base')) {
+      el.style.setProperty('display', 'none', 'important');
+      if (container instanceof HTMLElement) {
+        container.style.fontSize = `${fontBase}px`;
+      }
+    }
+  });
+}
+
 export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
   const [guideViewMode, setGuideViewMode] = createSignal<'cards' | 'studio'>('cards');
   const [activeCategory, setActiveCategory] = createSignal<string>('all');
@@ -588,16 +851,23 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
   const [copiedId, setCopiedId] = createSignal<string | null>(null);
   const [copiedStudio, setCopiedStudio] = createSignal(false);
   const [isParsing, setIsParsing] = createSignal(false);
+  let previewContainerRef: HTMLDivElement | undefined;
 
   // Funkcja kompilacji NVT -> HTML
   const parseNvt = async (code: string) => {
     setIsParsing(true);
     try {
       const html = await invoke<string>('parse_nvt_content', { content: code });
-      setRenderedHtml(html || '<div style="color: #908fa0; padding: 20px;">Dokument pusty...</div>');
+      const processed = html
+        ? enhanceRenderedNvtHtml(html)
+        : '<div style="color: #908fa0; padding: 20px;" data-nvt-style="color: #908fa0; padding: 20px;">Dokument pusty...</div>';
+      setRenderedHtml(processed);
     } catch (err) {
-      console.error('Błąd parsowania NVT:', err);
-      setRenderedHtml(`<div style="color: #f87171; padding: 20px; font-family: monospace;">Błąd parsowania AST: ${err}</div>`);
+      console.warn('Tauri IPC parse_nvt_content fallback:', err);
+      const fallbackHtml = code.trim()
+        ? enhanceRenderedNvtHtml(compileNvtFallback(code))
+        : '<div style="color: #908fa0; padding: 20px;" data-nvt-style="color: #908fa0; padding: 20px;">Dokument pusty...</div>';
+      setRenderedHtml(fallbackHtml);
     } finally {
       setIsParsing(false);
     }
@@ -613,18 +883,25 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
     return () => clearTimeout(timer);
   });
 
-  // Renderowanie diagramów Mermaid w podglądzie przewodnika
+  // Aplikowanie stylów CSSOM (kolory, vline, callouty) oraz diagramów Mermaid w podglądzie przewodnika
   createEffect(() => {
     const _html = renderedHtml();
-    if (!props.isOpen || !_html) return;
-    setTimeout(async () => {
+    const _mode = guideViewMode();
+    if (!props.isOpen || !_html || _mode !== 'studio') return;
+
+    const targetEl = previewContainerRef ?? document.querySelector('.nvt-guide-preview');
+    applyPreviewDomStyles(targetEl);
+
+    const timer = setTimeout(async () => {
       try {
-        const previewEl = document.querySelector('.nvt-guide-preview');
+        const previewEl = previewContainerRef ?? document.querySelector('.nvt-guide-preview');
+        applyPreviewDomStyles(previewEl);
         await renderMermaidDiagrams(previewEl);
       } catch (err) {
         console.warn('NvtGuideModal Mermaid render error:', err);
       }
-    }, 60);
+    }, 40);
+    return () => clearTimeout(timer);
   });
 
   const handleSelectPreset = (preset: NvtPreset) => {
@@ -1429,37 +1706,57 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                       >
                         {/* Badge dokumentu */}
                         <div
+                          class="nvt-ast-output-header"
                           style={{
                             display: 'flex',
                             'align-items': 'center',
                             'justify-content': 'space-between',
+                            gap: '12px',
+                            'flex-wrap': 'wrap',
                             'margin-bottom': '18px',
-                            'padding-bottom': '10px',
+                            'padding-bottom': '12px',
                             'border-bottom': '1px solid rgba(192, 193, 255, 0.15)',
                           }}
                         >
                           <span
                             style={{
+                              display: 'inline-flex',
+                              'align-items': 'center',
                               'font-size': '10px',
                               'font-family': 'monospace',
                               'font-weight': '700',
                               color: '#c0c1ff',
                               background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.2) 0%, rgba(168, 85, 247, 0.2) 100%)',
                               border: '1px solid rgba(192, 193, 255, 0.3)',
-                              padding: '3px 8px',
+                              padding: '4px 10px',
                               'border-radius': '5px',
                               'letter-spacing': '0.06em',
+                              'white-space': 'nowrap',
+                              'flex-shrink': 0,
+                              'line-height': '1.2',
                             }}
                           >
                             DOKUMENT ZINTERPRETOWANY (AST OUTPUT)
                           </span>
-                          <span style={{ 'font-size': '11px', 'font-family': 'monospace', color: '#908fa0' }}>
+                          <span
+                            style={{
+                              'font-size': '11px',
+                              'font-family': 'monospace',
+                              color: '#908fa0',
+                              'white-space': 'nowrap',
+                              'flex-shrink': 0,
+                            }}
+                          >
                             Parser: Rusqlite / NVT AST v2.4
                           </span>
                         </div>
 
                         {/* Treść HTML z parsowania NVT */}
-                        <div class="preview-content" innerHTML={renderedHtml()} />
+                        <div
+                          ref={previewContainerRef}
+                          class="preview-content nvt-guide-preview"
+                          innerHTML={renderedHtml()}
+                        />
                       </div>
                     </div>
                   </div>
