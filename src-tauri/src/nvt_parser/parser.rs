@@ -69,9 +69,21 @@ impl Parser {
                 | Token::SizeMinus(_, _)
                 | Token::InlineCode(_)
                 | Token::ColoredText { .. }
+                | Token::VerticalRule(_)
                 | Token::PointLink(_)
                 | Token::LiveEvent(_) => {
                     flush_lists(&mut nodes, &mut current_bullet_items, &mut current_enum_items);
+                    if pending_newline_space {
+                        if (current_paragraph.len() == 1
+                            && matches!(current_paragraph.first(), Some(AstNode::VerticalRule(_))))
+                            || matches!(token, Token::VerticalRule(_))
+                        {
+                            flush_paragraph(&mut nodes, &mut current_paragraph, &mut pending_newline_space);
+                        } else if matches!(token, Token::ColoredText { .. }) && !current_paragraph.is_empty() {
+                            current_paragraph.push(AstNode::LineBreak);
+                            pending_newline_space = false;
+                        }
+                    }
                     let inline_nodes = match token {
                         Token::Text(content) => vec![AstNode::Text(content)],
                         Token::LineBreak => vec![AstNode::LineBreak],
@@ -86,6 +98,7 @@ impl Parser {
                             color,
                             content: Self::parse_inline(&content),
                         }],
+                        Token::VerticalRule(params) => vec![AstNode::VerticalRule(params)],
                         Token::PointLink(slug) => vec![AstNode::PointLink(slug)],
                         Token::LiveEvent(query) => vec![AstNode::LiveEvent(query)],
                         _ => Vec::new(),
@@ -157,10 +170,22 @@ impl Parser {
                                     "error" => "Błąd / Ważne".to_string(),
                                     "tip" => "Wskazówka".to_string(),
                                     "box" => "Box".to_string(),
+                                    "trace" => "Wielo-spektralny ślad myślenia (AST Trace)".to_string(),
+                                    "details" | "collapse" => "Szczegóły".to_string(),
                                     _ => "Informacja".to_string(),
                                 }
                             };
-                            let mut inner_lexer = super::lexer::Lexer::new(&content);
+                            let normalized_content = if kind == "trace" {
+                                content
+                                    .lines()
+                                    .map(str::trim)
+                                    .filter(|l| !l.is_empty())
+                                    .collect::<Vec<_>>()
+                                    .join("\n\n")
+                            } else {
+                                content
+                            };
+                            let mut inner_lexer = super::lexer::Lexer::new(&normalized_content);
                             let inner_tokens = inner_lexer.tokenize();
                             let inner_doc = Self::parse(inner_tokens);
                             let children = match inner_doc {
@@ -202,7 +227,14 @@ impl Parser {
                             nodes.push(AstNode::TextAlign { align, content: inner_ast });
                         }
                         Token::MermaidBlock(code) => nodes.push(AstNode::MermaidBlock(code)),
-                        Token::ModuleHeader(content) => nodes.push(AstNode::ModuleHeader(content)),
+                        Token::ModuleHeader(content) => {
+                            if nodes.len() == 1
+                                && matches!(&nodes[0], AstNode::HorizontalRule(p) if p.is_empty())
+                            {
+                                nodes.clear();
+                            }
+                            nodes.push(AstNode::ModuleHeader(content));
+                        }
                         Token::FontBase(size) => nodes.push(AstNode::FontBase(size)),
                         _ => {}
                     }
@@ -216,7 +248,7 @@ impl Parser {
     }
 
     pub fn parse_inline(text: &str) -> Vec<AstNode> {
-        let mut lexer = super::lexer::Lexer::new(text);
+        let mut lexer = super::lexer::Lexer::new_inline(text);
         let tokens = lexer.tokenize();
         let mut nodes = Vec::new();
         let mut pending_newline_space = false;
@@ -245,6 +277,16 @@ impl Parser {
                 Token::ColoredText { color, content } => vec![AstNode::ColoredText { color, content: Self::parse_inline(&content) }],
                 Token::TextAlign { align, content } => vec![AstNode::TextAlign { align, content: Self::parse_inline(&content) }],
                 Token::MermaidBlock(code) => vec![AstNode::MermaidBlock(code)],
+                Token::EnumItem { num, content, .. } => {
+                    let mut v = vec![AstNode::Text(format!("{num}. "))];
+                    v.extend(Self::parse_inline(&content));
+                    v
+                }
+                Token::ListItem { content, .. } => {
+                    let mut v = vec![AstNode::Text("- ".to_string())];
+                    v.extend(Self::parse_inline(&content));
+                    v
+                }
                 _ => Vec::new(),
             };
             append_inline_nodes(&mut nodes, chunk, &mut pending_newline_space);
@@ -610,9 +652,14 @@ mod tests {
         let html = Renderer::render(&ast);
 
         assert!(html.contains("class=\"nvt-vline\""));
-        assert!(html.contains("class=\"nvt-colored-text\""));
+        assert!(html.contains("nvt-colored-text"));
+        assert!(html.contains("nvt-color-cyan"));
         assert!(html.contains("Katalizator"));
         assert!(html.contains("Tekst w tej samej linii co kreska pionowa."));
+        assert!(
+            html.starts_with("<p><span class=\"nvt-vline-wrapper\""),
+            "Linia pionowa i tekst w tej samej linii powinny być wewnątrz jednego <p>: {html}"
+        );
     }
 
     #[test]
@@ -771,5 +818,81 @@ Wykorzystaj wektoryzację AVX2 / NEON do bezkopiącego parsowania AST.
         assert!(html.contains("Markdown check"));
         assert!(html.contains("Zwykły punkt z kolorem"));
         assert!(html.contains("nvt-colored-text"));
+    }
+
+    #[test]
+    fn test_numbered_headings_and_symmetric_formatting_do_not_disappear() {
+        let input = "# 8. Pozostałe Dźwięki w Cakewalku i Optymalizacja Tła / Jumpscare (`AUDIO-06` - `AUDIO-09`) @id{pozostale-dzwieki-cakewalk-audacity}\n\n## 1. Pasek Postępu Projektu\n\nWyeksportuj miks w *{Mono 48000 Hz}*, znormalizuj do *{-1.0 dB}*.\n";
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize();
+        let ast = Parser::parse(tokens);
+        let html = Renderer::render(&ast);
+
+        assert!(
+            html.contains("8. Pozostałe Dźwięki w Cakewalku i Optymalizacja Tła / Jumpscare"),
+            "Nagłówek # 8. nie może znikać: {html}"
+        );
+        assert!(html.contains("<code>AUDIO-06</code>"));
+        assert!(html.contains("id=\"heading-pozostale-dzwieki-cakewalk-audacity\""));
+        assert!(
+            html.contains("1. Pasek Postępu Projektu"),
+            "Nagłówek ## 1. nie może znikać: {html}"
+        );
+        assert!(html.contains("<strong>Mono 48000 Hz</strong>,"));
+        assert!(!html.contains("</strong>*"), "Symetryczny znacznik *{{...}}* nie powinien zostawiać gwiazdki: {html}");
+    }
+
+    #[test]
+    fn test_balanced_brackets_colored_text_and_multiline_trace() {
+        let input = r##"@trace{title="Wielo-spektralny ślad myślenia (AST Trace)", badge="4 fazy", collapsible=true}
+c{#10b981}[[1. Katalizator Ingestion]] Zindeksowano zależności, schematy pamięci i dokumenty projektu.
+c{#38bdf8}[[2. Krystalizacja AST]] Zmapowano dyrektywy formatu NovumText (.nvt) z zerową alokacją sterty.
+c{#93c5fd}[[3. Atomy Decomp]] Wyodrębniono zadania robocze i powiązania kanbanu.
+c{#fbbf24}[[4. Iskra Focus Check]] Zweryfikowano obciążenie bieżącego sprintu.
+@end
+
+c{cyan}[Błękitny akcent] oraz c{#10b981}[Szmaragdowy sukces]
+[Własny kolor z atrybutu]{color="#f59e0b"}
+
+||| c{emerald}[Szybki status] Linia pionowa i tekst w tej samej linijce!
+vline{height="1.4em", color="#38bdf8"} c{cyan}[Wpis architektury] Tekst bezpośrednio obok separatora."##;
+
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize();
+        let ast = Parser::parse(tokens);
+        let html = Renderer::render(&ast);
+
+        assert!(
+            html.contains(">[1. Katalizator Ingestion]</span> Zindeksowano"),
+            "Podwójne nawiasy c{{#10b981}}[[1. ...]] muszą zachować pełną zawartość w spanie: {html}"
+        );
+        assert!(html.contains(">[2. Krystalizacja AST]</span> Zmapowano"));
+        assert!(html.contains(">[3. Atomy Decomp]</span> Wyodrębniono"));
+        assert!(html.contains(">[4. Iskra Focus Check]</span> Zweryfikowano"));
+        assert!(html.contains("nvt-color-emerald"));
+        assert!(html.contains("nvt-color-cyan"));
+        assert!(html.contains("nvt-color-amber"));
+        assert!(html.contains("data-nvt-color=\"#f59e0b\""));
+        assert!(html.contains(">Własny kolor z atrybutu</span>"));
+        assert!(
+            html.contains("<p><span class=\"nvt-vline-wrapper\""),
+            "Każdy wiersz z ||| i vline{{}} powinien być w jednym <p> z tekstem: {html}"
+        );
+    }
+
+    #[test]
+    fn test_frontmatter_module_header_and_obsidian_embeds_no_infinite_loop() {
+        let input = "---\nmodule: \"Noven.Core.Memory\" | spec: 2.4.0\n# Architektura Pamięci Zera-Kopii\n\nnote{\nNagłówek \"module: ... | spec: ...\" tworzy pasek metadanych.\n}\n\n![[Pasted image 20261122231659.png]]\n\n```rust\nlet x = 1;\n```\nTekst po bloku kodu.";
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize();
+        let ast = Parser::parse(tokens);
+        let html = Renderer::render(&ast);
+
+        assert!(!html.starts_with("<hr"), "Wiodące --- przed module: nie powinno renderować zbędnego <hr>: {html}");
+        assert!(html.contains("class=\"nvt-module-header\""));
+        assert!(html.contains("Architektura Pamięci Zera-Kopii"));
+        assert!(html.contains("Nagłówek &quot;module: ... | spec: ...&quot; tworzy pasek metadanych."));
+        assert!(html.contains("Pasted image 20261122231659.png"));
+        assert!(html.contains("Tekst po bloku kodu."));
     }
 }

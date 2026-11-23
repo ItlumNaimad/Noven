@@ -3,11 +3,24 @@ use super::tokens::{TaskAnnotation, Token};
 pub struct Lexer<'a> {
     input: &'a str,
     pos: usize,
+    inline_only: bool,
 }
 
 impl<'a> Lexer<'a> {
     pub fn new(input: &'a str) -> Self {
-        Self { input, pos: 0 }
+        Self {
+            input,
+            pos: 0,
+            inline_only: false,
+        }
+    }
+
+    pub fn new_inline(input: &'a str) -> Self {
+        Self {
+            input,
+            pos: 0,
+            inline_only: true,
+        }
     }
 
     pub fn tokenize(&mut self) -> Vec<Token> {
@@ -31,7 +44,7 @@ impl<'a> Lexer<'a> {
             let is_start_of_line = self.pos == 0 || self.input.as_bytes()[self.pos - 1] == b'\n';
 
             // 2. Block elements (tylko na początku linii z opcjonalnym wcięciem)
-            if is_start_of_line {
+            if is_start_of_line && !self.inline_only {
                 // Count leading whitespace on this line for indentation and subpoints
                 let mut ws_len = 0;
                 let mut tab_count = 0;
@@ -127,8 +140,9 @@ impl<'a> Lexer<'a> {
                     let mut code_content = String::new();
                     while self.pos < self.input.len() {
                         let slice = &self.input[self.pos..];
-                        let trimmed = slice.trim_start();
-                        if trimmed.starts_with("```") {
+                        let at_line_start = self.pos == 0 || self.input.as_bytes()[self.pos - 1] == b'\n';
+                        let trimmed = slice.trim_start_matches([' ', '\t']);
+                        if at_line_start && trimmed.starts_with("```") {
                             let next_nl = self.find_next('\n');
                             self.pos = next_nl;
                             if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
@@ -169,8 +183,9 @@ impl<'a> Lexer<'a> {
                     let mut mermaid_content = String::new();
                     while self.pos < self.input.len() {
                         let slice = &self.input[self.pos..];
-                        let trimmed = slice.trim_start();
-                        if trimmed.starts_with("mermaid{e}") || trimmed.starts_with("mermaid{}") {
+                        let at_line_start = self.pos == 0 || self.input.as_bytes()[self.pos - 1] == b'\n';
+                        let trimmed = slice.trim_start_matches([' ', '\t']);
+                        if at_line_start && (trimmed.starts_with("mermaid{e}") || trimmed.starts_with("mermaid{}")) {
                             let next_nl = self.find_next('\n');
                             self.pos = next_nl;
                             if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
@@ -181,7 +196,7 @@ impl<'a> Lexer<'a> {
                             }
                             break;
                         }
-                        if trimmed.starts_with('}') && (trimmed.len() == 1 || trimmed[1..].starts_with('\r') || trimmed[1..].starts_with('\n')) {
+                        if at_line_start && trimmed.starts_with('}') && (trimmed.len() == 1 || trimmed[1..].starts_with('\r') || trimmed[1..].starts_with('\n')) {
                             let next_nl = self.find_next('\n');
                             self.pos = next_nl;
                             if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'\r' {
@@ -299,13 +314,18 @@ impl<'a> Lexer<'a> {
                         let mut block_content = String::new();
                         while self.pos < self.input.len() {
                             let slice = &self.input[self.pos..];
-                            let trimmed = slice.trim_start();
-                            if trimmed.starts_with(&close_tag1)
-                                || trimmed.starts_with(&close_tag2)
-                                || trimmed.starts_with(&close_tag3)
-                                || trimmed.starts_with(&close_tag4)
-                                || trimmed.starts_with(&close_tag5)
-                                || (trimmed.starts_with('}') && (trimmed.len() == 1 || trimmed[1..].starts_with('\r') || trimmed[1..].starts_with('\n')))
+                            let at_line_start = self.pos == 0 || self.input.as_bytes()[self.pos - 1] == b'\n';
+                            let trimmed = slice.trim_start_matches([' ', '\t']);
+                            if at_line_start
+                                && (trimmed.starts_with(&close_tag1)
+                                    || trimmed.starts_with(&close_tag2)
+                                    || trimmed.starts_with(&close_tag3)
+                                    || trimmed.starts_with(&close_tag4)
+                                    || trimmed.starts_with(&close_tag5)
+                                    || (trimmed.starts_with('}')
+                                        && (trimmed.len() == 1
+                                            || trimmed[1..].starts_with('\r')
+                                            || trimmed[1..].starts_with('\n'))))
                             {
                                 let next_nl = self.find_next('\n');
                                 self.pos = next_nl;
@@ -727,11 +747,11 @@ impl<'a> Lexer<'a> {
                         level += 1;
                         temp_pos += 1;
                     }
-                    if level <= 4 && temp_pos < self.input.len() && self.input.as_bytes()[temp_pos] == b' ' {
+                    if level <= 6 && temp_pos < self.input.len() && self.input.as_bytes()[temp_pos] == b' ' {
                         self.pos = temp_pos + 1;
                         let line = self.read_until('\n');
                         let (content, custom_id) = parse_heading_id(&line);
-                        tokens.push(Token::Heading(level as u8, content, custom_id));
+                        tokens.push(Token::Heading(level.min(4) as u8, content, custom_id));
                         continue;
                     }
                 }
@@ -831,60 +851,70 @@ impl<'a> Lexer<'a> {
             // Inline formatting
             if current_slice.starts_with("*{") {
                 if let Some(inner) = self.extract_bracketed(2) {
+                    self.consume_optional_symmetry("*");
                     tokens.push(Token::Bold(inner));
                     continue;
                 }
             }
             if current_slice.starts_with("_{") {
                 if let Some(inner) = self.extract_bracketed(2) {
+                    self.consume_optional_symmetry("_");
                     tokens.push(Token::Italic(inner));
                     continue;
                 }
             }
             if current_slice.starts_with("~{") {
                 if let Some(inner) = self.extract_bracketed(2) {
+                    self.consume_optional_symmetry("~");
                     tokens.push(Token::Strikethrough(inner));
                     continue;
                 }
             }
             if current_slice.starts_with("__{") {
                 if let Some(inner) = self.extract_bracketed(3) {
+                    self.consume_optional_symmetry("__");
                     tokens.push(Token::Underline(inner));
                     continue;
                 }
             }
             if current_slice.starts_with("+++{") {
                 if let Some(inner) = self.extract_bracketed(4) {
+                    self.consume_optional_symmetry("+++");
                     tokens.push(Token::SizePlus(3, inner));
                     continue;
                 }
             }
             if current_slice.starts_with("++{") {
                 if let Some(inner) = self.extract_bracketed(3) {
+                    self.consume_optional_symmetry("++");
                     tokens.push(Token::SizePlus(2, inner));
                     continue;
                 }
             }
             if current_slice.starts_with("+{") {
                 if let Some(inner) = self.extract_bracketed(2) {
+                    self.consume_optional_symmetry("+");
                     tokens.push(Token::SizePlus(1, inner));
                     continue;
                 }
             }
             if current_slice.starts_with("---{") && !is_start_of_line {
                 if let Some(inner) = self.extract_bracketed(4) {
+                    self.consume_optional_symmetry("---");
                     tokens.push(Token::SizeMinus(3, inner));
                     continue;
                 }
             }
             if current_slice.starts_with("--{") {
                 if let Some(inner) = self.extract_bracketed(3) {
+                    self.consume_optional_symmetry("--");
                     tokens.push(Token::SizeMinus(2, inner));
                     continue;
                 }
             }
             if current_slice.starts_with("-{") {
                 if let Some(inner) = self.extract_bracketed(2) {
+                    self.consume_optional_symmetry("-");
                     tokens.push(Token::SizeMinus(1, inner));
                     continue;
                 }
@@ -956,6 +986,25 @@ impl<'a> Lexer<'a> {
                     continue;
                 }
             }
+            if let Some(stripped) = current_slice.strip_prefix("![[") {
+                if let Some(end) = stripped.find("]]") {
+                    let inner = stripped[..end].trim();
+                    if !inner.is_empty() && !inner.contains('\n') {
+                        let (src_part, alt_part) = if let Some((s, a)) = inner.split_once('|') {
+                            (s.trim(), a.trim())
+                        } else {
+                            (inner, inner)
+                        };
+                        let params_str = format!("src=\"{src_part}\", alt=\"{alt_part}\"");
+                        self.pos += 3 + end + 2;
+                        tokens.push(Token::LiveWidget {
+                            widget_type: "image".to_string(),
+                            params: params_str,
+                        });
+                        continue;
+                    }
+                }
+            }
             if current_slice.starts_with("![") {
                 if let Some(close_bracket) = current_slice.find(']') {
                     let alt = &current_slice[2..close_bracket];
@@ -1006,77 +1055,26 @@ impl<'a> Lexer<'a> {
                 tokens.push(Token::VerticalRule(params));
                 continue;
             }
-            if current_slice.starts_with("c{") {
-                if let Some(brace_end) = current_slice.find('}') {
-                    let color = current_slice[2..brace_end].trim().to_string();
-                    let after_brace = &current_slice[brace_end + 1..];
-                    if after_brace.starts_with('[') {
-                        if let Some(close_bracket) = after_brace.find(']') {
-                            let content = after_brace[1..close_bracket].to_string();
-                            self.pos += brace_end + 1 + close_bracket + 1;
-                            tokens.push(Token::ColoredText { color, content });
-                            continue;
-                        }
-                    } else if after_brace.starts_with('{') {
-                        if let Some(close_bracket) = after_brace.find('}') {
-                            let content = after_brace[1..close_bracket].to_string();
-                            self.pos += brace_end + 1 + close_bracket + 1;
-                            tokens.push(Token::ColoredText { color, content });
-                            continue;
-                        }
+            if current_slice.starts_with("c{") || current_slice.starts_with("color{") {
+                let is_word_boundary = if self.pos > 0 {
+                    let prev_ch = self.input[..self.pos].chars().next_back().unwrap();
+                    !prev_ch.is_alphanumeric() && prev_ch != '_'
+                } else {
+                    true
+                };
+                if is_word_boundary {
+                    if let Some((color, content, consumed)) = try_parse_prefix_colored_text(current_slice) {
+                        self.pos += consumed;
+                        tokens.push(Token::ColoredText { color, content });
+                        continue;
                     }
                 }
             }
-            if current_slice.starts_with("color{") {
-                if let Some(brace_end) = current_slice.find('}') {
-                    let color_raw = current_slice[6..brace_end].trim();
-                    let color = if let Some((_, v)) = color_raw.split_once('=') {
-                        v.trim().trim_matches('"').trim_matches('\'').to_string()
-                    } else {
-                        color_raw.trim_matches('"').trim_matches('\'').to_string()
-                    };
-                    let after_brace = &current_slice[brace_end + 1..];
-                    if after_brace.starts_with('[') {
-                        if let Some(close_bracket) = after_brace.find(']') {
-                            let content = after_brace[1..close_bracket].to_string();
-                            self.pos += brace_end + 1 + close_bracket + 1;
-                            tokens.push(Token::ColoredText { color, content });
-                            continue;
-                        }
-                    } else if after_brace.starts_with('{') {
-                        if let Some(close_bracket) = after_brace.find('}') {
-                            let content = after_brace[1..close_bracket].to_string();
-                            self.pos += brace_end + 1 + close_bracket + 1;
-                            tokens.push(Token::ColoredText { color, content });
-                            continue;
-                        }
-                    }
-                }
-            }
-            if current_slice.starts_with('[') && !current_slice.starts_with("[[") && !current_slice.starts_with("[ ]") && !current_slice.starts_with("[x]") && !current_slice.starts_with("[/]") && !current_slice.starts_with("[~]") {
-                if let Some(close_bracket) = current_slice.find(']') {
-                    let content = &current_slice[1..close_bracket];
-                    let after_bracket = &current_slice[close_bracket + 1..];
-                    if after_bracket.starts_with('{') {
-                        if let Some(close_brace) = after_bracket.find('}') {
-                            let attr = after_bracket[1..close_brace].trim();
-                            let color = if attr.starts_with("color=") || attr.starts_with("c=") {
-                                attr.split_once('=').map(|(_, v)| v.trim().trim_matches('"').trim_matches('\'')).unwrap_or("")
-                            } else if attr.starts_with('#') || ["cyan", "amber", "emerald", "blue", "indigo", "rose", "violet", "red", "green", "yellow"].contains(&attr) {
-                                attr
-                            } else {
-                                ""
-                            };
-                            if !color.is_empty() {
-                                self.pos += 1 + content.len() + 1 + 1 + attr.len() + 1;
-                                tokens.push(Token::ColoredText {
-                                    color: color.to_string(),
-                                    content: content.to_string(),
-                                });
-                                continue;
-                            }
-                        }
-                    }
+            if current_slice.starts_with('[') {
+                if let Some((color, content, consumed)) = try_parse_bracket_colored_text(current_slice) {
+                    self.pos += consumed;
+                    tokens.push(Token::ColoredText { color, content });
+                    continue;
                 }
             }
             // Callouty inline: tip{...}, note{...}, warn{...}, error{...}, box{...}
@@ -1148,38 +1146,36 @@ impl<'a> Lexer<'a> {
                     break;
                 }
 
-                let prev_ch = if !text.is_empty() {
-                    text.chars().next_back()
-                } else if self.pos > 0 {
-                    self.input[..self.pos].chars().next_back()
-                } else {
-                    None
-                };
-                let is_word_boundary = match prev_ch {
-                    Some(ch) => !ch.is_alphanumeric() && ch != '_',
-                    None => true,
-                };
+                if !text.is_empty() {
+                    let prev_ch = text.chars().next_back();
+                    let is_word_boundary = match prev_ch {
+                        Some(ch) => !ch.is_alphanumeric() && ch != '_',
+                        None => true,
+                    };
 
-                let is_p_link = is_word_boundary && rest.starts_with("p{");
-                let is_callout = is_word_boundary && (
-                    rest.starts_with("tip{") || rest.starts_with("note{") ||
-                    rest.starts_with("warn{") || rest.starts_with("error{") ||
-                    rest.starts_with("box{") || rest.starts_with("trace{") ||
-                    rest.starts_with("@tip{") || rest.starts_with("@note{") ||
-                    rest.starts_with("@warn{") || rest.starts_with("@error{") ||
-                    rest.starts_with("@box{") || rest.starts_with("@trace{")
-                );
+                    let is_p_link = is_word_boundary && rest.starts_with("p{");
+                    let is_callout = is_word_boundary && (
+                        rest.starts_with("tip{") || rest.starts_with("note{") ||
+                        rest.starts_with("warn{") || rest.starts_with("error{") ||
+                        rest.starts_with("box{") || rest.starts_with("trace{") ||
+                        rest.starts_with("@tip{") || rest.starts_with("@note{") ||
+                        rest.starts_with("@warn{") || rest.starts_with("@error{") ||
+                        rest.starts_with("@box{") || rest.starts_with("@trace{")
+                    );
+                    let is_color_prefix = is_word_boundary && (rest.starts_with("c{") || rest.starts_with("color{"));
+                    let is_bracket_color = rest.starts_with('[') && try_parse_bracket_colored_text(rest).is_some();
 
-                if rest.starts_with("*{") || rest.starts_with("_{") || rest.starts_with("~{") || 
-                   rest.starts_with("__{") || rest.starts_with("+{") || rest.starts_with("++{") || 
-                   rest.starts_with("+++{") || rest.starts_with("-{") || rest.starts_with("--{") || 
-                   (rest.starts_with("---{") && !is_start_of_line) || rest.starts_with('`') ||
-                   is_p_link || is_callout || rest.starts_with("[[") || rest.starts_with("@event{") ||
-                   rest.starts_with("image{") || rest.starts_with("img{") || rest.starts_with("![") ||
-                   rest.starts_with("align{") || rest.starts_with("center{") || rest.starts_with("right{") ||
-                   rest.starts_with("justify{") || rest.starts_with("left{") || rest.starts_with("mermaid{") ||
-                   rest.starts_with("vline{") || rest.starts_with("|||") || rest.starts_with("c{") || rest.starts_with("color{") {
-                    break;
+                    if rest.starts_with("*{") || rest.starts_with("_{") || rest.starts_with("~{") || 
+                       rest.starts_with("__{") || rest.starts_with("+{") || rest.starts_with("++{") || 
+                       rest.starts_with("+++{") || rest.starts_with("-{") || rest.starts_with("--{") || 
+                       (rest.starts_with("---{") && !is_start_of_line) || rest.starts_with('`') ||
+                       is_p_link || is_callout || rest.starts_with("[[") || rest.starts_with("@event{") ||
+                       rest.starts_with("image{") || rest.starts_with("img{") || rest.starts_with("![") ||
+                       rest.starts_with("align{") || rest.starts_with("center{") || rest.starts_with("right{") ||
+                       rest.starts_with("justify{") || rest.starts_with("left{") || rest.starts_with("mermaid{") ||
+                       rest.starts_with("vline{") || rest.starts_with("|||") || is_color_prefix || is_bracket_color {
+                        break;
+                    }
                 }
 
                 text.push(c);
@@ -1192,6 +1188,14 @@ impl<'a> Lexer<'a> {
 
         tokens.push(Token::Eof);
         tokens
+    }
+
+    fn consume_optional_symmetry(&mut self, marker: &str) {
+        let rest = &self.input[self.pos..];
+        let next_open = format!("{marker}{{");
+        if rest.starts_with(marker) && !rest.starts_with(&next_open) {
+            self.pos += marker.len();
+        }
     }
 
     fn read_until(&mut self, delimiter: char) -> String {
@@ -1357,4 +1361,156 @@ fn parse_enum_prefix(slice: &str) -> Option<(u32, usize)> {
         }
     }
     None
+}
+
+fn match_balanced_delim(slice: &str, open: char, close: char) -> Option<(String, usize)> {
+    if !slice.starts_with(open) {
+        return None;
+    }
+    let open_len = open.len_utf8();
+    let close_len = close.len_utf8();
+    let mut depth = 0usize;
+    let mut first_close_on_line = None;
+
+    for (idx, ch) in slice.char_indices() {
+        if ch == '\n' || ch == '\r' {
+            break;
+        }
+        if ch == open {
+            depth += 1;
+        } else if ch == close {
+            if first_close_on_line.is_none() {
+                first_close_on_line = Some(idx);
+            }
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return Some((slice[open_len..idx].to_string(), idx + close_len));
+            }
+        }
+    }
+
+    if let Some(idx) = first_close_on_line {
+        return Some((slice[open_len..idx].to_string(), idx + close_len));
+    }
+
+    None
+}
+
+fn is_named_nvt_color(name: &str) -> bool {
+    matches!(
+        name.to_lowercase().as_str(),
+        "cyan"
+            | "sky"
+            | "amber"
+            | "orange"
+            | "yellow"
+            | "emerald"
+            | "green"
+            | "blue"
+            | "indigo"
+            | "purple"
+            | "violet"
+            | "rose"
+            | "pink"
+            | "red"
+            | "teal"
+            | "lime"
+            | "fuchsia"
+            | "slate"
+            | "gray"
+            | "grey"
+            | "zinc"
+            | "white"
+    )
+}
+
+fn extract_color_attr(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let val = if let Some((k, v)) = trimmed.split_once('=') {
+        let key = k.trim().to_lowercase();
+        if matches!(key.as_str(), "color" | "c" | "fg" | "hex") {
+            v.trim().trim_matches('"').trim_matches('\'').trim()
+        } else {
+            return None;
+        }
+    } else {
+        trimmed.trim_matches('"').trim_matches('\'').trim()
+    };
+    if val.is_empty() {
+        None
+    } else {
+        Some(val.to_string())
+    }
+}
+
+fn extract_bracket_color_attr(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some((k, v)) = trimmed.split_once('=') {
+        let key = k.trim().to_lowercase();
+        if matches!(key.as_str(), "color" | "c" | "fg" | "hex") {
+            let val = v.trim().trim_matches('"').trim_matches('\'').trim();
+            if !val.is_empty() {
+                return Some(val.to_string());
+            }
+        }
+        return None;
+    }
+    let unquoted = trimmed.trim_matches('"').trim_matches('\'').trim();
+    if unquoted.starts_with('#')
+        || unquoted.starts_with("rgb(")
+        || unquoted.starts_with("rgba(")
+        || unquoted.starts_with("hsl(")
+        || unquoted.starts_with("hsla(")
+        || is_named_nvt_color(unquoted)
+    {
+        return Some(unquoted.to_string());
+    }
+    None
+}
+
+fn try_parse_prefix_colored_text(slice: &str) -> Option<(String, String, usize)> {
+    let prefix_name_len = if slice.starts_with("c{") {
+        1
+    } else if slice.starts_with("color{") {
+        5
+    } else {
+        return None;
+    };
+
+    let (raw_color, brace_consumed) = match_balanced_delim(&slice[prefix_name_len..], '{', '}')?;
+    let color = extract_color_attr(&raw_color)?;
+    let after_brace = &slice[prefix_name_len + brace_consumed..];
+
+    if after_brace.starts_with('[') {
+        let (content, bracket_consumed) = match_balanced_delim(after_brace, '[', ']')?;
+        Some((color, content, prefix_name_len + brace_consumed + bracket_consumed))
+    } else if after_brace.starts_with('{') {
+        let (content, bracket_consumed) = match_balanced_delim(after_brace, '{', '}')?;
+        Some((color, content, prefix_name_len + brace_consumed + bracket_consumed))
+    } else {
+        None
+    }
+}
+
+fn try_parse_bracket_colored_text(slice: &str) -> Option<(String, String, usize)> {
+    if !slice.starts_with('[') {
+        return None;
+    }
+    let (content, bracket_consumed) = match_balanced_delim(slice, '[', ']')?;
+    if content.is_empty() || content.contains('\n') {
+        return None;
+    }
+    let after_bracket = &slice[bracket_consumed..];
+    if !after_bracket.starts_with('{') {
+        return None;
+    }
+    let (attr_raw, brace_consumed) = match_balanced_delim(after_bracket, '{', '}')?;
+    let color = extract_bracket_color_attr(&attr_raw)?;
+    Some((color, content, bracket_consumed + brace_consumed))
 }
