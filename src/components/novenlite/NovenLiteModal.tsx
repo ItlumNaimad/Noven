@@ -1,5 +1,6 @@
 import { type Component, createSignal, createEffect, onCleanup, Show } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ensureMermaidInitialized, renderMermaidDiagrams } from '../../lib/mermaidRenderer';
 import {
   BookOpen,
@@ -15,6 +16,7 @@ import {
   Check,
   Cpu,
   FolderOpen,
+  LayoutGrid,
 } from 'lucide-solid';
 import { toastStore } from '../../services/toastStore';
 import '../../styles/novenlite.css';
@@ -61,23 +63,125 @@ function escapeHtml(raw: string): string {
     .replace(/>/g, '&gt;');
 }
 
-interface NovenLiteModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  initialTitle?: string;
-  initialContent?: string;
-  initialFilePath?: string;
-  initialExtension?: string;
-  projectId?: string;
-  onSaveAsNote?: (title: string, content: string) => void;
-  onSendToNovus?: (text: string) => void;
+function formatInlineMarkdownFallback(line: string): string {
+  let html = escapeHtml(line);
+  html = html.replace(/!\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, target, alt) => {
+    const label = alt || target;
+    return `<span class="nvt-point-link">${label}</span>`;
+  });
+  html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+  html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/\*\{([^}]+)\}/g, '<strong>$1</strong>');
+  html = html.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+  html = html.replace(/~\{([^}]+)\}/g, '<del>$1</del>');
+  html = html.replace(/_\{([^}]+)\}/g, '<em>$1</em>');
+  return html;
 }
 
-export const NovenLiteModal: Component<NovenLiteModalProps> = (props) => {
-  const [title, setTitle] = createSignal(props.initialTitle || 'Dokument Bez Tytułu');
-  const [content, setContent] = createSignal(
-    props.initialContent ||
-      `# Witaj w Noven Lite
+function renderFallbackHtml(raw: string, fmt: LiteFormat): string {
+  const clean = (raw || '').replace(/^\uFEFF/, '');
+  if (fmt === 'json') {
+    let displayJson = clean;
+    try {
+      if (clean.trim()) {
+        displayJson = JSON.stringify(JSON.parse(clean), null, 2);
+      }
+    } catch {
+      displayJson = clean;
+    }
+    return `<div class="nvt-code-block"><div class="nvt-code-header"><span class="nvt-code-lang">JSON</span></div><pre class="nvt-code-content"><code>${escapeHtml(displayJson)}</code></pre></div>`;
+  }
+
+  if (fmt === 'txt') {
+    return `<pre style="white-space: pre-wrap; font-family: inherit; line-height: 1.65; margin: 0;">${escapeHtml(clean)}</pre>`;
+  }
+
+  const lines = clean.split(/\r?\n/);
+  const out: string[] = [];
+  let inFence = false;
+  let fenceLang = '';
+  let fenceLines: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trimStart();
+    if (inFence) {
+      if (trimmed.startsWith('```')) {
+        out.push(
+          `<div class="nvt-code-block"><div class="nvt-code-header"><span>${escapeHtml(fenceLang)}</span></div><pre><code>${escapeHtml(fenceLines.join('\n'))}</code></pre></div>`
+        );
+        inFence = false;
+        fenceLang = '';
+        fenceLines = [];
+      } else {
+        fenceLines.push(line);
+      }
+      continue;
+    }
+
+    if (trimmed.startsWith('```')) {
+      inFence = true;
+      fenceLang = trimmed.slice(3).trim();
+      fenceLines = [];
+      continue;
+    }
+
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
+    if (headingMatch) {
+      const lvl = Math.min(4, headingMatch[1].length);
+      out.push(`<h${lvl} class="nvt-heading">${formatInlineMarkdownFallback(headingMatch[2])}</h${lvl}>`);
+      continue;
+    }
+
+    if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+      out.push(`<ul class="nvt-list"><li>${formatInlineMarkdownFallback(trimmed.slice(2))}</li></ul>`);
+      continue;
+    }
+
+    if (!trimmed) {
+      continue;
+    }
+
+    out.push(`<p>${formatInlineMarkdownFallback(line)}</p>`);
+  }
+
+  if (inFence) {
+    out.push(
+      `<div class="nvt-code-block"><div class="nvt-code-header"><span>${escapeHtml(fenceLang)}</span></div><pre><code>${escapeHtml(fenceLines.join('\n'))}</code></pre></div>`
+    );
+  }
+
+  return out.join('\n');
+}
+
+function applyDynamicNvtStyles(container: Element | null): void {
+  if (!container) return;
+  const styledNodes = container.querySelectorAll<HTMLElement>(
+    '[style], [data-nvt-color], [data-nvt-bg], [data-nvt-height]'
+  );
+  for (const el of styledNodes) {
+    const rawStyle = el.getAttribute('style');
+    if (rawStyle) {
+      for (const decl of rawStyle.split(';')) {
+        const colonIdx = decl.indexOf(':');
+        if (colonIdx > 0) {
+          const prop = decl.slice(0, colonIdx).trim();
+          const val = decl.slice(colonIdx + 1).trim();
+          if (prop && val) {
+            el.style.setProperty(prop, val);
+          }
+        }
+      }
+    }
+    const nvtColor = el.getAttribute('data-nvt-color');
+    if (nvtColor) el.style.setProperty('color', nvtColor);
+    const nvtBg = el.getAttribute('data-nvt-bg');
+    if (nvtBg) el.style.setProperty('background-color', nvtBg);
+    const nvtHeight = el.getAttribute('data-nvt-height');
+    if (nvtHeight) el.style.setProperty('height', nvtHeight);
+  }
+}
+
+const DEFAULT_NOVEN_LITE_CONTENT = `# Witaj w Noven Lite
 
 Lekki, zero-overhead czytnik i edytor formatu Markdown oraz aktywnego NovumText (.nvt).
 
@@ -90,13 +194,41 @@ box{}
 - Pełne wsparcie dla bloków box{}, kanban{} oraz @task{}
 - Przełącznik typografii i krojów pisma (Sans, Serif, Mono)
 - Natychmiastowa telemetria tokenów i parsowania JIT
-`
+`;
+
+interface NovenLiteModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  standalone?: boolean;
+  onOpenFullNoven?: () => void;
+  initialTitle?: string;
+  initialContent?: string;
+  initialFilePath?: string;
+  initialExtension?: string;
+  projectId?: string;
+  onSaveAsNote?: (title: string, content: string) => void;
+  onSendToNovus?: (text: string) => void;
+}
+
+export const NovenLiteModal: Component<NovenLiteModalProps> = (props) => {
+  const [title, setTitle] = createSignal(props.initialTitle || 'Dokument Bez Tytułu');
+  const [content, setContent] = createSignal(
+    props.initialContent !== undefined ? props.initialContent : DEFAULT_NOVEN_LITE_CONTENT
   );
-  const [renderedHtml, setRenderedHtml] = createSignal('');
+  const [filePath, setFilePath] = createSignal<string | null>(props.initialFilePath || null);
+  const [fileFormat, setFileFormat] = createSignal<LiteFormat>(
+    detectLiteFormat(props.initialExtension, props.initialContent)
+  );
+  const [renderedHtml, setRenderedHtml] = createSignal(
+    renderFallbackHtml(
+      props.initialContent !== undefined ? props.initialContent : DEFAULT_NOVEN_LITE_CONTENT,
+      detectLiteFormat(props.initialExtension, props.initialContent)
+    )
+  );
   const [viewMode, setViewMode] = createSignal<'read' | 'edit' | 'split'>('read');
   const [fontFamily, setFontFamily] = createSignal<'sans' | 'mono' | 'serif'>('sans');
   const [fontSize, setFontSize] = createSignal<number>(15);
-  const [isFullscreen, setIsFullscreen] = createSignal(false);
+  const [isFullscreen, setIsFullscreen] = createSignal(Boolean(props.standalone));
   const [isCopied, setIsCopied] = createSignal(false);
   const [isAstSidebarOpen, setIsAstSidebarOpen] = createSignal(false);
   const [tokenCount, setTokenCount] = createSignal(0);
@@ -106,12 +238,22 @@ box{}
 
   const [parseMs, setParseMs] = createSignal(0);
   const [savedNoteId, setSavedNoteId] = createSignal<string | null>(null);
-  const [filePath, setFilePath] = createSignal<string | null>(props.initialFilePath || null);
-  const [fileFormat, setFileFormat] = createSignal<LiteFormat>(
-    detectLiteFormat(props.initialExtension, props.initialContent)
-  );
   const [jsonError, setJsonError] = createSignal<string | null>(null);
   let fallbackFileInputRef: HTMLInputElement | undefined;
+  let lastSyncedKey = '';
+  let hasInitialAstRender = false;
+
+  const handleCloseWindowOrModal = async () => {
+    if (props.standalone) {
+      try {
+        await getCurrentWindow().close();
+        return;
+      } catch {
+        // Fallback poza środowiskiem Tauri
+      }
+    }
+    props.onClose();
+  };
 
   const handleSaveToDisk = async (saveAs = false) => {
     try {
@@ -145,6 +287,12 @@ box{}
       }
       if (e.key === 'Escape') {
         e.stopPropagation();
+        if (props.standalone) {
+          if (isAstSidebarOpen()) {
+            setIsAstSidebarOpen(false);
+          }
+          return;
+        }
         props.onClose();
       }
     };
@@ -152,25 +300,49 @@ box{}
     onCleanup(() => window.removeEventListener('keydown', onKeyDown));
   });
 
-  // Aktualizacja zawartości przy otwarciu
+  // Aktualizacja zawartości przy otwarciu lub zmianie pliku zewnętrznego
   createEffect(() => {
-    if (props.isOpen) {
+    const isOpen = props.isOpen;
+    const initTitle = props.initialTitle;
+    const initContent = props.initialContent;
+    const initPath = props.initialFilePath;
+    const initExt = props.initialExtension;
+    const isStandalone = Boolean(props.standalone);
+
+    if (isStandalone) {
+      setIsFullscreen(true);
+    }
+
+    if (!isOpen) return;
+
+    const syncKey = `${initPath ?? ''}::${initTitle ?? ''}::${initExt ?? ''}::${initContent ?? ''}`;
+    if (
+      syncKey !== lastSyncedKey &&
+      (initPath !== undefined || initContent !== undefined || initTitle !== undefined || initExt !== undefined)
+    ) {
+      lastSyncedKey = syncKey;
+      hasInitialAstRender = false;
       setSavedNoteId(null);
-      if (props.initialTitle) setTitle(props.initialTitle);
-      if (props.initialContent) setContent(props.initialContent);
-      setFilePath(props.initialFilePath || null);
-      if (props.initialExtension || props.initialContent) {
-        setFileFormat(detectLiteFormat(props.initialExtension, props.initialContent));
+      if (initTitle !== undefined) setTitle(initTitle);
+      if (initContent !== undefined) {
+        const nextFmt = detectLiteFormat(initExt, initContent);
+        setFileFormat(nextFmt);
+        setContent(initContent);
+        setRenderedHtml(renderFallbackHtml(initContent, nextFmt));
+      } else if (initExt !== undefined) {
+        setFileFormat(detectLiteFormat(initExt, content()));
       }
+      setFilePath(initPath || null);
     }
   });
 
-  // Renderowanie JIT i telemetria (debounced, tylko gdy modal jest otwarty)
+  // Renderowanie JIT i telemetria (natychmiastowe przy pierwszym otwarciu, debounced przy pisaniu)
   createEffect(() => {
     const isOpen = props.isOpen;
     const raw = content();
     const pid = props.projectId || null;
     const fmt = fileFormat();
+    const curPath = filePath();
 
     // Walidacja JSON gdy aktywny jest tryb JSON
     if (fmt === 'json') {
@@ -198,31 +370,13 @@ box{}
     if (!isOpen) return;
 
     let cancelled = false;
+    const delayMs = hasInitialAstRender ? 60 : 0;
     const timer = window.setTimeout(async () => {
       const started = performance.now();
-      if (fmt === 'json') {
-        let displayJson = raw;
-        try {
-          if (raw.trim()) {
-            displayJson = JSON.stringify(JSON.parse(raw), null, 2);
-          }
-        } catch {
-          displayJson = raw;
-        }
+      if (fmt === 'json' || fmt === 'txt') {
         if (!cancelled) {
-          setRenderedHtml(
-            `<div class="nvt-code-block"><div class="nvt-code-header"><span class="nvt-code-lang">JSON</span></div><pre class="nvt-code-content"><code>${escapeHtml(displayJson)}</code></pre></div>`
-          );
-          setParseMs(performance.now() - started);
-        }
-        return;
-      }
-
-      if (fmt === 'txt') {
-        if (!cancelled) {
-          setRenderedHtml(
-            `<pre style="white-space: pre-wrap; font-family: inherit; line-height: 1.65; margin: 0;">${escapeHtml(raw)}</pre>`
-          );
+          hasInitialAstRender = true;
+          setRenderedHtml(renderFallbackHtml(raw, fmt));
           setParseMs(performance.now() - started);
         }
         return;
@@ -232,18 +386,21 @@ box{}
         const html = await invoke<string>('parse_nvt_content', {
           content: raw,
           projectId: pid,
+          filePath: curPath,
         });
         if (!cancelled) {
-          setRenderedHtml(html);
+          hasInitialAstRender = true;
+          setRenderedHtml(html || renderFallbackHtml(raw, fmt));
           setParseMs(performance.now() - started);
         }
       } catch {
         if (!cancelled) {
-          setRenderedHtml(`<pre style="white-space: pre-wrap;">${escapeHtml(raw)}</pre>`);
+          hasInitialAstRender = true;
+          setRenderedHtml(renderFallbackHtml(raw, fmt));
           setParseMs(performance.now() - started);
         }
       }
-    }, 120);
+    }, delayMs);
 
     onCleanup(() => {
       cancelled = true;
@@ -251,13 +408,18 @@ box{}
     });
   });
 
-  // Renderowanie diagramów Mermaid w podglądzie
+  // Renderowanie diagramów Mermaid oraz aplikacja stylów dynamicznych (CSP-safe) w podglądzie
   createEffect(() => {
     const _h = renderedHtml();
     if (!_h) return;
+    queueMicrotask(() => {
+      const container = document.querySelector('.noven-lite-article');
+      applyDynamicNvtStyles(container);
+    });
     setTimeout(async () => {
       try {
         const container = document.querySelector('.noven-lite-article');
+        applyDynamicNvtStyles(container);
         await renderMermaidDiagrams(container);
       } catch (err) {
         console.warn('Noven Lite Mermaid rendering error:', err);
@@ -364,9 +526,12 @@ box{}
 
   return (
     <Show when={props.isOpen}>
-      <div class="noven-lite-overlay" onClick={props.onClose}>
+      <div
+        class={`noven-lite-overlay ${props.standalone ? 'standalone' : ''}`}
+        onClick={props.standalone ? undefined : props.onClose}
+      >
         <div
-          class={`noven-lite-window ${isFullscreen() ? 'fullscreen' : ''}`}
+          class={`noven-lite-window ${isFullscreen() || props.standalone ? 'fullscreen' : ''} ${props.standalone ? 'standalone-window' : ''}`}
           onClick={(e) => e.stopPropagation()}
         >
           {/* ================= GÓRNY PASEK COCKPITU LITE ================= */}
@@ -378,7 +543,9 @@ box{}
               <div class="noven-lite-title-area">
                 <h2>
                   <span>{title()}</span>
-                  <span class="noven-lite-badge">Noven Lite Reader</span>
+                  <span class="noven-lite-badge">
+                    {props.standalone ? 'Noven Lite Standalone' : 'Noven Lite Reader'}
+                  </span>
                 </h2>
                 <div class="noven-lite-meta">
                   <span>{wordsCount()} słów</span>
@@ -544,10 +711,24 @@ box{}
               </Show>
 
               {/* Wyślij do Novusa */}
-              <button class="noven-lite-btn" onClick={handleSendToNovus} title="Wyślij dokument do analizy Novus AI">
-                <Sparkles size={12} color="#38bdf8" />
-                <span>Novus AI</span>
-              </button>
+              <Show when={!props.standalone}>
+                <button class="noven-lite-btn" onClick={handleSendToNovus} title="Wyślij dokument do analizy Novus AI">
+                  <Sparkles size={12} color="#38bdf8" />
+                  <span>Novus AI</span>
+                </button>
+              </Show>
+
+              {/* Otwórz pełny Noven (w trybie standalone) */}
+              <Show when={props.standalone && props.onOpenFullNoven}>
+                <button
+                  class="noven-lite-btn primary"
+                  onClick={() => props.onOpenFullNoven?.()}
+                  title="Przejdź do pełnej przestrzeni roboczej Noven (Kokpit, Projekty, Kanban)"
+                >
+                  <LayoutGrid size={12} />
+                  <span>Otwórz pełny Noven</span>
+                </button>
+              </Show>
 
               {/* Telemetria AST */}
               <button
@@ -561,19 +742,25 @@ box{}
 
             {/* Dedykowane Przyciski Okna (Zawsze wewnątrz obramowania) */}
             <div class="noven-lite-window-controls">
-              {/* Pełny Ekran / Przywrócenie */}
-              <button
-                class="noven-lite-window-btn"
-                onClick={() => setIsFullscreen(!isFullscreen())}
-                title={isFullscreen() ? 'Wyłącz pełny ekran' : 'Włącz pełny ekran'}
-              >
-                <Show when={isFullscreen()} fallback={<Maximize2 size={13} />}>
-                  <Minimize2 size={13} />
-                </Show>
-              </button>
+              {/* Pełny Ekran / Przywrócenie (tylko w trybie modala) */}
+              <Show when={!props.standalone}>
+                <button
+                  class="noven-lite-window-btn"
+                  onClick={() => setIsFullscreen(!isFullscreen())}
+                  title={isFullscreen() ? 'Wyłącz pełny ekran' : 'Włącz pełny ekran'}
+                >
+                  <Show when={isFullscreen()} fallback={<Maximize2 size={13} />}>
+                    <Minimize2 size={13} />
+                  </Show>
+                </button>
+              </Show>
 
               {/* Zamknij */}
-              <button class="noven-lite-window-btn close" onClick={props.onClose} title="Zamknij Noven Lite">
+              <button
+                class="noven-lite-window-btn close"
+                onClick={() => void handleCloseWindowOrModal()}
+                title={props.standalone ? 'Zamknij okno Noven Lite' : 'Zamknij Noven Lite'}
+              >
                 <X size={15} />
               </button>
             </div>

@@ -45,6 +45,8 @@ export const AppShell: Component = () => {
   const [isNvtGuideOpen, setIsNvtGuideOpen] = createSignal(false);
   const [isTeamModalOpen, setIsTeamModalOpen] = createSignal(false);
   const [isNovenLiteOpen, setIsNovenLiteOpen] = createSignal(false);
+  const [isCheckingStartupFile, setIsCheckingStartupFile] = createSignal(true);
+  const [isStandaloneLiteMode, setIsStandaloneLiteMode] = createSignal(false);
   const [startupExternalFile, setStartupExternalFile] = createSignal<{
     path: string;
     fileName: string;
@@ -59,6 +61,7 @@ export const AppShell: Component = () => {
   const [editingProject, setEditingProject] = createSignal<Project | null>(null);
   const [selectedNoteId, setSelectedNoteId] = createSignal<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = createSignal(false);
+  let workspaceInitialized = false;
 
   const selectProject = (id: string | null) => {
     setIsGlobalNovus(false);
@@ -84,7 +87,29 @@ export const AppShell: Component = () => {
     }
   };
 
+  const initFullWorkspace = () => {
+    if (workspaceInitialized) return;
+    workspaceInitialized = true;
+    invoke<any>('get_app_settings')
+      .then((s) => {
+        if (s?.general && s.general.start_with_cockpit === false) {
+          setActiveMainView('home');
+        }
+      })
+      .catch(() => {});
+    void fetchProjects();
+  };
+
+  const exitStandaloneToFullNoven = () => {
+    setIsStandaloneLiteMode(false);
+    setIsNovenLiteOpen(false);
+    initFullWorkspace();
+  };
+
   const handleGlobalKeyDown = (e: KeyboardEvent) => {
+    if (isStandaloneLiteMode()) {
+      return;
+    }
     if (matchesShortcut(e, 'open_command_palette')) {
       e.preventDefault();
       setIsCommandPaletteOpen((prev) => !prev);
@@ -175,14 +200,6 @@ export const AppShell: Component = () => {
 
   onMount(() => {
     themeManager.initTheme();
-    invoke<any>('get_app_settings')
-      .then((s) => {
-        if (s?.general && s.general.start_with_cockpit === false) {
-          setActiveMainView('home');
-        }
-      })
-      .catch(() => {});
-    fetchProjects();
     invoke<{
       path: string;
       fileName: string;
@@ -193,11 +210,18 @@ export const AppShell: Component = () => {
       .then((extFile) => {
         if (extFile) {
           setStartupExternalFile(extFile);
+          setIsStandaloneLiteMode(true);
           setIsNovenLiteOpen(true);
-          toastStore.info(`Otwarto w Noven Lite: ${extFile.fileName}`);
+          setIsCheckingStartupFile(false);
+        } else {
+          setIsCheckingStartupFile(false);
+          initFullWorkspace();
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        setIsCheckingStartupFile(false);
+        initFullWorkspace();
+      });
     window.addEventListener('keydown', handleGlobalKeyDown);
 
     const vaultPromise = listen('vault-changed', (event: { payload?: { projectId?: string; tasksSynced?: number; notesSynced?: number } }) => {
@@ -221,36 +245,38 @@ export const AppShell: Component = () => {
   const activeProject = () => projects().find((p) => p.id === activeProjectId());
 
   return (
-    <div class="app-shell">
-      {!isSidebarCollapsed() && (
-        <Sidebar 
-          projects={projects()} 
-          activeProjectId={activeProjectId()} 
-          activeMainView={activeMainView()}
-          onOpenHome={() => {
-            selectProject(null);
-            setActiveMainView('home');
-          }}
-          onOpenCockpit={() => {
-            selectProject(null);
-            setActiveMainView('cockpit');
-          }}
-          onProjectSelect={(id) => {
-            selectProject(id ? id : null);
-          }}
-          onAddProject={handleAddProject}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-          onOpenTeam={() => setIsTeamModalOpen(true)}
-          onOpenNovenLite={() => setIsNovenLiteOpen(true)}
-          onOpenNovus={() => {
-            if (activeProjectId()) {
-              setActiveTab('novus');
-            } else {
-              setIsGlobalNovus(true);
-            }
-          }}
-        />
-      )}
+    <Switch
+      fallback={
+        <div class="app-shell">
+          {!isSidebarCollapsed() && (
+            <Sidebar 
+              projects={projects()} 
+              activeProjectId={activeProjectId()} 
+              activeMainView={activeMainView()}
+              onOpenHome={() => {
+                selectProject(null);
+                setActiveMainView('home');
+              }}
+              onOpenCockpit={() => {
+                selectProject(null);
+                setActiveMainView('cockpit');
+              }}
+              onProjectSelect={(id) => {
+                selectProject(id ? id : null);
+              }}
+              onAddProject={handleAddProject}
+              onOpenSettings={() => setIsSettingsOpen(true)}
+              onOpenTeam={() => setIsTeamModalOpen(true)}
+              onOpenNovenLite={() => setIsNovenLiteOpen(true)}
+              onOpenNovus={() => {
+                if (activeProjectId()) {
+                  setActiveTab('novus');
+                } else {
+                  setIsGlobalNovus(true);
+                }
+              }}
+            />
+          )}
       
       <main class="main-area">
         {activeProjectId() ? (
@@ -484,21 +510,50 @@ export const AppShell: Component = () => {
         onOpenSlashCommands={() => setIsSlashCommandsModalOpen(true)}
       />
 
-      {/* Modal konfiguracji skrótów klawiszowych */}
-      <ShortcutSettingsModal
-        isOpen={isShortcutsModalOpen()}
-        onClose={() => setIsShortcutsModalOpen(false)}
-      />
+          {/* Modal konfiguracji skrótów klawiszowych */}
+          <ShortcutSettingsModal
+            isOpen={isShortcutsModalOpen()}
+            onClose={() => setIsShortcutsModalOpen(false)}
+          />
 
-      {/* Modal konfiguracji komend slash (/) */}
-      <CustomSlashCommandsModal
-        isOpen={isSlashCommandsModalOpen()}
-        onClose={() => setIsSlashCommandsModalOpen(false)}
-      />
+          {/* Modal konfiguracji komend slash (/) */}
+          <CustomSlashCommandsModal
+            isOpen={isSlashCommandsModalOpen()}
+            onClose={() => setIsSlashCommandsModalOpen(false)}
+          />
 
-      {/* Kontener powiadomień Toast */}
-      <ToastContainer />
-      <ConfirmModal />
-    </div>
+          {/* Kontener powiadomień Toast */}
+          <ToastContainer />
+          <ConfirmModal />
+        </div>
+      }
+    >
+      <Match when={isCheckingStartupFile()}>
+        <div
+          class="app-shell noven-lite-standalone-shell"
+          style={{ width: '100vw', height: '100vh', background: '#0d0d12' }}
+        />
+      </Match>
+      <Match when={isStandaloneLiteMode()}>
+        <div
+          class="app-shell noven-lite-standalone-shell"
+          style={{ width: '100vw', height: '100vh', background: '#0d0d12', overflow: 'hidden' }}
+        >
+          <NovenLiteModal
+            isOpen={true}
+            standalone={true}
+            onClose={exitStandaloneToFullNoven}
+            onOpenFullNoven={exitStandaloneToFullNoven}
+            initialTitle={startupExternalFile()?.title}
+            initialContent={startupExternalFile()?.content}
+            initialFilePath={startupExternalFile()?.path}
+            initialExtension={startupExternalFile()?.extension}
+            projectId={activeProjectId() || undefined}
+          />
+          <ToastContainer />
+          <ConfirmModal />
+        </div>
+      </Match>
+    </Switch>
   );
 };
