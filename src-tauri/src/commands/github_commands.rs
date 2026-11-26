@@ -38,8 +38,29 @@ pub async fn check_github_auth() -> Result<GitHubAuthStatus, String> {
 
 #[tauri::command]
 pub async fn save_github_pat(pat: Option<String>) -> Result<GitHubAuthStatus, String> {
+    let normalized_pat = pat.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    let mut next_settings = settings::load_settings();
+
+    if let Some(token) = normalized_pat {
+        // Weryfikuj nowy token przed zapisem, aby błędny PAT nie nadpisał działającej konfiguracji
+        next_settings.integrations.github_pat = Some(token);
+        let status = auth::check_auth_status(&next_settings).await;
+        if status.is_authenticated {
+            settings::save_settings(&next_settings).map_err(|e| e.to_string())?;
+        }
+        return Ok(status);
+    }
+
+    next_settings.integrations.github_pat = None;
+    settings::save_settings(&next_settings).map_err(|e| e.to_string())?;
+    Ok(auth::check_auth_status(&next_settings).await)
+}
+
+/// Włącza lub wyłącza automatyczne wykrywanie sesji GitHub CLI (`gh auth token`).
+#[tauri::command]
+pub async fn set_github_cli_disabled(disabled: bool) -> Result<GitHubAuthStatus, String> {
     let mut current_settings = settings::load_settings();
-    current_settings.integrations.github_pat = pat.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    current_settings.integrations.github_disable_cli = disabled;
     settings::save_settings(&current_settings).map_err(|e| e.to_string())?;
     Ok(auth::check_auth_status(&current_settings).await)
 }

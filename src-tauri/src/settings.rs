@@ -156,6 +156,9 @@ pub struct AdvancedSettings {
 pub struct IntegrationsSettings {
     #[serde(alias = "githubPat")]
     pub github_pat: Option<String>,
+    /// Wyłącza automatyczne wykrywanie sesji GitHub CLI (`gh auth token`), gdy brak PAT
+    #[serde(alias = "githubDisableCli")]
+    pub github_disable_cli: bool,
 }
 
 impl Default for GeneralSettings {

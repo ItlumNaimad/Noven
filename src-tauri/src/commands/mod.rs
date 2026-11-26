@@ -113,6 +113,7 @@ pub fn get_handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         calendar_commands::pick_and_import_ics,
         github_commands::check_github_auth,
         github_commands::save_github_pat,
+        github_commands::set_github_cli_disabled,
         github_commands::list_github_repos,
         github_commands::get_project_github_integration,
         github_commands::setup_project_github_integration,
