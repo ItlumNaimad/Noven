@@ -10,7 +10,7 @@ import {
 } from '../utils/calendarLayout';
 import type { CalendarEvent } from '../types/cockpit';
 // @ts-expect-error JS module without .d.ts declarations
-import { TOOLS as RAW_TOOLS, RESOURCES as RAW_RESOURCES } from '../../mcp-server/index.js';
+import { TOOLS as RAW_TOOLS, RESOURCES as RAW_RESOURCES } from '../../mcp-server/schema.js';
 
 interface McpToolDef {
   name: string;
