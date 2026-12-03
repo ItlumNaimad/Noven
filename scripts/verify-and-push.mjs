@@ -65,6 +65,23 @@ function runStreaming(label, cmd, cmdArgs, cwd = ROOT_DIR) {
   console.log(`✔ [PASS] ${label} (${sec}s)`);
 }
 
+function readHookTargetRefs() {
+  if (!HOOK_MODE || process.stdin.isTTY) {
+    return [];
+  }
+  try {
+    const input = fs.readFileSync(0, 'utf8');
+    return input
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => line.split(/\s+/)[2])
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 function checkGitBranchAndCommits() {
   const branchRes = runCapture('git', ['rev-parse', '--abbrev-ref', 'HEAD']);
   if (branchRes.status !== 0) {
@@ -72,6 +89,9 @@ function checkGitBranchAndCommits() {
     process.exit(1);
   }
   const branch = branchRes.stdout;
+  const hookRefs = readHookTargetRefs();
+  const isTagOnlyHookPush =
+    HOOK_MODE && hookRefs.length > 0 && hookRefs.every((ref) => ref.startsWith('refs/tags/'));
   console.log(`🌿 Bieżąca gałąź: ${branch}`);
 
   if (!ALLOWED_BRANCH_REGEX.test(branch)) {
@@ -80,7 +100,9 @@ function checkGitBranchAndCommits() {
     );
   }
 
-  if ((SHOULD_PUSH || HOOK_MODE) && branch === 'main' && !ALLOW_MAIN) {
+  const pushesMain = hookRefs.includes('refs/heads/main') || (!HOOK_MODE && branch === 'main');
+  const blockedOnMainHook = HOOK_MODE && !isTagOnlyHookPush && (hookRefs.length === 0 ? branch === 'main' : hookRefs.includes('refs/heads/main'));
+  if ((SHOULD_PUSH || HOOK_MODE) && (pushesMain || blockedOnMainHook) && !ALLOW_MAIN) {
     console.error(
       '✖ Bezpośredni push na gałąź `main` jest zablokowany przez workflow. Użyj gałęzi kategorii (np. ui/..., backend/..., nvt/...) lub flagi --allow-main wyłącznie świadomie.'
     );
