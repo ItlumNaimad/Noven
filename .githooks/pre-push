@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+# Hook pre-push dla repozytorium Noven: blokuje push jeśli lokalna bramka jakości nie przejdzie.
+# Uruchomienie przez `npm run push` pomija duplikację flagą NOVEN_SKIP_VERIFY=1.
+
+node scripts/verify-and-push.mjs --hook

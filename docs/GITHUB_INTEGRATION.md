@@ -63,7 +63,8 @@ W modalu **Integracja GitHub** wklej token w polu PAT i kliknij **Połącz**:
 ## 4. Najczęstsze problemy (FAQ)
 
 - **Lista „Tablica Projects v2” jest pusta lub pojawia się ostrzeżenie o scope `project`:**
-  - Jeśli logujesz się przez `gh`, uruchom w terminalu `gh auth refresh -s project`, a następnie kliknij **Odśwież listy** w modalu.
+  - Jeśli zalogowano automatycznie przez lokalne GitHub CLI (`gh`) bez uprawnień `project`, możesz uruchomić `gh auth refresh -s project` w terminalu i kliknąć **Odśwież listy**, **albo** kliknąć **Zmień token** (lub **Podaj własny Token PAT** w komunikacie ostrzeżenia), aby nadpisać sesję CLI własnym PAT.
+  - Przycisk **Wyłącz CLI** pozwala całkowicie wyłączyć automatyczne wykrywanie sesji `gh`, a **Użyj GitHub CLI (gh)** przywraca je z powrotem.
   - Jeśli używasz PAT, upewnij się, że zaznaczono `project` (Classic PAT) lub `Account permissions → Projects: Read & write` (Fine-grained PAT).
 - **Wykryto konflikt po zmianie po obu stronach:**
   - Kliknij pomarańczowy przycisk z ikoną trójkąta ostrzegawczego w nagłówku Kanban (lub w oknie integracji GitHub) i wybierz wersję docelową.

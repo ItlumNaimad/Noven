@@ -21,6 +21,10 @@ export const githubService = {
     return invoke<GitHubAuthStatus>('save_github_pat', { pat });
   },
 
+  async setCliDisabled(disabled: boolean): Promise<GitHubAuthStatus> {
+    return invoke<GitHubAuthStatus>('set_github_cli_disabled', { disabled });
+  },
+
   async listRepos(): Promise<GitHubRepoInfo[]> {
     return invoke<GitHubRepoInfo[]>('list_github_repos');
   },

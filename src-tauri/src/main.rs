@@ -6,7 +6,13 @@ use app_lib::events::EventBus;
 use tauri::Manager;
 
 fn main() {
-    let db = Database::new().expect("Failed to initialize database");
+    let db = Database::new().unwrap_or_else(|e| {
+        eprintln!(
+            "Ostrzeżenie: Nie udało się otworzyć bazy dyskowej ({}), przełączanie na bazę in-memory dla trybu standalone",
+            e
+        );
+        Database::new_in_memory().expect("Failed to initialize in-memory database")
+    });
     let event_bus = EventBus::new(200);
 
     let api_db = db.clone();
@@ -30,6 +36,9 @@ fn main() {
 
             // Upewnij się, że okno główne jest widoczne, przywrócone i na wierzchu
             if let Some(win) = app.get_webview_window("main") {
+                if let Ok(Some(ext_file)) = app_lib::commands::note_commands::get_startup_external_file() {
+                    let _ = win.set_title(&format!("Noven Lite — {}", ext_file.file_name));
+                }
                 let _ = win.show();
                 let _ = win.unminimize();
                 let _ = win.set_focus();

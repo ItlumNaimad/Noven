@@ -177,6 +177,7 @@ impl GitHubClient {
     }
 
     /// Aktualizuje istniejące Issue na GitHubie (tytuł, opis, stan open/closed, etykiety)
+    #[allow(clippy::too_many_arguments)]
     pub async fn update_issue(
         &self,
         owner: &str,

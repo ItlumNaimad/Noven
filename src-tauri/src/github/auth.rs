@@ -19,17 +19,24 @@ pub fn resolve_token(settings: &AppSettings) -> Result<(String, String), String>
         }
     }
 
-    // 2. Sprawdź GitHub CLI (`gh auth token`)
-    if let Ok(output) = Command::new("gh").args(["auth", "token"]).output() {
-        if output.status.success() {
-            let token = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !token.is_empty() && !token.contains("Failed") {
-                return Ok((token, "cli".to_string()));
+    // 2. Sprawdź GitHub CLI (`gh auth token`), jeśli nie zostało wyłączone
+    if !settings.integrations.github_disable_cli {
+        if let Ok(output) = Command::new("gh").args(["auth", "token"]).output() {
+            if output.status.success() {
+                let token = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !token.is_empty() && !token.contains("Failed") {
+                    return Ok((token, "cli".to_string()));
+                }
             }
         }
     }
 
-    Err("Brak aktywnego tokena GitHub. Wprowadź Personal Access Token (PAT) w ustawieniach lub zaloguj się przez 'gh auth login'.".to_string())
+    let err_msg = if settings.integrations.github_disable_cli {
+        "Automatyczne logowanie przez GitHub CLI (gh) jest wyłączone. Wprowadź Personal Access Token (PAT) albo włącz wykrywanie 'gh'."
+    } else {
+        "Brak aktywnego tokena GitHub. Wprowadź Personal Access Token (PAT) w ustawieniach lub zaloguj się przez 'gh auth login'."
+    };
+    Err(err_msg.to_string())
 }
 
 /// Sprawdza status uwierzytelnienia z API GitHuba

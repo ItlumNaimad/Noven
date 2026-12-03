@@ -233,6 +233,7 @@ pub fn novus_get_messages(
 }
 
 #[command]
+#[allow(clippy::too_many_arguments)]
 pub fn novus_save_answer_to_note(
     db: tauri::State<'_, Database>,
     event_bus: tauri::State<'_, EventBus>,

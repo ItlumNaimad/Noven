@@ -9,7 +9,47 @@ permissions:
   contents: write
 
 jobs:
+  verify-before-release:
+    name: 'Pre-Release Quality Gate'
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install dependencies & test Frontend + MCP
+        run: |
+          npm ci
+          npx tsc -p tsconfig.app.json --noEmit
+          npm test
+          node mcp-server/test-mcp.js
+
+      - name: Clippy & Cargo tests
+        working-directory: ./src-tauri
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test --lib
+
   release:
+    name: 'Build Windows Installers & Publish Release'
+    needs: verify-before-release
     strategy:
       fail-fast: false
       matrix:
@@ -25,7 +65,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: Install Rust stable
@@ -41,29 +81,34 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build frontend
-        run: npm run build
-
       - name: Build Tauri Application & Create GitHub Release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: 'Noven Beta ${{ github.ref_name }}'
+          releaseName: 'Noven ${{ github.ref_name }} (Windows x64)'
           releaseBody: |
-            ### ✨ Noven Beta Release ${{ github.ref_name }}
-            
-            Oficjalne wydanie instalatora desktopowego Noven dla systemu Windows.
-            
-            #### Co nowego:
-            - 📂 **Hybrid Vault Directory:** Zapis projektów w czytelnych plikach `.json` i dokumentach `.nvt` na dysku (wsparcie dla Git, GitHub Desktop, Dropbox, Google Drive).
-            - 🔄 **Natywny File Watcher:** Cicha synchronizacja zmian w tle w czasie rzeczywistym.
-            - 📁 **Natywny Directory Picker:** Wygodny wybór folderu projektu przez systemowe okno dialogowe.
-            - 🤖 **Model Context Protocol (MCP Server v2.0):** 25 narzędzi umożliwiających sterowanie aplikacją przez agentów AI (Cursor, Claude Desktop, Antigravity).
-            - ⏱️ **Pulpitowy Widget Pomodoro & Sprint Timer:** Wypinane mini-okno always-on-top.
-            
-            *Pobierz poniższy instalator `.msi` lub `.exe` i zainstaluj aplikację na swoim komputerze.*
+            ### ✨ Noven ${{ github.ref_name }} — Windows x64
+
+            > ⚠️ **Open Beta / SmartScreen:** Instalatory nie posiadają jeszcze płatnego podpisu cyfrowego EV/OV. Jeśli Windows SmartScreen wyświetli ostrzeżenie, kliknij *Więcej informacji → Uruchom mimo to*.
+
+            #### Najważniejsze możliwości:
+            - 📝 **NovumText (`.nvt`) & Noven Lite:** Aktywne dokumenty (`@task{}`, `@event{}`, `kanban{}`, `burndown{}`, `calendar{}`, `font_base{}`, tabele i diagramy Mermaid) oraz szybki czytnik/edytor systemowy dla `.nvt`, `.md`, `.txt` i `.json`.
+            - 🔗 **GitHub Issues & Projects v2:** Dwukierunkowa synchronizacja tablic Kanban, etykiet statusu/priorytetów, kamieni milowych ↔ sprintów oraz rozwiązywania konfliktów (`docs/GITHUB_INTEGRATION.md`).
+            - 🤖 **Novus AI & MCP Server v2.1.0:** 49 narzędzi MCP + 3 zasoby + skill `.agents/skills/noven-text/SKILL.md` (`docs/AI_AGENTS_AND_MCP.md`).
+            - 📅 **Kokpit Dnia & Plan Tygodniowy:** Harmonogram przedziałowy, wydarzenia wielodniowe i import `.ics`.
+
+            📜 **Licencja:** `Noven Non-Commercial Source-Available License v1.0` (`LICENSE`) — wyłącznie użytek niekomercyjny, modyfikacje z podaniem autora (**Damian / ItlumNaimad**), zakaz redystrybucji poza oficjalnym GitHub Releases.
           releaseDraft: false
           prerelease: true
           args: ${{ matrix.args }}
+
+      - name: Print Installer SHA-256 Checksums
+        shell: pwsh
+        run: |
+          echo "### 🔐 Sumy kontrolne SHA-256" >> $env:GITHUB_STEP_SUMMARY
+          Get-ChildItem -Path src-tauri/target/release/bundle -Recurse -File -Include *.exe,*.msi | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+            echo "- \`$($_.Name)\`: \`$hash\`" >> $env:GITHUB_STEP_SUMMARY
+          }

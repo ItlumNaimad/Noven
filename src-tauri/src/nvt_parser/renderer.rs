@@ -135,8 +135,8 @@ impl Renderer {
                 }
 
                 format!(
-                    "<span class=\"nvt-vline-wrapper\" style=\"display: inline-flex; align-items: stretch; margin: {margin}; height: {height}; vertical-align: middle;\">\
-                        <span class=\"nvt-vline\" style=\"display: inline-block; width: {width}; height: 100%; background-color: {color}; border-radius: 1px;\"></span>\
+                    "<span class=\"nvt-vline-wrapper\" data-nvt-height=\"{height}\" style=\"display: inline-flex; align-items: stretch; margin: {margin}; height: {height}; vertical-align: middle;\">\
+                        <span class=\"nvt-vline\" data-nvt-bg=\"{color}\" style=\"display: inline-block; width: {width}; height: 100%; background-color: {color}; border-radius: 1px;\"></span>\
                     </span>"
                 )
             }
@@ -309,10 +309,7 @@ impl Renderer {
                 let mut container_styles = Vec::new();
                 let mut header_styles = Vec::new();
 
-                let default_border = if is_trace { Some("rgba(56, 189, 248, 0.4)".to_string()) } else { None };
-                let border_opt = callout_opts.border.as_ref().or(default_border.as_ref());
-
-                if let Some(border) = border_opt {
+                if let Some(ref border) = callout_opts.border {
                     let border_resolved = resolve_nvt_color(border);
                     let border_val = if border_resolved.starts_with('#') || border_resolved.starts_with("rgb") || border_resolved.starts_with("hsl") || !border_resolved.contains(' ') {
                         format!("1px solid {border_resolved}")
@@ -378,7 +375,7 @@ impl Renderer {
                     if is_collapsible {
                         format!(
                             "<summary class=\"nvt-callout-header nvt-collapsible-summary\"{header_style_attr}>\
-                                <div class=\"nvt-callout-header-left\">\
+                                <div class=\"nvt-callout-header-left nvt-collapsible-header-left\">\
                                     {icon_html}\
                                     <span class=\"nvt-callout-title\">{effective_title}</span>\
                                     {badge_html}\
@@ -391,7 +388,7 @@ impl Renderer {
                     } else {
                         format!(
                             "<div class=\"nvt-callout-header\"{header_style_attr}>\
-                                <div class=\"nvt-callout-header-left\">\
+                                <div class=\"nvt-callout-header-left nvt-collapsible-header-left\">\
                                     {icon_html}\
                                     <span class=\"nvt-callout-title\">{effective_title}</span>\
                                     {badge_html}\
@@ -515,7 +512,11 @@ impl Renderer {
             }
             AstNode::ColoredText { color, content } => {
                 let resolved = resolve_nvt_color(color);
-                format!("<span class=\"nvt-colored-text\" style=\"color: {resolved};\">{}</span>", render_inlines_with_db(content, db, project_id))
+                let color_class = resolve_nvt_color_class(color);
+                format!(
+                    "<span class=\"nvt-colored-text {color_class}\" data-nvt-color=\"{resolved}\" style=\"color: {resolved};\">{}</span>",
+                    render_inlines_with_db(content, db, project_id)
+                )
             }
             AstNode::FontBase(size) => {
                 format!("<span class=\"nvt-font-base\" data-font-base=\"{size}\" style=\"display:none\" aria-hidden=\"true\"></span>")
@@ -1844,15 +1845,35 @@ pub fn render_calendar_widget_with_db(
     )
 }
 
+pub fn resolve_nvt_color_class(c: &str) -> &'static str {
+    let trimmed = c.trim().trim_matches('"').trim_matches('\'').to_lowercase();
+    match trimmed.as_str() {
+        "cyan" | "sky" | "teal" | "#38bdf8" | "#06b6d4" | "#22d3ee" | "#14b8a6" => "nvt-color-cyan",
+        "emerald" | "green" | "lime" | "#10b981" | "#34d399" | "#4ade80" | "#84cc16" => "nvt-color-emerald",
+        "amber" | "yellow" | "orange" | "#fbbf24" | "#f59e0b" => "nvt-color-amber",
+        "rose" | "red" | "pink" | "#f43f5e" | "#ef4444" | "#fb7185" => "nvt-color-rose",
+        "blue" | "#60a5fa" | "#3b82f6" | "#93c5fd" => "nvt-color-blue",
+        "indigo" | "#818cf8" | "#6366f1" | "#c0c1ff" => "nvt-color-indigo",
+        "purple" | "violet" | "fuchsia" | "#a855f7" | "#8b5cf6" | "#c084fc" | "#d946ef" => "nvt-color-violet",
+        "slate" | "gray" | "grey" | "#94a3b8" => "nvt-color-slate",
+        "zinc" | "white" | "#f8fafc" | "#ffffff" => "nvt-color-white",
+        _ => "nvt-color-custom",
+    }
+}
+
 pub fn resolve_nvt_color(c: &str) -> String {
     let trimmed = c.trim().trim_matches('"').trim_matches('\'');
     match trimmed.to_lowercase().as_str() {
         "cyan" | "sky" => "#38bdf8".to_string(),
         "emerald" | "green" => "#10b981".to_string(),
         "amber" | "yellow" => "#fbbf24".to_string(),
+        "orange" => "#f59e0b".to_string(),
         "blue" => "#60a5fa".to_string(),
         "indigo" | "purple" | "violet" => "#818cf8".to_string(),
-        "rose" | "red" => "#f43f5e".to_string(),
+        "rose" | "red" | "pink" => "#f43f5e".to_string(),
+        "teal" => "#14b8a6".to_string(),
+        "lime" => "#84cc16".to_string(),
+        "fuchsia" => "#d946ef".to_string(),
         "slate" | "gray" | "grey" => "#94a3b8".to_string(),
         "zinc" | "white" => "#f8fafc".to_string(),
         other => {

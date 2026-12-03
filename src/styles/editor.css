@@ -633,12 +633,37 @@
   filter: brightness(1.12);
 }
 
+.nvt-callout-header-left,
 .nvt-collapsible-header-left {
   display: flex;
   align-items: center;
   gap: 8px;
   flex: 1;
   min-width: 0;
+}
+
+.nvt-callout-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.lucide-nvt-icon {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.nvt-callout-trace .nvt-callout-body p,
+.nvt-trace-step {
+  margin: 0 0 8px 0;
+  line-height: 1.55;
+}
+
+.nvt-callout-trace .nvt-callout-body p:last-child,
+.nvt-trace-step:last-child {
+  margin-bottom: 0;
 }
 
 .nvt-callout-badge {
@@ -728,6 +753,7 @@
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.1);
   color: #e2e8f0;
+  white-space: nowrap;
 }
 
 .nvt-module-chip-primary {
@@ -755,11 +781,34 @@
   border-color: rgba(16, 185, 129, 0.35);
   color: #6ee7b7;
 }
+.nvt-module-chip-status .nvt-chip-val {
+  font-weight: 700;
+  color: #34d399;
+}
 
 .nvt-module-chip-arch {
   background: rgba(168, 85, 247, 0.12);
   border-color: rgba(168, 85, 247, 0.35);
   color: #d8b4fe;
+}
+.nvt-module-chip-arch .nvt-chip-val {
+  font-weight: 700;
+  color: #c084fc;
+}
+
+.nvt-module-chip-author {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+}
+.nvt-module-chip-author .nvt-chip-val {
+  font-weight: 700;
+  color: #fbbf24;
+}
+
+.nvt-module-chip-default .nvt-chip-val {
+  font-weight: 700;
+  color: #f1f5f9;
 }
 
 .nvt-chip-label {
@@ -777,6 +826,94 @@
 
 .nvt-colored-text {
   font-weight: inherit;
+}
+
+/* Semantic & CSP-safe color rules for .nvt-colored-text */
+.nvt-color-cyan,
+.nvt-color-sky,
+.nvt-colored-text[data-nvt-color="#38bdf8"],
+.nvt-colored-text[style*="#38bdf8"] {
+  color: #38bdf8 !important;
+}
+
+.nvt-color-emerald,
+.nvt-color-green,
+.nvt-colored-text[data-nvt-color="#10b981"],
+.nvt-colored-text[style*="#10b981"] {
+  color: #10b981 !important;
+}
+
+.nvt-color-amber,
+.nvt-color-yellow,
+.nvt-colored-text[data-nvt-color="#fbbf24"],
+.nvt-colored-text[style*="#fbbf24"] {
+  color: #fbbf24 !important;
+}
+
+.nvt-color-orange,
+.nvt-colored-text[data-nvt-color="#f59e0b"],
+.nvt-colored-text[style*="#f59e0b"] {
+  color: #f59e0b !important;
+}
+
+.nvt-color-rose,
+.nvt-color-red,
+.nvt-color-pink,
+.nvt-colored-text[data-nvt-color="#f43f5e"],
+.nvt-colored-text[style*="#f43f5e"] {
+  color: #f43f5e !important;
+}
+
+.nvt-color-blue,
+.nvt-colored-text[data-nvt-color="#60a5fa"],
+.nvt-colored-text[style*="#60a5fa"] {
+  color: #60a5fa !important;
+}
+
+.nvt-colored-text[data-nvt-color="#93c5fd"],
+.nvt-colored-text[style*="#93c5fd"] {
+  color: #93c5fd !important;
+}
+
+.nvt-color-indigo,
+.nvt-colored-text[data-nvt-color="#818cf8"],
+.nvt-colored-text[style*="#818cf8"] {
+  color: #818cf8 !important;
+}
+
+.nvt-colored-text[data-nvt-color="#6366f1"],
+.nvt-colored-text[style*="#6366f1"] {
+  color: #6366f1 !important;
+}
+
+.nvt-color-violet,
+.nvt-color-purple,
+.nvt-colored-text[data-nvt-color="#a855f7"],
+.nvt-colored-text[style*="#a855f7"] {
+  color: #a855f7 !important;
+}
+
+.nvt-colored-text[data-nvt-color="#c0c1ff"],
+.nvt-colored-text[style*="#c0c1ff"] {
+  color: #c0c1ff !important;
+}
+
+.nvt-color-slate,
+.nvt-color-gray,
+.nvt-colored-text[data-nvt-color="#94a3b8"],
+.nvt-colored-text[style*="#94a3b8"] {
+  color: #94a3b8 !important;
+}
+
+.nvt-color-white,
+.nvt-color-zinc,
+.nvt-colored-text[data-nvt-color="#f8fafc"],
+.nvt-colored-text[style*="#f8fafc"] {
+  color: #f8fafc !important;
+}
+
+.nvt-font-base {
+  display: none !important;
 }
 
 /* Bloki kodu */
@@ -1654,12 +1791,46 @@
   display: inline-flex;
   align-items: stretch;
   vertical-align: middle;
+  height: 1.25em;
+  min-height: 1.1em;
+  margin: 0 8px;
+  line-height: 1;
 }
 
 .nvt-vline {
   display: inline-block;
-  background-color: var(--border);
+  vertical-align: middle;
+  width: 2px;
+  min-width: 2px;
+  height: 100%;
+  min-height: 1.1em;
+  background-color: #6366f1;
   border-radius: 1px;
+}
+
+.nvt-vline[data-nvt-bg="#38bdf8"],
+.nvt-vline[style*="#38bdf8"] {
+  background-color: #38bdf8 !important;
+}
+
+.nvt-vline[data-nvt-bg="#10b981"],
+.nvt-vline[style*="#10b981"] {
+  background-color: #10b981 !important;
+}
+
+.nvt-vline[data-nvt-bg="#6366f1"],
+.nvt-vline[style*="#6366f1"] {
+  background-color: #6366f1 !important;
+}
+
+.nvt-vline[data-nvt-bg="#fbbf24"],
+.nvt-vline[style*="#fbbf24"] {
+  background-color: #fbbf24 !important;
+}
+
+.nvt-vline[data-nvt-bg="#f43f5e"],
+.nvt-vline[style*="#f43f5e"] {
+  background-color: #f43f5e !important;
 }
 
 /* ========================================================

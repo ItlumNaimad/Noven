@@ -1,5 +1,5 @@
 import { type Component, createSignal, createEffect, For, Show } from 'solid-js';
-import { RefreshCw, Check, Key, AlertTriangle, KanbanSquare, Milestone, Clock } from 'lucide-solid';
+import { RefreshCw, Check, Key, AlertTriangle, KanbanSquare, Milestone, Clock, Terminal, LogOut, X } from 'lucide-solid';
 import { githubStore } from '../../stores/githubStore';
 import { githubService } from '../../services/githubService';
 import { toastStore } from '../../services/toastStore';
@@ -27,6 +27,7 @@ interface GitHubProjectModalProps {
 
 export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) => {
   const [patInput, setPatInput] = createSignal('');
+  const [isEditingToken, setIsEditingToken] = createSignal(false);
   const [isVerifyingAuth, setIsVerifyingAuth] = createSignal(false);
   const [repos, setRepos] = createSignal<GitHubRepoInfo[]>([]);
   const [projectsV2, setProjectsV2] = createSignal<GitHubProjectV2Info[]>([]);
@@ -164,23 +165,79 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
 
   createEffect(() => {
     if (props.isOpen) {
+      setIsEditingToken(false);
+      setPatInput('');
       loadData();
     }
   });
 
+  const openTokenEditor = () => {
+    setPatInput('');
+    setIsEditingToken(true);
+  };
+
   const handleSavePat = async () => {
-    if (!patInput().trim()) return;
+    const trimmed = patInput().trim();
+    if (!trimmed) return;
     setIsVerifyingAuth(true);
     try {
-      const status = await githubService.savePat(patInput().trim());
-      await githubStore.refreshAuth();
+      const status = await githubService.savePat(trimmed);
       if (status.is_authenticated) {
+        await githubStore.refreshAuth();
         toastStore.success(`Zalogowano pomyślnie jako ${status.username}!`);
         setPatInput('');
+        setIsEditingToken(false);
         await loadAccountLists();
+        if (selectedProjectV2NodeId()) {
+          await loadProjectsV2Options(selectedProjectV2NodeId());
+        }
       } else {
         toastStore.error(status.error || 'Błąd autoryzacji tokena GitHub');
       }
+    } catch (e) {
+      toastStore.error(`Błąd: ${e}`);
+    } finally {
+      setIsVerifyingAuth(false);
+    }
+  };
+
+  const handleUseCliAuth = async () => {
+    setIsVerifyingAuth(true);
+    try {
+      await githubService.savePat(null);
+      const status = await githubService.setCliDisabled(false);
+      await githubStore.refreshAuth();
+      setPatInput('');
+      if (status.is_authenticated) {
+        setIsEditingToken(false);
+        toastStore.success(`Połączono przez GitHub CLI (@${status.username})`);
+        await loadAccountLists();
+        if (selectedProjectV2NodeId()) {
+          await loadProjectsV2Options(selectedProjectV2NodeId());
+        }
+      } else {
+        toastStore.error(status.error || 'Nie wykryto aktywnej sesji GitHub CLI (gh).');
+      }
+    } catch (e) {
+      toastStore.error(`Błąd: ${e}`);
+    } finally {
+      setIsVerifyingAuth(false);
+    }
+  };
+
+  const handleDisconnectAuth = async () => {
+    setIsVerifyingAuth(true);
+    try {
+      await githubService.savePat(null);
+      await githubService.setCliDisabled(true);
+      await githubStore.refreshAuth();
+      setPatInput('');
+      setIsEditingToken(false);
+      setRepos([]);
+      setProjectsV2([]);
+      setProjectsV2Error(null);
+      setV2StatusField(null);
+      toastStore.success('Rozłączono konto GitHub');
     } catch (e) {
       toastStore.error(`Błąd: ${e}`);
     } finally {
@@ -314,20 +371,42 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
         </div>
 
         <Show
-          when={githubStore.authStatus()?.is_authenticated}
+          when={githubStore.authStatus()?.is_authenticated && !isEditingToken()}
           fallback={
             <div>
+              <Show when={githubStore.authStatus()?.is_authenticated && githubStore.authStatus()?.auth_method === 'cli'}>
+                <div
+                  style={{
+                    'font-size': '12px',
+                    color: 'var(--text-secondary)',
+                    background: 'rgba(59, 130, 246, 0.08)',
+                    border: '1px solid rgba(59, 130, 246, 0.25)',
+                    'border-radius': '8px',
+                    padding: '8px 10px',
+                    'margin-bottom': '10px',
+                    'line-height': '1.45',
+                  }}
+                >
+                  Wykryto lokalną sesję GitHub CLI (<code>@{githubStore.authStatus()?.username}</code>). Wklej własny Personal Access Token (PAT) poniżej, aby ją nadpisać (np. gdy token <code>gh</code> nie ma uprawnień <code>project</code>).
+                </div>
+              </Show>
               <p style={{ 'font-size': '12px', color: 'var(--text-muted)', 'margin-bottom': '10px', 'line-height': '1.5' }}>
                 Podaj Personal Access Token (PAT) z uprawnieniami <code>repo</code> oraz <code>project</code> (dla Projects v2 w Fine-grained PAT: <strong>Issues: R/W</strong> + <strong>Account → Projects: R/W</strong>) lub zaloguj się przez CLI:{' '}
                 <code>gh auth login</code> + <code>gh auth refresh -s project</code>.
               </p>
-              <div style={{ display: 'flex', gap: '8px' }}>
+              <div style={{ display: 'flex', gap: '8px', 'flex-wrap': 'wrap' }}>
                 <input
                   type="password"
                   class="form-input"
+                  style={{ flex: 1, 'min-width': '220px' }}
                   placeholder="github_pat_... lub ghp_..."
                   value={patInput()}
                   onInput={(e) => setPatInput(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && patInput().trim() && !isVerifyingAuth()) {
+                      handleSavePat();
+                    }
+                  }}
                 />
                 <button
                   type="button"
@@ -337,7 +416,33 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
                 >
                   <Key size={14} /> Połącz
                 </button>
+                <Show when={githubStore.authStatus()?.is_authenticated}>
+                  <button
+                    type="button"
+                    class="btn btn-secondary"
+                    onClick={() => {
+                      setIsEditingToken(false);
+                      setPatInput('');
+                    }}
+                    disabled={isVerifyingAuth()}
+                  >
+                    <X size={14} /> Anuluj
+                  </button>
+                </Show>
               </div>
+              <Show when={githubStore.authStatus()?.auth_method !== 'cli'}>
+                <div style={{ 'margin-top': '8px', display: 'flex', 'align-items': 'center', gap: '8px' }}>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm"
+                    onClick={handleUseCliAuth}
+                    disabled={isVerifyingAuth()}
+                    title="Wykryj i użyj tokena z lokalnego narzędzia GitHub CLI (gh auth token)"
+                  >
+                    <Terminal size={12} /> Użyj GitHub CLI (gh)
+                  </button>
+                </div>
+              </Show>
             </div>
           }
         >
@@ -355,7 +460,7 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
                 </div>
               </div>
             </div>
-            <div style={{ display: 'flex', gap: '8px' }}>
+            <div style={{ display: 'flex', gap: '8px', 'flex-wrap': 'wrap' }}>
               <button
                 type="button"
                 class="btn btn-secondary btn-sm"
@@ -367,12 +472,24 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
               <button
                 type="button"
                 class="btn btn-secondary btn-sm"
-                onClick={async () => {
-                  await githubService.savePat(null);
-                  await githubStore.refreshAuth();
-                }}
+                onClick={openTokenEditor}
+                title="Wprowadź inny Personal Access Token (PAT)"
               >
-                Zmień token
+                <Key size={12} /> Zmień token
+              </button>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                onClick={handleDisconnectAuth}
+                disabled={isVerifyingAuth()}
+                title={
+                  githubStore.authStatus()?.auth_method === 'cli'
+                    ? 'Wyłącz automatyczne logowanie przez GitHub CLI (gh)'
+                    : 'Wyloguj i usuń zapisany token PAT'
+                }
+              >
+                <LogOut size={12} />{' '}
+                {githubStore.authStatus()?.auth_method === 'cli' ? 'Wyłącz CLI' : 'Wyloguj'}
               </button>
             </div>
           </div>
@@ -501,6 +618,15 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
             }}
           >
             <strong>Projects v2 niedostępne:</strong> {projectsV2Error()}
+            <div style={{ 'margin-top': '8px', display: 'flex', gap: '8px', 'flex-wrap': 'wrap' }}>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                onClick={openTokenEditor}
+              >
+                <Key size={12} /> Podaj własny Token PAT
+              </button>
+            </div>
           </div>
         </Show>
 

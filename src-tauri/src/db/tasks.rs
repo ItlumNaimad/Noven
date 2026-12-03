@@ -472,6 +472,13 @@ pub fn quick_complete_task(db: &Database, task_id: &str) -> Result<Task, rusqlit
     }
 }
 
+pub fn schedule_task(db: &Database, task_id: &str, scheduled_date: Option<&str>) -> Result<Task, rusqlite::Error> {
+    let mut task = get_task(db, task_id)?;
+    task.scheduled_date = scheduled_date.map(|s| s.to_string());
+    update_task(db, task.clone())?;
+    Ok(task)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -734,15 +741,4 @@ mod tests {
         assert_eq!(reopened.column_id, "col-todo");
         assert!(reopened.completed_at.is_none());
     }
-}
-
-
-
-
-
-pub fn schedule_task(db: &Database, task_id: &str, scheduled_date: Option<&str>) -> Result<Task, rusqlite::Error> {
-    let mut task = get_task(db, task_id)?;
-    task.scheduled_date = scheduled_date.map(|s| s.to_string());
-    update_task(db, task.clone())?;
-    Ok(task)
 }

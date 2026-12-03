@@ -651,7 +651,7 @@ pub async fn sync_project(
 
                 // Opcjonalnie przypisz do GitHub Project v2
                 let mut project_item_id: Option<String> = None;
-                if let (Some(ref gql), Some(ref p_node_id), Some(ref field_id), Some(ref map)) = (
+                if let (Some(ref gql), Some(ref p_node_id), Some(ref field_id), Some(map)) = (
                     &gql_client,
                     &integration.project_v2_node_id,
                     &v2_status_field_id,
@@ -691,7 +691,8 @@ pub async fn sync_project(
             }
         }
 
-        let modified_tasks: Vec<(String, String, String, String, String, i64, String, Option<String>, String)> = {
+        type ModifiedTaskTuple = (String, String, String, String, String, i64, String, Option<String>, String);
+        let modified_tasks: Vec<ModifiedTaskTuple> = {
             let conn = db.writer.lock().map_err(|e| e.to_string())?;
             let mut stmt = conn.prepare(
                 "SELECT t.id, t.title, t.description, t.column_id, t.priority, 
@@ -750,7 +751,7 @@ pub async fn sync_project(
                 Some(&labels),
             ).await {
                 let mut new_item_id = existing_item_id;
-                if let (Some(ref gql), Some(ref p_node_id), Some(ref field_id), Some(ref map)) = (
+                if let (Some(ref gql), Some(ref p_node_id), Some(ref field_id), Some(map)) = (
                     &gql_client,
                     &integration.project_v2_node_id,
                     &v2_status_field_id,
@@ -930,10 +931,11 @@ pub async fn resolve_task_conflict(
         project_v2_node_id,
         mappings,
     ) = {
-        let conn = db.writer.lock().map_err(|e| e.to_string())?;
-        let (pid, title, desc, col_id, priority, issue_num, issue_node_id, item_id, owner, repo, integ_id, pv2_node_id): (
+        type ConflictLinkRow = (
             String, String, String, String, String, i64, String, Option<String>, String, String, String, Option<String>
-        ) = conn.query_row(
+        );
+        let conn = db.writer.lock().map_err(|e| e.to_string())?;
+        let (pid, title, desc, col_id, priority, issue_num, issue_node_id, item_id, owner, repo, integ_id, pv2_node_id): ConflictLinkRow = conn.query_row(
             "SELECT t.project_id, t.title, t.description, t.column_id, t.priority,
                     g.github_issue_number, g.github_node_id, g.github_project_item_id,
                     i.repo_owner, i.repo_name, i.id, i.project_v2_node_id
