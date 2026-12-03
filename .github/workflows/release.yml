@@ -34,18 +34,25 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
-      - name: Install dependencies & test Frontend + MCP
-        run: |
-          npm ci
-          npx tsc -p tsconfig.app.json --noEmit
-          npm test
-          node mcp-server/test-mcp.js
+      - name: Install frontend dependencies
+        run: npm ci
 
-      - name: Clippy & Cargo tests
+      - name: TypeScript typecheck
+        run: npx tsc -p tsconfig.app.json --noEmit
+
+      - name: Run Frontend Unit Tests (Vitest)
+        run: npm test
+
+      - name: Validate MCP Server (JSON-RPC stdio)
+        run: node mcp-server/test-mcp.js
+
+      - name: Strict Rust Clippy (--all-targets -- -D warnings)
         working-directory: ./src-tauri
-        run: |
-          cargo clippy --all-targets -- -D warnings
-          cargo test --lib
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run Backend Unit & Integration Tests (cargo test --lib)
+        working-directory: ./src-tauri
+        run: cargo test --lib
 
   release:
     name: 'Build Windows Installers & Publish Release'
@@ -110,5 +117,5 @@ jobs:
           echo "### 🔐 Sumy kontrolne SHA-256" >> $env:GITHUB_STEP_SUMMARY
           Get-ChildItem -Path src-tauri/target/release/bundle -Recurse -File -Include *.exe,*.msi | ForEach-Object {
             $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
-            echo "- \`$($_.Name)\`: \`$hash\`" >> $env:GITHUB_STEP_SUMMARY
+            ("- ``" + $_.Name + "``: ``" + $hash + "``") >> $env:GITHUB_STEP_SUMMARY
           }
