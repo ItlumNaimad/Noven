@@ -1,6 +1,7 @@
 import { type Component, createSignal, createEffect, onCleanup, For, Show, Switch, Match } from 'solid-js';
 import { confirmAction } from '../../stores/confirmStore';
 import { invoke } from '@tauri-apps/api/core';
+import { getVersion } from '@tauri-apps/api/app';
 import {
   Settings,
   Sliders,
@@ -165,6 +166,19 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
     details: string;
     time: string;
   } | null>(null);
+  const [appVersion, setAppVersion] = createSignal('0.9.2');
+
+  createEffect(() => {
+    if (props.isOpen) {
+      getVersion()
+        .then((v) => {
+          if (v) setAppVersion(v);
+        })
+        .catch(() => {
+          // Fallback outside Tauri runtime (e.g. browser preview)
+        });
+    }
+  });
 
   const handleAudioFileUpload = (e: Event) => {
     const input = e.currentTarget as HTMLInputElement;
@@ -1424,8 +1438,6 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                         type="button"
                         class="btn btn-primary"
                         style={{
-                          background: 'linear-gradient(135deg, #6366f1 0%, #4338ca 100%)',
-                          'box-shadow': '0 0 16px rgba(99, 102, 241, 0.35)',
                           display: 'flex',
                           'align-items': 'center',
                           gap: '8px',
@@ -1467,7 +1479,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                   </div>
 
                   <div style="padding: 16px; background-color: var(--bg-primary); border-radius: var(--radius-md); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px;">
-                    <div style="font-weight: 700; font-size: 16px; color: var(--accent);">Noven Open Beta v0.9.0 Desktop</div>
+                    <div style="font-weight: 700; font-size: 16px; color: var(--accent);">Noven Open Beta v{appVersion()} Desktop</div>
                     <div style="margin-top: 10px; font-size: 12px; line-height: 1.55; color: var(--text-secondary);">
                       <div><strong>Autor bazowy:</strong> Damian (ItlumNaimad) • Oficjalne wydania: <strong>GitHub Releases</strong></div>
                       <div style="margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,0.03); border: 1px solid var(--border);">
