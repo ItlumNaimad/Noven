@@ -2,21 +2,21 @@
    Novus AI — Antigravity Multi-Spectrum Intelligence Hub Styles
    ========================================================================== */
 
-/* Subtle Scanline Grid for Cyberpunk Vibe */
+/* Subtle Scanline Grid */
 .novus-container {
   display: flex;
   flex-direction: column;
   height: 100%;
   width: 100%;
-  background: #0b0b0e;
-  color: #e2e8f0;
+  background-color: var(--kanban-bg);
+  color: var(--text-primary);
   overflow: hidden;
   box-sizing: border-box;
   position: relative;
   background-size: 32px 32px;
-  background-image: 
-    linear-gradient(to right, rgba(255, 255, 255, 0.02) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
 }
 
 /* Animations */
@@ -55,12 +55,12 @@
   align-items: center;
   justify-content: space-between;
   padding: 12px 20px;
-  background: rgba(16, 16, 21, 0.85);
+  background: var(--surface-glass);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
-  z-index: 20;
+  z-index: var(--z-sticky);
   gap: 16px;
   flex-wrap: wrap;
 }
@@ -75,7 +75,7 @@
   position: relative;
   width: 40px;
   height: 40px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: linear-gradient(135deg, #164e63 0%, #1e1b4b 50%, #4c1d95 100%);
   border: 1px solid rgba(6, 182, 212, 0.45);
   display: flex;
@@ -92,9 +92,9 @@
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #10b981;
-  border: 2px solid #0b0b0e;
-  box-shadow: 0 0 8px #10b981;
+  background: var(--success);
+  border: 2px solid var(--bg-primary);
+  box-shadow: 0 0 8px var(--success);
 }
 
 .novus-header-text h1 {
@@ -102,14 +102,14 @@
   font-size: 15px;
   font-weight: 700;
   letter-spacing: -0.01em;
-  color: #ffffff;
+  color: var(--text-primary);
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
 .novus-header-title-gradient {
-  background: linear-gradient(90deg, #38bdf8 0%, #818cf8 50%, #c084fc 100%);
+  background: linear-gradient(90deg, #38bdf8 0%, var(--accent) 50%, #c084fc 100%);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -117,12 +117,12 @@
 
 .novus-quantum-badge {
   font-size: 9px;
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-weight: 700;
   padding: 2px 7px;
   border-radius: 20px;
   background: rgba(6, 182, 212, 0.15);
-  color: #38bdf8;
+  color: #0ea5e9;
   border: 1px solid rgba(6, 182, 212, 0.35);
   box-shadow: 0 0 8px rgba(6, 182, 212, 0.2);
   text-transform: uppercase;
@@ -131,8 +131,8 @@
 .novus-header-sub {
   margin: 2px 0 0 0;
   font-size: 11px;
-  font-family: monospace;
-  color: #94a3b8;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -168,7 +168,7 @@
   position: absolute;
   right: 10px;
   pointer-events: none;
-  color: #94a3b8;
+  color: var(--text-muted);
   display: flex;
   align-items: center;
   z-index: 2;
@@ -176,16 +176,16 @@
 }
 
 .novus-scope-wrapper:hover .novus-scope-chevron {
-  color: #38bdf8;
+  color: var(--accent);
 }
 
 .novus-scope-select {
   appearance: none;
   -webkit-appearance: none;
-  background: #14141d;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 8px;
-  color: #f1f5f9;
+  background: var(--surface-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
   font-size: 12px;
   font-weight: 500;
   height: 34px;
@@ -193,22 +193,22 @@
   cursor: pointer;
   outline: none;
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-sm);
 }
 
 .novus-scope-select:hover {
-  border-color: rgba(56, 189, 248, 0.4);
-  background: #181824;
+  border-color: var(--accent-border);
+  background: var(--bg-hover);
 }
 
 .novus-scope-select:focus {
-  border-color: #38bdf8;
-  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2), inset 0 1px 2px rgba(0, 0, 0, 0.4);
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 2px var(--accent-subtle);
 }
 
 .novus-scope-select option {
-  background: #14141d;
-  color: #f1f5f9;
+  background: var(--surface-dropdown);
+  color: var(--text-primary);
   padding: 8px 12px;
 }
 
@@ -216,7 +216,7 @@
 .novus-ctrl-btn {
   height: 34px;
   padding: 0 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -227,48 +227,48 @@
   box-sizing: border-box;
   white-space: nowrap;
   outline: none;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.05);
-  color: #cbd5e1;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
 }
 
 .novus-ctrl-btn:hover {
-  background: rgba(255, 255, 255, 0.09);
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.2);
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  border-color: var(--accent-border);
   transform: translateY(-1px);
 }
 
 .novus-ctrl-btn.reset:hover {
-  background: rgba(239, 68, 68, 0.15);
-  border-color: rgba(239, 68, 68, 0.45);
-  color: #fca5a5;
+  background: var(--error-bg);
+  border-color: color-mix(in srgb, var(--error) 45%, transparent);
+  color: var(--error);
 }
 
 .novus-ctrl-btn.primary {
-  background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
-  border: 1px solid rgba(192, 193, 255, 0.35);
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-hover) 100%);
+  border: 1px solid var(--accent-border);
   color: #ffffff;
   font-weight: 600;
-  box-shadow: 0 2px 10px rgba(99, 102, 241, 0.35);
+  box-shadow: 0 2px 10px var(--accent-subtle);
 }
 
 .novus-ctrl-btn.primary:hover {
-  filter: brightness(1.15);
-  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.5);
+  filter: brightness(1.08);
+  box-shadow: 0 4px 14px var(--accent-subtle);
 }
 
 .novus-ctrl-btn.toggle {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #94a3b8;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
 }
 
 .novus-ctrl-btn.toggle.active {
-  background: rgba(6, 182, 212, 0.18);
-  border-color: rgba(6, 182, 212, 0.45);
-  color: #38bdf8;
-  box-shadow: 0 0 10px rgba(6, 182, 212, 0.25);
+  background: var(--accent-subtle);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  box-shadow: 0 0 10px var(--accent-subtle);
 }
 
 /* ==========================================================================
@@ -279,8 +279,8 @@
   align-items: center;
   gap: 8px;
   padding: 8px 20px;
-  background: rgba(13, 13, 18, 0.95);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: var(--surface-glass);
+  border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -296,8 +296,8 @@
   align-items: center;
   gap: 7px;
   padding: 6px 14px;
-  border-radius: 12px;
-  background: #111116;
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
   border: none;
   cursor: pointer;
   font-family: inherit;
@@ -327,8 +327,8 @@
   content: '';
   position: absolute;
   inset: 0px;
-  border-radius: 12px;
-  background: #111116;
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
   z-index: -1;
   transition: background 0.2s;
 }
@@ -336,15 +336,15 @@
 .spectrum-pill-btn:hover::before,
 .spectrum-pill-btn.active::before {
   opacity: 1;
-  filter: brightness(1.25);
+  filter: brightness(1.15);
 }
 
 .spectrum-pill-btn:hover::after {
-  background: #171720;
+  background: var(--bg-hover);
 }
 
 .spectrum-pill-btn.active::after {
-  background: #1a1a24;
+  background: var(--bg-tertiary);
 }
 
 .spectrum-dot {
@@ -357,32 +357,35 @@
 
 .spectrum-sub-badge {
   font-size: 9px;
-  font-family: monospace;
+  font-family: var(--font-mono);
   padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
   opacity: 0.85;
 }
 
 /* --- 1. PRYZMAT --- */
 .spectrum-btn-pryzmat {
-  color: #f8fafc;
+  color: var(--text-primary);
 }
 .spectrum-btn-pryzmat::before {
-  background-image: linear-gradient(90deg, #f8fafc, #ef4444, #10b981, #3b82f6, #a855f7, #f8fafc);
+  background-image: linear-gradient(90deg, #94a3b8, #ef4444, #10b981, #3b82f6, #a855f7, #94a3b8);
 }
 .spectrum-btn-pryzmat:hover,
 .spectrum-btn-pryzmat.active {
-  box-shadow: 0 0 16px rgba(255, 255, 255, 0.3), inset 0 0 10px rgba(255, 255, 255, 0.06);
+  box-shadow: 0 0 16px var(--accent-subtle);
 }
 .spectrum-btn-pryzmat .spectrum-dot {
-  background: #f8fafc;
-  box-shadow: 0 0 8px #ffffff, 0 0 12px #38bdf8, 0 0 14px #ef4444;
+  background: var(--text-primary);
+  box-shadow: 0 0 8px #38bdf8, 0 0 12px #ef4444;
 }
 
 /* --- 2. ATOMY --- */
 .spectrum-btn-atomy {
-  color: #93c5fd;
+  color: #60a5fa;
+}
+[data-theme="light"] .spectrum-btn-atomy {
+  color: #2563eb;
 }
 .spectrum-btn-atomy::before {
   background-image: linear-gradient(90deg, #3b82f6, #ef4444, #60a5fa, #f87171, #3b82f6);
@@ -400,12 +403,15 @@
 .spectrum-btn-iskra {
   color: #fbbf24;
 }
+[data-theme="light"] .spectrum-btn-iskra {
+  color: #d97706;
+}
 .spectrum-btn-iskra::before {
   background-image: linear-gradient(90deg, #f59e0b, #ef4444, #fbbf24, #b91c1c, #f59e0b);
 }
 .spectrum-btn-iskra:hover,
 .spectrum-btn-iskra.active {
-  box-shadow: 0 0 16px rgba(245, 158, 11, 0.4);
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.38);
 }
 .spectrum-btn-iskra .spectrum-dot {
   background: linear-gradient(135deg, #fbbf24 0%, #dc2626 100%);
@@ -416,28 +422,34 @@
 .spectrum-btn-krystalizacja {
   color: #38bdf8;
 }
+[data-theme="light"] .spectrum-btn-krystalizacja {
+  color: #0284c7;
+}
 .spectrum-btn-krystalizacja::before {
   background-image: linear-gradient(90deg, #06b6d4, #38bdf8, #1d4ed8, #67e8f9, #06b6d4);
 }
 .spectrum-btn-krystalizacja:hover,
 .spectrum-btn-krystalizacja.active {
-  box-shadow: 0 0 18px rgba(6, 182, 212, 0.45);
+  box-shadow: 0 0 18px rgba(6, 182, 212, 0.4);
 }
 .spectrum-btn-krystalizacja .spectrum-dot {
   background: #38bdf8;
   box-shadow: 0 0 10px #22d3ee, 0 0 14px #38bdf8;
 }
 
-/* --- 5. KATALIZATOR (Zaskoczenie: Szmaragd + Ultrafiolet) --- */
+/* --- 5. KATALIZATOR --- */
 .spectrum-btn-katalizator {
   color: #34d399;
+}
+[data-theme="light"] .spectrum-btn-katalizator {
+  color: #059669;
 }
 .spectrum-btn-katalizator::before {
   background-image: linear-gradient(90deg, #10b981, #a855f7, #34d399, #c084fc, #10b981);
 }
 .spectrum-btn-katalizator:hover,
 .spectrum-btn-katalizator.active {
-  box-shadow: 0 0 18px rgba(16, 185, 129, 0.4);
+  box-shadow: 0 0 18px rgba(16, 185, 129, 0.38);
 }
 .spectrum-btn-katalizator .spectrum-dot {
   background: linear-gradient(135deg, #10b981 0%, #a855f7 100%);
@@ -446,7 +458,7 @@
 
 /* ==========================================================================
    Split Workspace Layout
-   ========================================================================= */
+   ========================================================================== */
 .novus-workspace {
   display: flex;
   flex: 1;
@@ -460,8 +472,8 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  background: rgba(14, 14, 18, 0.95);
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--bg-primary);
+  border-right: 1px solid var(--border-subtle);
   position: relative;
 }
 
@@ -470,11 +482,11 @@
   align-items: center;
   justify-content: space-between;
   padding: 8px 20px;
-  background: linear-gradient(90deg, rgba(6, 182, 212, 0.12) 0%, rgba(99, 102, 241, 0.05) 50%, transparent 100%);
-  border-bottom: 1px solid rgba(6, 182, 212, 0.2);
+  background: linear-gradient(90deg, rgba(6, 182, 212, 0.12) 0%, var(--accent-subtle) 50%, transparent 100%);
+  border-bottom: 1px solid rgba(6, 182, 212, 0.25);
   font-size: 11px;
-  font-family: monospace;
-  color: #38bdf8;
+  font-family: var(--font-mono);
+  color: #0ea5e9;
   flex-shrink: 0;
 }
 
@@ -506,11 +518,11 @@
   height: 32px;
   border-radius: 10px;
   background: linear-gradient(135deg, #475569 0%, #334155 100%);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  border: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  color: #ffffff;
   font-size: 11px;
   font-weight: 700;
   flex-shrink: 0;
@@ -532,22 +544,22 @@
 }
 
 .novus-msg-bubble {
-  background: #171720;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--surface-glass);
+  border: 1px solid var(--border);
   border-radius: 14px;
   padding: 16px 18px;
   font-size: 13px;
   line-height: 1.6;
-  color: #e2e8f0;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
   flex: 1;
   min-width: 0;
 }
 
 .novus-msg-row.user .novus-msg-bubble {
-  background: rgba(99, 102, 241, 0.14);
-  border-color: rgba(99, 102, 241, 0.35);
-  color: #f1f5f9;
+  background: var(--accent-subtle);
+  border-color: var(--accent-border);
+  color: var(--text-primary);
 }
 
 .novus-msg-meta {
@@ -556,13 +568,13 @@
   justify-content: space-between;
   font-size: 11px;
   margin-bottom: 8px;
-  color: #94a3b8;
+  color: var(--text-muted);
 }
 
 /* Reasoning Trace Box */
 .novus-reasoning-trace {
-  background: #101017;
-  border: 1px solid rgba(6, 182, 212, 0.3);
+  background: var(--bg-secondary);
+  border: 1px solid rgba(6, 182, 212, 0.35);
   border-radius: 10px;
   padding: 10px 14px;
   margin-bottom: 12px;
@@ -573,8 +585,8 @@
   align-items: center;
   justify-content: space-between;
   font-size: 11px;
-  font-family: monospace;
-  color: #38bdf8;
+  font-family: var(--font-mono);
+  color: #0ea5e9;
   cursor: pointer;
 }
 
@@ -583,8 +595,8 @@
   padding-left: 10px;
   border-left: 2px solid rgba(6, 182, 212, 0.3);
   font-size: 11px;
-  font-family: monospace;
-  color: #94a3b8;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -599,8 +611,8 @@
 }
 
 .novus-action-card {
-  background: rgba(22, 22, 32, 0.75);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--surface-glass);
+  border: 1px solid var(--border);
   border-radius: 10px;
   padding: 10px 14px;
   display: flex;
@@ -611,8 +623,8 @@
 }
 
 .novus-action-card:hover {
-  background: rgba(30, 30, 44, 0.95);
-  border-color: rgba(99, 102, 241, 0.5);
+  background: var(--bg-hover);
+  border-color: var(--accent-border);
   transform: translateY(-1px);
 }
 
@@ -629,10 +641,10 @@
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  border-radius: 8px;
-  background: rgba(239, 68, 68, 0.12);
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  color: #fca5a5;
+  border-radius: var(--radius-md);
+  background: var(--error-bg);
+  border: 1px solid color-mix(in srgb, var(--error) 35%, transparent);
+  color: var(--error);
   font-size: 12px;
 }
 
@@ -644,18 +656,18 @@
 }
 
 .novus-task-card {
-  background: #111118;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  transition: border-color 0.15s;
+  transition: border-color var(--transition-normal);
 }
 
 .novus-task-card:hover {
-  border-color: rgba(99, 102, 241, 0.4);
+  border-color: var(--accent-border);
 }
 
 .novus-task-header {
@@ -665,42 +677,42 @@
 }
 
 .novus-task-short-id {
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 700;
-  color: #c0c1ff;
-  background: rgba(99, 102, 241, 0.2);
+  color: var(--accent);
+  background: var(--accent-subtle);
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .novus-task-title {
   font-size: 12px;
   font-weight: 600;
-  color: #f8fafc;
+  color: var(--text-primary);
 }
 
 .novus-task-meta {
   display: flex;
   justify-content: space-between;
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--text-muted);
   margin-top: 4px;
 }
 
 .novus-nut-card {
-  background: rgba(16, 185, 129, 0.08);
-  border: 1px solid rgba(16, 185, 129, 0.25);
-  border-radius: 8px;
+  background: var(--success-bg);
+  border: 1px solid color-mix(in srgb, var(--success) 30%, transparent);
+  border-radius: var(--radius-md);
   padding: 10px 14px;
   margin-top: 8px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: all var(--transition-normal);
 }
 
 .novus-nut-card:hover {
-  background: rgba(16, 185, 129, 0.16);
-  border-color: #10b981;
+  background: color-mix(in srgb, var(--success) 20%, transparent);
+  border-color: var(--success);
 }
 
 .novus-nut-header {
@@ -712,18 +724,18 @@
 
 .novus-nut-title {
   font-weight: 600;
-  color: #10b981;
+  color: var(--success);
   font-size: 13px;
 }
 
 .novus-nut-proj {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--text-muted);
 }
 
 .novus-nut-snippet {
   font-size: 12px;
-  color: #cbd5e1;
+  color: var(--text-secondary);
   white-space: pre-wrap;
 }
 
@@ -732,23 +744,23 @@
    ========================================================================== */
 .novus-input-container {
   padding: 14px 24px;
-  background: #101015;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--surface-glass);
+  border-top: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
 
 .novus-input-box {
-  background: #171720;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--surface-input);
+  border: 1px solid var(--border);
   border-radius: 14px;
   padding: 10px 14px;
   transition: all 0.2s;
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-sm);
 }
 
 .novus-input-box:focus-within {
-  border-color: rgba(6, 182, 212, 0.65);
-  box-shadow: 0 0 16px rgba(6, 182, 212, 0.2);
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 2px var(--accent-subtle);
 }
 
 /* Tryb Gem (Świecący czat w kolorze operacji) */
@@ -814,11 +826,11 @@
 
 .novus-gem-pill-badge {
   font-size: 9.5px;
-  font-family: monospace;
+  font-family: var(--font-mono);
   padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.1);
-  color: #f1f5f9;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
   white-space: nowrap;
 }
 
@@ -831,7 +843,7 @@
 
 .novus-gem-pill-hint {
   font-size: 10.5px;
-  color: #94a3b8;
+  color: var(--text-muted);
   font-style: italic;
 }
 
@@ -842,22 +854,22 @@
 }
 
 .novus-gem-clear-btn {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #94a3b8;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
   cursor: pointer;
   padding: 3px;
   border-radius: 5px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.15s ease;
+  transition: all var(--transition-normal);
 }
 
 .novus-gem-clear-btn:hover {
-  background: rgba(239, 68, 68, 0.25);
-  border-color: rgba(239, 68, 68, 0.5);
-  color: #fca5a5;
+  background: var(--error-bg);
+  border-color: var(--error);
+  color: var(--error);
   transform: scale(1.05);
 }
 
@@ -865,7 +877,7 @@
 .novus-msg-nvt-content {
   line-height: 1.65;
   font-size: 13px;
-  color: #e2e8f0;
+  color: var(--text-primary);
 }
 
 .novus-msg-nvt-content p {
@@ -880,7 +892,7 @@
   width: 100%;
   background: transparent;
   border: none;
-  color: #f8fafc;
+  color: var(--text-primary);
   font-size: 13px;
   font-family: inherit;
   outline: none;
@@ -889,7 +901,7 @@
 }
 
 .novus-textarea::placeholder {
-  color: #64748b;
+  color: var(--text-muted);
 }
 
 .novus-input-toolbar {
@@ -898,14 +910,14 @@
   justify-content: space-between;
   padding-top: 8px;
   margin-top: 6px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .novus-send-btn {
-  background: linear-gradient(135deg, #06b6d4 0%, #4f46e5 100%);
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-hover) 100%);
   color: #ffffff;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   padding: 8px 18px;
   font-size: 12px;
   font-weight: 600;
@@ -913,12 +925,12 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  box-shadow: 0 4px 14px rgba(6, 182, 212, 0.35);
+  box-shadow: 0 4px 14px var(--accent-subtle);
   transition: all 0.2s;
 }
 
 .novus-send-btn:hover:not(:disabled) {
-  filter: brightness(1.15);
+  filter: brightness(1.08);
   transform: translateY(-1px);
 }
 
@@ -933,8 +945,8 @@
    ========================================================================== */
 .novus-ops-sidebar {
   width: 330px;
-  background: #0f0f14;
-  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--sidebar-bg);
+  border-left: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   overflow-y: auto;
@@ -945,9 +957,9 @@
 }
 
 .novus-ops-section {
-  background: #14141c;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   padding: 14px;
   display: flex;
   flex-direction: column;
@@ -959,17 +971,17 @@
   align-items: center;
   justify-content: space-between;
   font-size: 11px;
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-weight: 700;
-  color: #ffffff;
+  color: var(--text-primary);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
 /* PDF Extractor Dropzone */
 .novus-pdf-dropzone {
-  border: 1.5px dashed rgba(16, 185, 129, 0.4);
-  background: rgba(16, 185, 129, 0.06);
+  border: 1.5px dashed color-mix(in srgb, var(--success) 45%, transparent);
+  background: var(--success-bg);
   border-radius: 10px;
   padding: 16px 12px;
   display: flex;
@@ -981,8 +993,8 @@
 }
 
 .novus-pdf-dropzone:hover {
-  background: rgba(16, 185, 129, 0.12);
-  border-color: #10b981;
+  background: color-mix(in srgb, var(--success) 20%, transparent);
+  border-color: var(--success);
 }
 
 /* Vault Folder Tree */
@@ -998,25 +1010,25 @@
   justify-content: space-between;
   padding: 6px 10px;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--surface-subtle);
   font-size: 11px;
-  font-family: monospace;
-  color: #cbd5e1;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: all var(--transition-normal);
 }
 
 .novus-folder-item:hover,
 .novus-folder-item.active {
-  background: rgba(6, 182, 212, 0.12);
-  color: #38bdf8;
+  background: var(--accent-subtle);
+  color: var(--accent);
 }
 
 /* Noven Lite Card */
 .novus-lite-card {
-  background: linear-gradient(135deg, rgba(79, 70, 229, 0.15) 0%, rgba(20, 20, 28, 0.95) 100%);
-  border: 1px solid rgba(99, 102, 241, 0.35);
-  border-radius: 12px;
+  background: linear-gradient(135deg, var(--accent-subtle) 0%, var(--surface-glass) 100%);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-lg);
   padding: 14px;
   display: flex;
   flex-direction: column;
@@ -1029,10 +1041,10 @@
 .novus-lite-btn {
   width: 100%;
   box-sizing: border-box;
-  background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-hover) 100%);
   color: #ffffff;
-  border: 1px solid rgba(192, 193, 255, 0.35);
-  border-radius: 8px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-md);
   padding: 10px 16px;
   min-height: 38px;
   font-size: 12px;
@@ -1044,16 +1056,16 @@
   justify-content: center;
   gap: 8px;
   white-space: nowrap;
-  box-shadow: 0 4px 14px rgba(79, 70, 229, 0.4);
+  box-shadow: 0 4px 14px var(--accent-subtle);
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   overflow: visible;
   flex-shrink: 0;
 }
 
 .novus-lite-btn:hover {
-  background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
+  filter: brightness(1.08);
   transform: translateY(-1px);
-  box-shadow: 0 6px 18px rgba(79, 70, 229, 0.55);
+  box-shadow: 0 6px 18px var(--accent-subtle);
 }
 
 /* Telemetry Grid */
@@ -1064,24 +1076,24 @@
 }
 
 .novus-telemetry-cell {
-  background: #111118;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 8px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
   padding: 8px 10px;
 }
 
 .novus-telemetry-label {
   font-size: 9px;
-  font-family: monospace;
-  color: #64748b;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
   text-transform: uppercase;
 }
 
 .novus-telemetry-val {
   font-size: 13px;
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-weight: 700;
-  color: #38bdf8;
+  color: var(--accent);
   margin-top: 2px;
 }
 
@@ -1090,11 +1102,11 @@
    ========================================================================== */
 .novus-suggested-tasks-box {
   margin-top: 14px;
-  background: rgba(15, 23, 42, 0.7);
-  border: 1px solid rgba(59, 130, 246, 0.35);
+  background: var(--surface-glass);
+  border: 1px solid color-mix(in srgb, var(--info) 35%, transparent);
   border-radius: 10px;
   padding: 12px 14px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35), inset 0 0 15px rgba(59, 130, 246, 0.08);
+  box-shadow: var(--shadow-sm);
 }
 
 .novus-suggested-tasks-header {
@@ -1103,16 +1115,16 @@
   justify-content: space-between;
   margin-bottom: 10px;
   padding-bottom: 8px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .novus-deploy-direct-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.25) 0%, rgba(99, 102, 241, 0.25) 100%);
-  border: 1px solid rgba(59, 130, 246, 0.5);
-  color: #93c5fd;
+  background: var(--accent-subtle);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
   border-radius: 6px;
   padding: 4px 10px;
   font-size: 11px;
@@ -1122,9 +1134,9 @@
 }
 
 .novus-deploy-direct-btn:hover {
-  background: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%);
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-hover) 100%);
   color: #ffffff;
-  box-shadow: 0 0 12px rgba(59, 130, 246, 0.5);
+  box-shadow: 0 0 12px var(--accent-subtle);
   transform: translateY(-1px);
 }
 
@@ -1139,19 +1151,19 @@
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--surface-subtle);
   border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
   font-size: 12px;
-  color: #e2e8f0;
+  color: var(--text-primary);
 }
 
 .novus-suggested-task-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #38bdf8;
-  box-shadow: 0 0 6px #38bdf8;
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent);
   flex-shrink: 0;
 }
 
@@ -1160,36 +1172,45 @@
   font-weight: 500;
 }
 
+/* Unified Priority Badges in Novus */
 .novus-task-prio-badge {
   font-size: 9px;
+  font-family: var(--font-mono);
   font-weight: 700;
   text-transform: uppercase;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
 }
 
 .novus-task-prio-badge.critical {
-  background: rgba(239, 68, 68, 0.2);
-  color: #f87171;
-  border: 1px solid rgba(239, 68, 68, 0.4);
+  background: color-mix(in srgb, var(--prio-critical) 18%, transparent);
+  color: var(--prio-critical);
+  border-color: color-mix(in srgb, var(--prio-critical) 45%, transparent);
 }
 
 .novus-task-prio-badge.high {
-  background: rgba(245, 158, 11, 0.2);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: color-mix(in srgb, var(--prio-high) 18%, transparent);
+  color: var(--prio-high);
+  border-color: color-mix(in srgb, var(--prio-high) 45%, transparent);
 }
 
 .novus-task-prio-badge.medium {
-  background: rgba(59, 130, 246, 0.2);
-  color: #93c5fd;
-  border: 1px solid rgba(59, 130, 246, 0.4);
+  background: color-mix(in srgb, var(--prio-medium) 18%, transparent);
+  color: var(--prio-medium);
+  border-color: color-mix(in srgb, var(--prio-medium) 45%, transparent);
 }
 
 .novus-task-prio-badge.low {
-  background: rgba(148, 163, 184, 0.2);
-  color: #cbd5e1;
-  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: color-mix(in srgb, var(--prio-low) 16%, transparent);
+  color: var(--prio-low);
+  border-color: color-mix(in srgb, var(--prio-low) 40%, transparent);
+}
+
+.novus-task-prio-badge.none {
+  background: color-mix(in srgb, var(--prio-none) 15%, transparent);
+  color: var(--prio-none);
+  border-color: color-mix(in srgb, var(--prio-none) 35%, transparent);
 }
 
 /* Action Dock under Assistant Message */
@@ -1211,47 +1232,48 @@
   font-weight: 600;
   cursor: pointer;
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(15, 23, 42, 0.8);
-  color: #cbd5e1;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
 }
 
 .novus-dock-btn:hover {
   transform: translateY(-1px);
+  color: var(--text-primary);
+  background: var(--surface-hover);
 }
 
 .novus-dock-btn.atom-btn {
-  background: rgba(59, 130, 246, 0.15);
-  border-color: rgba(59, 130, 246, 0.4);
-  color: #93c5fd;
+  background: var(--info-bg);
+  border-color: color-mix(in srgb, var(--info) 40%, transparent);
+  color: var(--info);
 }
 
 .novus-dock-btn.atom-btn:hover {
-  background: rgba(59, 130, 246, 0.3);
+  background: var(--info);
   color: #ffffff;
-  box-shadow: 0 0 12px rgba(59, 130, 246, 0.4);
+  box-shadow: 0 0 12px var(--info-bg);
 }
 
 .novus-dock-btn.gem-btn {
   background: rgba(6, 182, 212, 0.15);
   border-color: rgba(6, 182, 212, 0.4);
-  color: #38bdf8;
+  color: #0ea5e9;
 }
 
 .novus-dock-btn.gem-btn:hover {
-  background: rgba(6, 182, 212, 0.3);
+  background: #0ea5e9;
   color: #ffffff;
   box-shadow: 0 0 12px rgba(6, 182, 212, 0.4);
 }
-
 
 /* ==========================================================================
    Historia rozmów SQLite, stan powitalny, ostrzeżenia LLM i lista Vault
    ========================================================================== */
 .novus-history-sidebar {
   width: 256px;
-  background: #0d0d12;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
@@ -1263,13 +1285,13 @@
   align-items: center;
   justify-content: space-between;
   padding: 12px 14px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--border-subtle);
   font-size: 11px;
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #e2e8f0;
+  color: var(--text-primary);
 }
 
 .novus-history-new-btn {
@@ -1278,17 +1300,18 @@
   gap: 4px;
   padding: 4px 8px;
   border-radius: 6px;
-  border: 1px solid rgba(56, 189, 248, 0.35);
-  background: rgba(56, 189, 248, 0.12);
-  color: #38bdf8;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-subtle);
+  color: var(--accent);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: all var(--transition-normal);
 }
 
 .novus-history-new-btn:hover {
-  background: rgba(56, 189, 248, 0.22);
+  background: var(--accent);
+  color: #ffffff;
 }
 
 .novus-history-list {
@@ -1303,7 +1326,7 @@
 .novus-history-empty {
   padding: 16px 12px;
   font-size: 11px;
-  color: #64748b;
+  color: var(--text-muted);
   line-height: 1.5;
   display: flex;
   flex-direction: column;
@@ -1318,20 +1341,20 @@
   justify-content: space-between;
   gap: 6px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid transparent;
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--surface-subtle);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: all var(--transition-normal);
 }
 
 .novus-history-item:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--surface-hover);
 }
 
 .novus-history-item.active {
-  background: rgba(56, 189, 248, 0.12);
-  border-color: rgba(56, 189, 248, 0.35);
+  background: var(--accent-subtle);
+  border-color: var(--accent-border);
 }
 
 .novus-history-item-main {
@@ -1342,20 +1365,20 @@
 .novus-history-item-title {
   font-size: 12px;
   font-weight: 600;
-  color: #e2e8f0;
+  color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .novus-history-item.active .novus-history-item-title {
-  color: #ffffff;
+  color: var(--text-primary);
 }
 
 .novus-history-item-meta {
   font-size: 10px;
-  color: #64748b;
-  font-family: monospace;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1370,7 +1393,7 @@
   align-items: center;
   gap: 2px;
   opacity: 0;
-  transition: opacity 0.15s;
+  transition: opacity var(--transition-normal);
 }
 
 .novus-history-item:hover .novus-history-item-actions,
@@ -1387,18 +1410,18 @@
   border: none;
   border-radius: 5px;
   background: transparent;
-  color: #94a3b8;
+  color: var(--text-muted);
   cursor: pointer;
 }
 
 .novus-history-icon-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #e2e8f0;
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .novus-history-icon-btn.danger:hover {
-  background: rgba(239, 68, 68, 0.18);
-  color: #f87171;
+  background: var(--error-bg);
+  color: var(--error);
 }
 
 .novus-history-rename-row {
@@ -1411,10 +1434,10 @@
 .novus-history-rename-input {
   flex: 1;
   min-width: 0;
-  background: #0a0a0f;
-  border: 1px solid rgba(56, 189, 248, 0.5);
+  background: var(--surface-input);
+  border: 1px solid var(--border-focus);
   border-radius: 5px;
-  color: #ffffff;
+  color: var(--text-primary);
   font-size: 12px;
   padding: 3px 6px;
 }
@@ -1424,9 +1447,9 @@
   max-width: 560px;
   text-align: center;
   padding: 28px 24px;
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px dashed rgba(255, 255, 255, 0.12);
-  border-radius: 16px;
+  background: var(--surface-subtle);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-xl);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1437,8 +1460,8 @@
   width: 52px;
   height: 52px;
   border-radius: 14px;
-  background: linear-gradient(135deg, rgba(6, 182, 212, 0.2), rgba(99, 102, 241, 0.2));
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.2), var(--accent-subtle));
+  border: 1px solid var(--accent-border);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1448,13 +1471,13 @@
   margin: 4px 0 0;
   font-size: 16px;
   font-weight: 700;
-  color: #f8fafc;
+  color: var(--text-primary);
 }
 
 .novus-welcome-empty p {
   margin: 0;
   font-size: 12.5px;
-  color: #94a3b8;
+  color: var(--text-muted);
   line-height: 1.55;
 }
 
@@ -1471,20 +1494,20 @@
   align-items: center;
   gap: 6px;
   padding: 7px 12px;
-  border-radius: 999px;
-  border: 1px solid rgba(56, 189, 248, 0.28);
-  background: rgba(15, 23, 42, 0.7);
-  color: #cbd5e1;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--accent-border);
+  background: var(--surface-glass);
+  color: var(--text-secondary);
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: all var(--transition-normal);
 }
 
 .novus-welcome-chip:hover {
-  border-color: #38bdf8;
-  background: rgba(56, 189, 248, 0.14);
-  color: #ffffff;
+  border-color: var(--accent);
+  background: var(--accent-subtle);
+  color: var(--text-primary);
 }
 
 .novus-model-pill {
@@ -1492,25 +1515,25 @@
   align-items: center;
   gap: 4px;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   font-size: 10px;
-  font-family: monospace;
-  background: rgba(139, 92, 246, 0.14);
-  border: 1px solid rgba(139, 92, 246, 0.3);
-  color: #c4b5fd;
+  font-family: var(--font-mono);
+  background: var(--accent-subtle);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
 }
 
 .novus-spectrum-pill {
   display: inline-flex;
   align-items: center;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   font-size: 10px;
-  font-family: monospace;
+  font-family: var(--font-mono);
   text-transform: uppercase;
   background: rgba(6, 182, 212, 0.12);
   border: 1px solid rgba(6, 182, 212, 0.25);
-  color: #67e8f9;
+  color: #0ea5e9;
 }
 
 .novus-llm-warning {
@@ -1519,10 +1542,10 @@
   gap: 8px;
   padding: 8px 12px;
   margin-bottom: 10px;
-  border-radius: 8px;
-  background: rgba(245, 158, 11, 0.1);
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  color: #fde68a;
+  border-radius: var(--radius-md);
+  background: var(--warning-bg);
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
+  color: var(--warning);
   font-size: 11.5px;
   line-height: 1.45;
 }
@@ -1544,7 +1567,7 @@
   border: none;
   border-radius: 5px;
   background: transparent;
-  color: #cbd5e1;
+  color: var(--text-secondary);
   font-size: 11px;
   cursor: pointer;
   overflow: hidden;
@@ -1557,8 +1580,8 @@
 }
 
 .novus-vault-note-link:hover {
-  background: rgba(56, 189, 248, 0.12);
-  color: #ffffff;
+  background: var(--accent-subtle);
+  color: var(--text-primary);
 }
 
 .novus-sprint-chip {
@@ -1566,10 +1589,10 @@
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
-  border-radius: 8px;
-  background: rgba(251, 191, 36, 0.1);
-  border: 1px solid rgba(251, 191, 36, 0.25);
-  color: #fde68a;
+  border-radius: var(--radius-md);
+  background: var(--warning-bg);
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+  color: var(--warning);
   font-size: 11px;
   font-weight: 500;
 }

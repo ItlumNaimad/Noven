@@ -9,17 +9,18 @@
 }
 
 .form-label,
-.form-group > label {
+.form-group > label,
+.form-group label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 11px;
   font-family: var(--font-mono, monospace);
-  color: var(--text-muted, #94a3b8);
+  color: var(--text-muted);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
 .form-input,
@@ -27,40 +28,41 @@
 .form-textarea {
   width: 100%;
   box-sizing: border-box;
-  background-color: var(--bg-tertiary, #1a1a24);
-  color: var(--text-primary, #f1f5f9);
-  border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
-  border-radius: 8px;
+  background-color: var(--surface-input);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
   padding: 9px 12px;
   font-family: inherit;
   font-size: 13px;
   line-height: 1.4;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+  transition: border-color var(--transition-normal), box-shadow var(--transition-normal), background-color var(--transition-normal);
 }
 
 .form-input::placeholder,
 .form-control::placeholder,
 .form-textarea::placeholder {
-  color: var(--text-muted, #64748b);
+  color: var(--text-muted);
   opacity: 0.85;
 }
 
 .form-input:hover:not(:disabled),
 .form-control:hover:not(:disabled),
 .form-textarea:hover:not(:disabled) {
-  border-color: rgba(148, 163, 184, 0.35);
+  border-color: var(--accent-border);
 }
 
 .form-input:focus,
 .form-control:focus,
 .form-textarea:focus {
   outline: none;
-  border-color: var(--border-focus, #6366f1);
-  box-shadow: 0 0 0 2px var(--accent-subtle, rgba(99, 102, 241, 0.2));
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 2px var(--accent-subtle);
 }
 
 .form-input:disabled,
-.form-control:disabled {
+.form-control:disabled,
+.form-textarea:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
@@ -84,7 +86,7 @@ input[type="date"]::-webkit-calendar-picker-indicator,
 input[type="time"]::-webkit-calendar-picker-indicator {
   cursor: pointer;
   opacity: 0.75;
-  transition: opacity 0.15s ease;
+  transition: opacity var(--transition-normal);
 }
 
 input[type="date"]::-webkit-calendar-picker-indicator:hover,
@@ -104,10 +106,10 @@ select.form-control,
 .timeline-select {
   appearance: none;
   -webkit-appearance: none;
-  background-color: var(--bg-tertiary, #1a1a24);
-  color: var(--text-primary, #f1f5f9);
-  border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
-  border-radius: 8px;
+  background-color: var(--surface-input);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
   padding: 8px 32px 8px 12px;
   font-family: inherit;
   font-size: 13px;
@@ -117,7 +119,7 @@ select.form-control,
   background-repeat: no-repeat;
   background-position: right 10px center;
   background-size: 14px 14px;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+  transition: border-color var(--transition-normal), box-shadow var(--transition-normal), background-color var(--transition-normal);
 }
 
 .form-select-sm {
@@ -129,20 +131,20 @@ select.form-control,
 .form-select:hover:not(:disabled),
 select.form-input:hover:not(:disabled),
 select.form-control:hover:not(:disabled) {
-  border-color: rgba(148, 163, 184, 0.4);
+  border-color: var(--accent-border);
 }
 
 .form-select:focus,
 select.form-input:focus,
 select.form-control:focus {
   outline: none;
-  border-color: var(--border-focus, #6366f1);
-  box-shadow: 0 0 0 2px var(--accent-subtle, rgba(99, 102, 241, 0.2));
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 2px var(--accent-subtle);
 }
 
 select option {
-  background-color: var(--bg-secondary, #1f1f26);
-  color: var(--text-primary, #f1f5f9);
+  background-color: var(--surface-dropdown);
+  color: var(--text-primary);
   padding: 6px 10px;
 }
 
@@ -153,13 +155,13 @@ select option {
   justify-content: center;
   gap: 6px;
   padding: 8px 16px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   font-size: 13px;
   font-weight: 600;
   line-height: 1.25;
   cursor: pointer;
   border: 1px solid transparent;
-  transition: all 0.15s ease;
+  transition: all var(--transition-normal);
   white-space: nowrap;
 }
 
@@ -186,80 +188,81 @@ select option {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, var(--accent, #6366f1) 0%, #4f46e5 100%);
-  border: 1px solid rgba(199, 210, 254, 0.35);
-  box-shadow: 0 0 14px var(--accent-subtle, rgba(99, 102, 241, 0.35));
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-hover) 100%);
+  border: 1px solid var(--accent-border);
+  box-shadow: 0 0 14px var(--accent-subtle);
   color: #ffffff;
 }
 
 .btn-primary:hover:not(:disabled) {
   transform: translateY(-1px);
-  box-shadow: 0 0 20px var(--accent-subtle, rgba(99, 102, 241, 0.5));
+  filter: brightness(1.06);
+  box-shadow: 0 4px 18px var(--accent-subtle);
 }
 
 .btn-secondary {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
-  color: var(--text-secondary, #cbd5e1);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.11);
-  color: var(--text-primary, #ffffff);
-  border-color: rgba(255, 255, 255, 0.25);
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  border-color: var(--accent-border);
 }
 
 .btn-danger {
-  background: rgba(239, 68, 68, 0.15);
-  border: 1px solid rgba(239, 68, 68, 0.4);
-  color: #fca5a5;
+  background: var(--error-bg);
+  border: 1px solid color-mix(in srgb, var(--error) 45%, transparent);
+  color: var(--error);
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.28);
+  background: var(--error);
   color: #ffffff;
-  border-color: #ef4444;
+  border-color: var(--error);
 }
 
 .btn-danger-solid {
-  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
-  border: 1px solid rgba(254, 202, 202, 0.35);
+  background: linear-gradient(135deg, var(--error) 0%, #dc2626 100%);
+  border: 1px solid color-mix(in srgb, var(--error) 55%, transparent);
   color: #ffffff;
-  box-shadow: 0 0 14px rgba(239, 68, 68, 0.35);
+  box-shadow: 0 0 14px var(--error-bg);
 }
 
 .btn-danger-solid:hover:not(:disabled) {
   transform: translateY(-1px);
-  box-shadow: 0 0 20px rgba(239, 68, 68, 0.55);
+  box-shadow: 0 4px 18px var(--error-bg);
 }
 
 .btn-ghost {
   background: transparent;
   border: 1px solid transparent;
-  color: var(--text-muted, #94a3b8);
+  color: var(--text-muted);
 }
 
 .btn-ghost:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.07);
-  color: var(--text-primary, #ffffff);
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .modal-close-btn {
   width: 30px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--surface-subtle);
   border: 1px solid transparent;
-  color: var(--text-muted, #94a3b8);
+  color: var(--text-muted);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: all var(--transition-normal);
 }
 
 .modal-close-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: var(--text-primary, #ffffff);
-  border-color: var(--border, rgba(255, 255, 255, 0.12));
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  border-color: var(--border);
 }
