@@ -14,6 +14,7 @@ import {
   Move,
   LayoutGrid,
   Magnet,
+  Check,
 } from 'lucide-solid';
 import { GraphCanvas } from '../graph/GraphCanvas';
 import { AntigravityCanvas } from './AntigravityCanvas';
@@ -29,6 +30,7 @@ import { MiniGraphWidget } from '../bento/widgets/MiniGraphWidget';
 import { BentoCustomizerModal } from '../bento/BentoCustomizerModal';
 
 import {
+  bentoStore,
   activePreset,
   setCockpitMode,
   setBackgroundMode,
@@ -118,7 +120,14 @@ export const HomeScreen: Component<HomeScreenProps> = (props) => {
     onToggleCollapse: () => toggleWidgetCollapsed(widget.id),
     onClose: () => {
       hideWidget(widget.id);
-      toastStore.info(`Ukryto "${widget.title}". Możesz przywrócić z "+ Dodaj Panel"`);
+      toastStore.info(
+        `Ukryto "${widget.title}". Możesz przywrócić z "+ Dodaj Panel"`,
+        5000,
+        {
+          label: 'Cofnij',
+          onClick: () => bentoStore.toggleWidgetVisibility(widget.id),
+        }
+      );
     },
   });
 
@@ -204,6 +213,13 @@ export const HomeScreen: Component<HomeScreenProps> = (props) => {
           <MiniGraphWidget
             {...common}
             onSelectProject={props.onSelectProject}
+            onOpenNote={(noteId, projectId) => {
+              if (projectId && props.onOpenNote) {
+                props.onOpenNote(projectId, noteId);
+              } else if (projectId && props.onSelectProject) {
+                props.onSelectProject(projectId);
+              }
+            }}
           />
         );
       default:
@@ -245,10 +261,10 @@ export const HomeScreen: Component<HomeScreenProps> = (props) => {
           <button
             class={`bento-dock-btn ${activePreset().mode === 'cockpit' ? 'active' : ''}`}
             onClick={() => setCockpitMode('cockpit')}
-            title="Widok modułowego kokpitu"
+            title="Widok modułowego ekranu głównego Bento"
           >
             <Sliders style={{ width: '14px', height: '14px', color: '#38bdf8' }} />
-            <span>Kokpit</span>
+            <span>Ekran Główny • Bento</span>
             <Show when={activePreset().mode === 'cockpit'}>
               <span style={{ width: '6px', height: '6px', 'border-radius': '50%', background: '#38bdf8' }} />
             </Show>
@@ -463,7 +479,12 @@ export const HomeScreen: Component<HomeScreenProps> = (props) => {
                         toggleWidget(w.id);
                       }}
                     >
-                      {w.enabled ? '✓ Włączony' : '+ Dodaj'}
+                      <Show when={w.enabled} fallback="+ Dodaj">
+                        <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '4px' }}>
+                          <Check size={12} />
+                          Włączony
+                        </span>
+                      </Show>
                     </button>
                   </div>
                 )}

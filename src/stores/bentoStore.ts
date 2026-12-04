@@ -165,7 +165,7 @@ export const BUILTIN_PRESETS: BentoLayoutPreset[] = [
     id: 'quantum_cockpit',
     name: 'Centrum Bento Cockpit',
     mode: 'cockpit',
-    layoutType: 'canvas',
+    layoutType: 'grid',
     snapToGrid: true,
     backgroundMode: 'threejs',
     widgets: DEFAULT_WIDGETS.map((w) => ({ ...w })),
@@ -244,7 +244,7 @@ function loadInitialActivePreset(allPresets: BentoLayoutPreset[]): BentoLayoutPr
         });
         return {
           ...parsed,
-          layoutType: parsed.layoutType || 'canvas',
+          layoutType: parsed.layoutType || 'grid',
           snapToGrid: parsed.snapToGrid ?? true,
           widgets: enrichedWidgets,
         };
@@ -327,6 +327,10 @@ export function toggleWidget(id: WidgetId): void {
     } catch (_) {}
     return updated;
   });
+}
+
+export function toggleWidgetVisibility(id: WidgetId): void {
+  toggleWidget(id);
 }
 
 export function hideWidget(id: WidgetId): void {
@@ -555,3 +559,32 @@ export function resetBentoToDefault(): void {
     localStorage.setItem(ACTIVE_PRESET_KEY, defaultPreset.id);
   } catch (_) {}
 }
+
+export const bentoStore = {
+  presets,
+  activePreset,
+  isCustomizerOpen,
+  setIsCustomizerOpen,
+  isAddPanelDrawerOpen,
+  setIsAddPanelDrawerOpen,
+  persistActivePreset,
+  switchPreset,
+  setCockpitMode,
+  setBackgroundMode,
+  toggleWidget,
+  toggleWidgetVisibility,
+  hideWidget,
+  showWidget,
+  cycleWidgetWidth,
+  toggleWidgetCollapsed,
+  enableAllWidgets,
+  updateWidgetConfig,
+  setLayoutType,
+  toggleSnapToGrid,
+  updateWidgetGeometry,
+  bringWidgetToFront,
+  autoArrangeCanvas,
+  saveCurrentAsCustomPreset,
+  deleteCustomPreset,
+  resetBentoToDefault,
+};

@@ -1,9 +1,10 @@
-import { type Component, createSignal, onMount, onCleanup, Switch, Match } from 'solid-js';
+import { type Component, createSignal, onMount, onCleanup, Switch, Match, Show, For } from 'solid-js';
 import { Sidebar } from './Sidebar';
 import { HomeScreen } from './HomeScreen';
 import { DailyCockpit } from '../cockpit/DailyCockpit';
 import { ProjectCalendarView } from '../cockpit/ProjectCalendarView';
 import { KanbanBoard } from '../kanban/KanbanBoard';
+import { TaskModal } from '../kanban/TaskModal';
 import { TaskTableView } from '../dashboard/TaskTableView';
 import { TimelineView } from '../timeline/TimelineView';
 import { ChartDashboard } from '../charts/ChartDashboard';
@@ -28,9 +29,10 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { themeManager } from '../../services/themeManager';
 import { toastStore } from '../../services/toastStore';
 import { matchesShortcut } from '../../stores/shortcutStore';
+import { isPomodoroRunning, startPomodoro, pausePomodoro } from '../../stores/timerStore';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { type Project } from '../../types/kanban';
+import { type Project, type Task, type Note, type KanbanColumn } from '../../types/kanban';
 import { type AppSettings } from '../../types/settings';
 import '../../styles/layout.css';
 
@@ -61,6 +63,9 @@ export const AppShell: Component = () => {
   const [isSlashCommandsModalOpen, setIsSlashCommandsModalOpen] = createSignal(false);
   const [editingProject, setEditingProject] = createSignal<Project | null>(null);
   const [selectedNoteId, setSelectedNoteId] = createSignal<string | null>(null);
+  const [inspectedTask, setInspectedTask] = createSignal<Task | null>(null);
+  const [, setInspectedTaskColumns] = createSignal<KanbanColumn[]>([]);
+  const [taskRefreshTick, setTaskRefreshTick] = createSignal(0);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = createSignal(false);
   const [kanbanSettings, setKanbanSettings] = createSignal<{
     card_size: 'compact' | 'normal' | 'detailed';
@@ -156,10 +161,75 @@ export const AppShell: Component = () => {
     initFullWorkspace();
   };
 
+  const openInspectTask = async (task: Task) => {
+    setInspectedTask(task);
+    if (task.project_id) {
+      try {
+        const cols = await invoke<KanbanColumn[]>('list_columns', { projectId: task.project_id });
+        setInspectedTaskColumns(cols || []);
+      } catch {
+        setInspectedTaskColumns([]);
+      }
+    } else {
+      setInspectedTaskColumns([]);
+    }
+  };
+
+  const handleSaveInspectedTask = async (updatedTask: Task) => {
+    try {
+      await invoke('update_task', { task: updatedTask });
+      setInspectedTask(null);
+      setTaskRefreshTick((n) => n + 1);
+      void fetchProjects();
+      toastStore.success('Zaktualizowano atom zadania');
+    } catch (e) {
+      console.error('Failed to update task', e);
+      toastStore.error('Błąd aktualizacji zadania');
+    }
+  };
+
+  const handleCreateNoteFromPalette = async () => {
+    const targetProjectId = activeProjectId() || projects()[0]?.id;
+    if (!targetProjectId) {
+      toastStore.info('Utwórz najpierw projekt, aby dodać notatkę');
+      setIsCreateModalOpen(true);
+      return;
+    }
+    try {
+      const newNote = await invoke<Note>('create_note', {
+        projectId: targetProjectId,
+        title: 'Nowa Notatka',
+        content: '# Nowa Notatka\n\n',
+        folder: null,
+      });
+      selectProject(targetProjectId);
+      setSelectedNoteId(newNote.id);
+      setActiveTab('notes');
+      toastStore.success('Utworzono nową notatkę');
+    } catch (e) {
+      console.error('Failed to create note:', e);
+      toastStore.error('Nie udało się utworzyć notatki');
+    }
+  };
+
   const handleGlobalKeyDown = (e: KeyboardEvent) => {
     if (isStandaloneLiteMode()) {
       return;
     }
+    if (e.getModifierState?.('AltGraph')) {
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    const isTypingTarget =
+      !!target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable);
+    if (isTypingTarget && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      return;
+    }
+
     if (matchesShortcut(e, 'open_command_palette')) {
       e.preventDefault();
       setIsCommandPaletteOpen((prev) => !prev);
@@ -206,6 +276,18 @@ export const AppShell: Component = () => {
       return;
     }
 
+    if (matchesShortcut(e, 'toggle_pomodoro')) {
+      e.preventDefault();
+      if (isPomodoroRunning()) {
+        pausePomodoro();
+        toastStore.info('Pomodoro wstrzymane');
+      } else {
+        startPomodoro();
+        toastStore.success('Pomodoro uruchomione');
+      }
+      return;
+    }
+
     if (matchesShortcut(e, 'nav_home')) {
       e.preventDefault();
       selectProject(null);
@@ -243,6 +325,16 @@ export const AppShell: Component = () => {
       if (matchesShortcut(e, 'nav_table')) {
         e.preventDefault();
         navigateProjectTab('table');
+        return;
+      }
+      if (matchesShortcut(e, 'nav_calendar')) {
+        e.preventDefault();
+        navigateProjectTab('calendar');
+        return;
+      }
+      if (matchesShortcut(e, 'nav_timeline')) {
+        e.preventDefault();
+        navigateProjectTab('timeline');
         return;
       }
     }
@@ -322,6 +414,7 @@ export const AppShell: Component = () => {
                 selectProject(null);
                 setActiveMainView('cockpit');
               }}
+              onOpenQuickTask={() => setIsQuickTaskOpen(true)}
               onProjectSelect={(id) => {
                 selectProject(id ? id : null);
               }}
@@ -369,18 +462,26 @@ export const AppShell: Component = () => {
             <div class="content-area">
               <Switch>
                 <Match when={activeTab() === 'kanban'}>
-                  <KanbanBoard
-                    projectId={activeProjectId()!}
-                    projectName={activeProject()?.name}
-                    cardSize={kanbanSettings().card_size}
-                    showDescription={kanbanSettings().show_description}
-                  />
+                  <For each={[taskRefreshTick()]}>
+                    {() => (
+                      <KanbanBoard
+                        projectId={activeProjectId()!}
+                        projectName={activeProject()?.name}
+                        cardSize={kanbanSettings().card_size}
+                        showDescription={kanbanSettings().show_description}
+                      />
+                    )}
+                  </For>
                 </Match>
                 <Match when={activeTab() === 'table'}>
-                  <TaskTableView projectId={activeProjectId()!} />
+                  <For each={[taskRefreshTick()]}>
+                    {() => <TaskTableView projectId={activeProjectId()!} />}
+                  </For>
                 </Match>
                 <Match when={activeTab() === 'timeline'}>
-                  <TimelineView projectId={activeProjectId()!} />
+                  <For each={[taskRefreshTick()]}>
+                    {() => <TimelineView projectId={activeProjectId()!} />}
+                  </For>
                 </Match>
                 <Match when={activeTab() === 'sprints'}>
                   <SprintDashboard projectId={activeProjectId()!} />
@@ -458,12 +559,16 @@ export const AppShell: Component = () => {
           </div>
         ) : activeMainView() === 'cockpit' ? (
           <div class="content-area">
-            <DailyCockpit
-              onSelectProject={(id) => {
-                selectProject(id);
-              }}
-              onOpenQuickTask={() => setIsQuickTaskOpen(true)}
-            />
+            <For each={[taskRefreshTick()]}>
+              {() => (
+                <DailyCockpit
+                  onSelectProject={(id) => {
+                    selectProject(id);
+                  }}
+                  onOpenQuickTask={() => setIsQuickTaskOpen(true)}
+                />
+              )}
+            </For>
           </div>
         ) : (
           <div class="content-area">
@@ -511,7 +616,22 @@ export const AppShell: Component = () => {
         projects={projects()}
         activeProjectId={activeProjectId()}
         onClose={() => setIsQuickTaskOpen(false)}
+        onTaskCreated={() => {
+          window.dispatchEvent(new CustomEvent('noven-task-created'));
+          setTaskRefreshTick((n) => n + 1);
+          void fetchProjects();
+        }}
       />
+
+      <Show when={inspectedTask()}>
+        {(task) => (
+          <TaskModal
+            task={task()}
+            onClose={() => setInspectedTask(null)}
+            onSave={handleSaveInspectedTask}
+          />
+        )}
+      </Show>
 
       <SettingsModal
         isOpen={isSettingsOpen()}
@@ -564,6 +684,20 @@ export const AppShell: Component = () => {
             setSelectedNoteId(noteId);
             setActiveTab('notes');
           }
+        }}
+        onOpenNote={(projectId, noteId) => {
+          selectProject(projectId);
+          setSelectedNoteId(noteId);
+          setActiveTab('notes');
+        }}
+        onOpenTask={(projectId, task) => {
+          selectProject(projectId);
+          navigateProjectTab('kanban');
+          void openInspectTask(task);
+        }}
+        onOpenTeam={() => setIsTeamModalOpen(true)}
+        onCreateNote={() => {
+          void handleCreateNoteFromPalette();
         }}
         onOpenCockpit={() => {
           selectProject(null);
