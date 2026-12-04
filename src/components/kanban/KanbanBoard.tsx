@@ -16,7 +16,12 @@ import { loadTeamMembers } from '../../stores/teamStore';
 import { draggedTaskId, startDraggingTask, clearDraggingTaskImmediate } from '../../stores/kanbanDragStore';
 import '../../styles/kanban.css';
 
-export const KanbanBoard: Component<{ projectId: string; projectName?: string }> = (props) => {
+export const KanbanBoard: Component<{
+  projectId: string;
+  projectName?: string;
+  cardSize?: 'compact' | 'normal' | 'detailed';
+  showDescription?: boolean;
+}> = (props) => {
   const [columns, setColumns] = createSignal<KanbanColumn[]>([]);
   const [tasks, setTasks] = createSignal<Task[]>([]);
   const [editingTask, setEditingTask] = createSignal<Task | null>(null);
@@ -240,6 +245,8 @@ export const KanbanBoard: Component<{ projectId: string; projectName?: string }>
             <KanbanColumnView 
               column={column} 
               tasks={filteredTasks().filter(t => t.column_id === column.id)}
+              cardSize={props.cardSize}
+              showDescription={props.showDescription}
               onDragStart={handleDragStart}
               onDrop={(droppedId) => handleDrop(column.id, droppedId)}
               onRequestAddTask={() => openCreateTaskModal(column.id)}
