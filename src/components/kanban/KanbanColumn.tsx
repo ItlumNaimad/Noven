@@ -7,6 +7,8 @@ import { draggedTaskId } from '../../stores/kanbanDragStore';
 interface KanbanColumnProps {
   column: KanbanColumn;
   tasks: Task[];
+  cardSize?: 'compact' | 'normal' | 'detailed';
+  showDescription?: boolean;
   onDragStart: (taskId: string) => void;
   onDrop: (droppedTaskId?: string) => void;
   onRequestAddTask: () => void;
@@ -107,6 +109,8 @@ export const KanbanColumnView: Component<KanbanColumnProps> = (props) => {
             {(task) => (
               <TaskCard 
                 task={task} 
+                cardSize={props.cardSize}
+                showDescription={props.showDescription}
                 onDragStart={() => props.onDragStart(task.id)} 
                 onClick={() => props.onTaskClick(task)}
                 onDropOnCard={handleDrop}

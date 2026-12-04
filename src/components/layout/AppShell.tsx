@@ -31,6 +31,7 @@ import { matchesShortcut } from '../../stores/shortcutStore';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { type Project } from '../../types/kanban';
+import { type AppSettings } from '../../types/settings';
 import '../../styles/layout.css';
 
 export const AppShell: Component = () => {
@@ -61,12 +62,48 @@ export const AppShell: Component = () => {
   const [editingProject, setEditingProject] = createSignal<Project | null>(null);
   const [selectedNoteId, setSelectedNoteId] = createSignal<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = createSignal(false);
+  const [kanbanSettings, setKanbanSettings] = createSignal<{
+    card_size: 'compact' | 'normal' | 'detailed';
+    show_description: boolean;
+  }>({
+    card_size: 'normal',
+    show_description: true,
+  });
   let workspaceInitialized = false;
 
   const selectProject = (id: string | null) => {
     setIsGlobalNovus(false);
     setSelectedNoteId(null);
     setActiveProjectId(id);
+    if (id) {
+      localStorage.setItem('noven_last_project_id', id);
+    }
+  };
+
+  const applyLoadedSettings = (s: AppSettings | null | undefined) => {
+    if (!s) return;
+    if (s.appearance) {
+      themeManager.applyAppearance(s.appearance);
+    }
+    if (s.kanban) {
+      const size = s.kanban.card_size;
+      const validSize: 'compact' | 'normal' | 'detailed' =
+        size === 'compact' || size === 'normal' || size === 'detailed' ? size : 'normal';
+      setKanbanSettings({
+        card_size: validSize,
+        show_description: s.kanban.show_description !== false,
+      });
+    }
+  };
+
+  const refreshAppSettings = async (): Promise<AppSettings | null> => {
+    try {
+      const s = await invoke<AppSettings>('get_app_settings');
+      applyLoadedSettings(s);
+      return s;
+    } catch {
+      return null;
+    }
   };
 
   const navigateProjectTab = (tab: string) => {
@@ -76,28 +113,41 @@ export const AppShell: Component = () => {
     setActiveTab(tab);
   };
 
-  const fetchProjects = async () => {
+  const fetchProjects = async (): Promise<Project[]> => {
     try {
       const fetchedProjects = await invoke<Project[]>('list_projects');
-      setProjects(fetchedProjects || []);
+      const list = fetchedProjects || [];
+      setProjects(list);
+      return list;
     } catch (e) {
       console.error('Failed to fetch projects:', e);
       setProjects([]);
       toastStore.error('Nie udało się pobrać listy projektów');
+      return [];
     }
   };
 
   const initFullWorkspace = () => {
     if (workspaceInitialized) return;
     workspaceInitialized = true;
-    invoke<any>('get_app_settings')
-      .then((s) => {
-        if (s?.general && s.general.start_with_cockpit === false) {
-          setActiveMainView('home');
+    void (async () => {
+      const [settingsRes, projectsRes] = await Promise.allSettled([
+        refreshAppSettings(),
+        fetchProjects(),
+      ]);
+      const s = settingsRes.status === 'fulfilled' ? settingsRes.value : null;
+      const loadedProjects = projectsRes.status === 'fulfilled' ? projectsRes.value : projects();
+
+      if (s?.general && s.general.start_with_cockpit === false) {
+        setActiveMainView('home');
+        if (s.general.start_with_last_project && !activeProjectId()) {
+          const lastProjectId = localStorage.getItem('noven_last_project_id');
+          if (lastProjectId && loadedProjects.some((p) => p.id === lastProjectId)) {
+            selectProject(lastProjectId);
+          }
         }
-      })
-      .catch(() => {});
-    void fetchProjects();
+      }
+    })();
   };
 
   const exitStandaloneToFullNoven = () => {
@@ -224,6 +274,16 @@ export const AppShell: Component = () => {
       });
     window.addEventListener('keydown', handleGlobalKeyDown);
 
+    const handleSettingsUpdated = (event: Event) => {
+      const custom = event as CustomEvent<AppSettings | undefined>;
+      if (custom.detail) {
+        applyLoadedSettings(custom.detail);
+      } else {
+        void refreshAppSettings();
+      }
+    };
+    window.addEventListener('settings-updated', handleSettingsUpdated);
+
     const vaultPromise = listen('vault-changed', (event: { payload?: { projectId?: string; tasksSynced?: number; notesSynced?: number } }) => {
       const payload = event.payload;
       if (payload?.projectId === activeProjectId()) {
@@ -234,6 +294,7 @@ export const AppShell: Component = () => {
 
     onCleanup(() => {
       window.removeEventListener('keydown', handleGlobalKeyDown);
+      window.removeEventListener('settings-updated', handleSettingsUpdated);
       vaultPromise.then((u) => u()).catch(() => {});
     });
   });
@@ -285,6 +346,8 @@ export const AppShell: Component = () => {
               activeTab={activeTab()}
               taskSubView={taskSubView()}
               activeProject={activeProject()}
+              activeProjectName={activeProject()?.name}
+              activeProjectColor={activeProject()?.color}
               onTabChange={(tab) => {
                 if (tab === 'tasks') {
                   setActiveTab(taskSubView());
@@ -306,7 +369,12 @@ export const AppShell: Component = () => {
             <div class="content-area">
               <Switch>
                 <Match when={activeTab() === 'kanban'}>
-                  <KanbanBoard projectId={activeProjectId()!} projectName={activeProject()?.name} />
+                  <KanbanBoard
+                    projectId={activeProjectId()!}
+                    projectName={activeProject()?.name}
+                    cardSize={kanbanSettings().card_size}
+                    showDescription={kanbanSettings().show_description}
+                  />
                 </Match>
                 <Match when={activeTab() === 'table'}>
                   <TaskTableView projectId={activeProjectId()!} />
@@ -447,7 +515,11 @@ export const AppShell: Component = () => {
 
       <SettingsModal
         isOpen={isSettingsOpen()}
-        onClose={() => setIsSettingsOpen(false)}
+        onClose={() => {
+          setIsSettingsOpen(false);
+          void refreshAppSettings();
+        }}
+        onSettingsSaved={(saved) => applyLoadedSettings(saved)}
       />
 
       <NvtGuideModal

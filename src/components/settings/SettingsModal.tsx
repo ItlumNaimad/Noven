@@ -156,6 +156,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
   const toggleLoreSubtitles = (val: boolean) => {
     setShowLoreSubtitles(val);
     localStorage.setItem('noven_show_lore_subtitles', String(val));
+    window.dispatchEvent(new CustomEvent('noven-lore-subtitles-changed', { detail: val }));
   };
   const [aiConsoleLog, setAiConsoleLog] = createSignal<{
     type: 'info' | 'success' | 'error';
@@ -272,7 +273,8 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
     setIsSaving(true);
     try {
       await invoke('save_app_settings', { settings: current });
-      themeManager.applyTheme(current.appearance.theme, current.appearance.accent_color);
+      themeManager.applyAppearance(current.appearance);
+      window.dispatchEvent(new CustomEvent('settings-updated', { detail: current }));
       toastStore.success('Ustawienia zostały zapisane!');
       if (props.onSettingsSaved) {
         props.onSettingsSaved(current);
@@ -292,7 +294,11 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
     try {
       const def = await invoke<AppSettings>('reset_app_settings');
       setSettings(def);
-      themeManager.applyTheme(def.appearance.theme, def.appearance.accent_color);
+      themeManager.applyAppearance(def.appearance);
+      window.dispatchEvent(new CustomEvent('settings-updated', { detail: def }));
+      if (props.onSettingsSaved) {
+        props.onSettingsSaved(def);
+      }
       toastStore.info('Przywrócono ustawienia domyślne');
     } catch (err) {
       console.error('Błąd resetowania ustawień:', err);
@@ -308,7 +314,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
       appearance: { ...cur.appearance, theme: themeId },
     };
     setSettings(updated);
-    themeManager.applyTheme(themeId, cur.appearance.accent_color);
+    themeManager.applyAppearance(updated.appearance);
   };
 
   const updateAppearanceAccent = (accentHex: string) => {
@@ -319,7 +325,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
       appearance: { ...cur.appearance, accent_color: accentHex },
     };
     setSettings(updated);
-    themeManager.applyTheme(cur.appearance.theme, accentHex);
+    themeManager.applyAppearance(updated.appearance);
   };
 
   return (
@@ -331,70 +337,86 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
               <Settings size={18} color="#818cf8" />
               <span>Ustawienia Aplikacji</span>
             </div>
-            <button class="modal-close" onClick={props.onClose} aria-label="Zamknij" style="display: flex; align-items: center; justify-content: center;">
-              <X size={18} />
+            <button type="button" class="modal-close-btn" onClick={props.onClose} aria-label="Zamknij">
+              <X size={16} />
             </button>
           </div>
 
           <div class="settings-body">
             {/* Lewa kolumna nawigacji */}
             <div class="settings-nav">
-              <div
+              <button
+                type="button"
                 class={`settings-nav-item ${activeSection() === 'general' ? 'active' : ''}`}
+                style="width: 100%; text-align: left;"
                 onClick={() => setActiveSection('general')}
               >
                 <span class="settings-nav-icon"><Sliders size={16} /></span>
                 <span>Ogólne</span>
-              </div>
-              <div
+              </button>
+              <button
+                type="button"
                 class={`settings-nav-item ${activeSection() === 'appearance' ? 'active' : ''}`}
+                style="width: 100%; text-align: left;"
                 onClick={() => setActiveSection('appearance')}
               >
                 <span class="settings-nav-icon"><Palette size={16} /></span>
                 <span>Wygląd i Motyw</span>
-              </div>
-              <div
+              </button>
+              <button
+                type="button"
                 class={`settings-nav-item ${activeSection() === 'editor' ? 'active' : ''}`}
+                style="width: 100%; text-align: left;"
                 onClick={() => setActiveSection('editor')}
               >
                 <span class="settings-nav-icon"><FileEdit size={16} /></span>
                 <span>Edytor Notatek NVT</span>
-              </div>
-              <div
+              </button>
+              <button
+                type="button"
                 class={`settings-nav-item ${activeSection() === 'kanban' ? 'active' : ''}`}
+                style="width: 100%; text-align: left;"
                 onClick={() => setActiveSection('kanban')}
               >
                 <span class="settings-nav-icon"><Kanban size={16} /></span>
                 <span>Tablica Kanban</span>
-              </div>
-              <div
+              </button>
+              <button
+                type="button"
                 class={`settings-nav-item ${activeSection() === 'timer' ? 'active' : ''}`}
+                style="width: 100%; text-align: left;"
                 onClick={() => setActiveSection('timer')}
               >
                 <span class="settings-nav-icon"><Timer size={16} /></span>
                 <span>Pomodoro i Dźwięk</span>
-              </div>
-              <div
+              </button>
+              <button
+                type="button"
                 class={`settings-nav-item ${activeSection() === 'shortcuts' ? 'active' : ''}`}
+                style="width: 100%; text-align: left;"
                 onClick={() => setActiveSection('shortcuts')}
               >
                 <span class="settings-nav-icon"><Keyboard size={16} /></span>
                 <span>Skróty klawiszowe</span>
-              </div>
-              <div
+              </button>
+              <button
+                type="button"
                 class={`settings-nav-item ${activeSection() === 'ai' ? 'active' : ''}`}
+                style="width: 100%; text-align: left;"
                 onClick={() => setActiveSection('ai')}
               >
                 <span class="settings-nav-icon"><Sparkles size={16} /></span>
                 <span>AI & Integracje</span>
-              </div>
-              <div
+              </button>
+              <button
+                type="button"
                 class={`settings-nav-item ${activeSection() === 'about' ? 'active' : ''}`}
+                style="width: 100%; text-align: left;"
                 onClick={() => setActiveSection('about')}
               >
                 <span class="settings-nav-icon"><Info size={16} /></span>
                 <span>O programie</span>
-              </div>
+              </button>
             </div>
 
             {/* Prawa kolumna zawartości */}
@@ -540,29 +562,38 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                   <div class="settings-group">
                     <span class="settings-row-label">Wybór Motywu</span>
                     <div class="theme-picker-grid">
-                      <div
+                      <button
+                        type="button"
                         class={`theme-card ${settings()!.appearance.theme === 'dark' ? 'active' : ''}`}
+                        style="text-align: left;"
+                        aria-pressed={settings()!.appearance.theme === 'dark'}
                         onClick={() => updateAppearanceTheme('dark')}
                       >
                         <div class="theme-card-preview theme-preview-dark"></div>
                         <span class="theme-card-name">Noven Dark</span>
-                      </div>
+                      </button>
 
-                      <div
+                      <button
+                        type="button"
                         class={`theme-card ${settings()!.appearance.theme === 'light' ? 'active' : ''}`}
+                        style="text-align: left;"
+                        aria-pressed={settings()!.appearance.theme === 'light'}
                         onClick={() => updateAppearanceTheme('light')}
                       >
                         <div class="theme-card-preview theme-preview-light"></div>
                         <span class="theme-card-name">Noven Light</span>
-                      </div>
+                      </button>
 
-                      <div
+                      <button
+                        type="button"
                         class={`theme-card ${settings()!.appearance.theme === 'midnight' ? 'active' : ''}`}
+                        style="text-align: left;"
+                        aria-pressed={settings()!.appearance.theme === 'midnight'}
                         onClick={() => updateAppearanceTheme('midnight')}
                       >
                         <div class="theme-card-preview theme-preview-midnight"></div>
                         <span class="theme-card-name">Noven Midnight (OLED)</span>
-                      </div>
+                      </button>
                     </div>
                   </div>
 
@@ -571,7 +602,8 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                     <div class="accent-picker-row">
                       <For each={ACCENT_PRESETS}>
                         {(preset) => (
-                          <div
+                          <button
+                            type="button"
                             class={`accent-circle ${
                               settings()!.appearance.accent_color.toLowerCase() === preset.color.toLowerCase()
                                 ? 'active'
@@ -579,6 +611,10 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                             }`}
                             style={`background-color: ${preset.color};`}
                             title={preset.name}
+                            aria-label={preset.name}
+                            aria-pressed={
+                              settings()!.appearance.accent_color.toLowerCase() === preset.color.toLowerCase()
+                            }
                             onClick={() => updateAppearanceAccent(preset.color)}
                           >
                             <Show
@@ -589,7 +625,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                             >
                               <span class="accent-check"><Check size={14} stroke-width={3} /></span>
                             </Show>
-                          </div>
+                          </button>
                         )}
                       </For>
                     </div>
@@ -615,6 +651,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                                   }
                                 : null
                             );
+                            themeManager.applyAnimations(val);
                           }}
                         />
                         <span class="slider"></span>
@@ -631,7 +668,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                         style="width: 100px;"
                         value={settings()!.appearance.font_size_base}
                         onChange={(e) => {
-                          const val = parseInt(e.currentTarget.value) || 14;
+                          const val = parseInt(e.currentTarget.value, 10) || 14;
                           setSettings((prev) =>
                             prev
                               ? {
@@ -640,6 +677,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                                 }
                               : null
                           );
+                          themeManager.applyFontSize(val);
                         }}
                       >
                         <option value={12}>12 px</option>
@@ -915,20 +953,25 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                         <span class="settings-row-label">Profil brzmienia (Dźwięk)</span>
                         <span class="settings-row-hint">Wybierz styl akustyczny lub wgraj własny plik dźwiękowy</span>
                       </div>
-                      <select
-                        class="form-control"
-                        style="width: 220px;"
-                        value={pomodoroSoundType()}
-                        onChange={(e) => {
-                          const newType = e.currentTarget.value as SoundType;
-                          updateSoundSettings(pomodoroSoundEnabled(), newType, pomodoroSoundVolume());
-                        }}
-                      >
-                        <option value="chime">Kryształowy Chime (Spokojny)</option>
-                        <option value="crystal">Mistyczny Akord (Rezonans)</option>
-                        <option value="digital">Elektroniczny Sygnał (Beep)</option>
-                        <option value="custom">🎵 Własny plik audio (Wgrany)</option>
-                      </select>
+                      <div style="display: flex; align-items: center; gap: 8px;">
+                        <Show when={pomodoroSoundType() === 'custom'}>
+                          <Music size={15} color="#818cf8" />
+                        </Show>
+                        <select
+                          class="form-control"
+                          style="width: 220px;"
+                          value={pomodoroSoundType()}
+                          onChange={(e) => {
+                            const newType = e.currentTarget.value as SoundType;
+                            updateSoundSettings(pomodoroSoundEnabled(), newType, pomodoroSoundVolume());
+                          }}
+                        >
+                          <option value="chime">Kryształowy Chime (Spokojny)</option>
+                          <option value="crystal">Mistyczny Akord (Rezonans)</option>
+                          <option value="digital">Elektroniczny Sygnał (Beep)</option>
+                          <option value="custom">Własny plik audio (Wgrany)</option>
+                        </select>
+                      </div>
                     </div>
 
                     <Show when={pomodoroSoundType() === 'custom'}>
@@ -1075,8 +1118,10 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
 
                     <div class="ai-provider-grid" style={{ 'margin-top': '8px' }}>
                       {/* Card 1: LM Studio */}
-                      <div
+                      <button
+                        type="button"
                         class={`ai-provider-card ${settings()!.ai.provider === 'openai_compatible' ? 'selected' : ''}`}
+                        style={{ 'text-align': 'left', width: '100%' }}
                         onClick={() => {
                           setSettings((prev) =>
                             prev
@@ -1092,7 +1137,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                           );
                         }}
                       >
-                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start' }}>
+                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start', width: '100%' }}>
                           <Monitor size={20} color="#818cf8" />
                           <span class="ai-provider-badge">Domyślny</span>
                         </div>
@@ -1101,11 +1146,13 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                           <div class="ai-provider-url">http://127.0.0.1:1234</div>
                           <div class="ai-provider-desc">Zero-latency, offline sandbox i pełna prywatność danych na dysku.</div>
                         </div>
-                      </div>
+                      </button>
 
                       {/* Card 2: Ollama */}
-                      <div
+                      <button
+                        type="button"
                         class={`ai-provider-card ${settings()!.ai.provider === 'ollama' ? 'selected' : ''}`}
+                        style={{ 'text-align': 'left', width: '100%' }}
                         onClick={() => {
                           setSettings((prev) =>
                             prev
@@ -1122,7 +1169,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                           );
                         }}
                       >
-                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start' }}>
+                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start', width: '100%' }}>
                           <Terminal size={20} color="#34d399" />
                           <span class="ai-provider-badge">CLI Daemon</span>
                         </div>
@@ -1131,11 +1178,13 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                           <div class="ai-provider-url">http://localhost:11434</div>
                           <div class="ai-provider-desc">Obsługa CLI runnera, modeli Llama 3, Qwen i Mistral.</div>
                         </div>
-                      </div>
+                      </button>
 
                       {/* Card 3: OpenAI */}
-                      <div
+                      <button
+                        type="button"
                         class={`ai-provider-card ${settings()!.ai.provider === 'openai' ? 'selected' : ''}`}
+                        style={{ 'text-align': 'left', width: '100%' }}
                         onClick={() => {
                           setSettings((prev) =>
                             prev
@@ -1152,7 +1201,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                           );
                         }}
                       >
-                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start' }}>
+                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start', width: '100%' }}>
                           <Cloud size={20} color="#38bdf8" />
                           <span class="ai-provider-badge">Chmura API</span>
                         </div>
@@ -1161,11 +1210,13 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                           <div class="ai-provider-url">api.openai.com/v1</div>
                           <div class="ai-provider-desc">Oficjalne API z modelami gpt-4o, o1-mini oraz gpt-4o-mini.</div>
                         </div>
-                      </div>
+                      </button>
 
                       {/* Card 4: DeepSeek / OpenRouter */}
-                      <div
+                      <button
+                        type="button"
                         class={`ai-provider-card ${settings()!.ai.provider === 'openrouter' || settings()!.ai.provider === 'deepseek' ? 'selected' : ''}`}
+                        style={{ 'text-align': 'left', width: '100%' }}
                         onClick={() => {
                           setSettings((prev) =>
                             prev
@@ -1182,7 +1233,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                           );
                         }}
                       >
-                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start' }}>
+                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start', width: '100%' }}>
                           <Zap size={20} color="#f59e0b" />
                           <span class="ai-provider-badge">Brama Multi-LLM</span>
                         </div>
@@ -1191,10 +1242,12 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                           <div class="ai-provider-url">openrouter.ai/api/v1</div>
                           <div class="ai-provider-desc">Wsparcie dla deepseek-chat, claude-3.5 oraz setek modeli open-source.</div>
                         </div>
-                      </div>
+                      </button>
                       {/* Card 5: Google Gemini */}
-                      <div
+                      <button
+                        type="button"
                         class={`ai-provider-card ${settings()!.ai.provider === 'gemini' ? 'selected' : ''}`}
+                        style={{ 'text-align': 'left', width: '100%' }}
                         onClick={() => {
                           setSettings((prev) =>
                             prev
@@ -1211,7 +1264,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                           );
                         }}
                       >
-                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start' }}>
+                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'flex-start', width: '100%' }}>
                           <Sparkles size={20} color="#a78bfa" />
                           <span class="ai-provider-badge">Google AI</span>
                         </div>
@@ -1220,7 +1273,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                           <div class="ai-provider-url">generativelanguage.googleapis.com</div>
                           <div class="ai-provider-desc">Szybkie i ekonomiczne modele gemini-3.8-flash oraz gemini-pro z AI Studio.</div>
                         </div>
-                      </div>
+                      </button>
                     </div>
                   </div>
 

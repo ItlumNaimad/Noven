@@ -1,4 +1,4 @@
-import { type Component, createSignal, Show } from 'solid-js';
+import { type Component, createSignal, For, Show, onMount, onCleanup } from 'solid-js';
 import {
   Atom,
   Kanban,
@@ -18,11 +18,14 @@ import {
 } from 'lucide-solid';
 import { invoke } from '@tauri-apps/api/core';
 import { toastStore } from '../../services/toastStore';
+import { getShortcutKey } from '../../stores/shortcutStore';
 
 export interface TabBarProps {
   activeTab: string;
   taskSubView?: 'kanban' | 'table' | 'timeline';
   activeProject?: any;
+  activeProjectName?: string;
+  activeProjectColor?: string;
   onTabChange: (tab: string) => void;
   onTaskSubViewChange?: (subView: 'kanban' | 'table' | 'timeline') => void;
   onOpenSettings?: () => void;
@@ -35,6 +38,19 @@ export const TabBar: Component<TabBarProps> = (props) => {
     localStorage.getItem('noven_show_lore_subtitles') !== 'false'
   );
   const [isSyncing, setIsSyncing] = createSignal(false);
+
+  onMount(() => {
+    const handleLoreChanged = (event: Event) => {
+      const custom = event as CustomEvent<boolean | undefined>;
+      if (typeof custom.detail === 'boolean') {
+        setShowLore(custom.detail);
+      } else {
+        setShowLore(localStorage.getItem('noven_show_lore_subtitles') !== 'false');
+      }
+    };
+    window.addEventListener('noven-lore-subtitles-changed', handleLoreChanged);
+    onCleanup(() => window.removeEventListener('noven-lore-subtitles-changed', handleLoreChanged));
+  });
 
   const toggleLore = () => {
     const next = !showLore();
@@ -78,162 +94,120 @@ export const TabBar: Component<TabBarProps> = (props) => {
   };
 
   const tabs = [
-    { id: 'tasks', label: 'Zadania', lore: 'Atomizacja', icon: Atom },
-    { id: 'sprints', label: 'Sprinty', lore: 'Iskry', icon: Flame },
+    { id: 'tasks', label: 'Zadania', lore: 'Atomizacja', icon: Atom, shortcutId: 'nav_kanban', fallbackKey: 'Alt+1' },
+    { id: 'sprints', label: 'Sprinty', lore: 'Iskry', icon: Flame, shortcutId: 'nav_sprints', fallbackKey: 'Alt+5' },
     { id: 'calendar', label: 'Kalendarz', lore: 'Chronologia', icon: CalendarDays },
-    { id: 'notes', label: 'Notatki', lore: 'Krystalizacja', icon: Gem },
-    { id: 'charts', label: 'Analityka', lore: 'Pryzmat', icon: Triangle },
-    { id: 'graph', label: 'Graf Wiedzy', lore: 'Powiązania', icon: Network },
-    { id: 'novus', label: 'Novus AI', lore: 'Asystent', icon: Bot },
+    { id: 'notes', label: 'Notatki', lore: 'Krystalizacja', icon: Gem, shortcutId: 'nav_notes', fallbackKey: 'Alt+2' },
+    { id: 'charts', label: 'Analityka', lore: 'Pryzmat', icon: Triangle, shortcutId: 'nav_charts', fallbackKey: 'Alt+3' },
+    { id: 'graph', label: 'Graf Wiedzy', lore: 'Powiązania', icon: Network, shortcutId: 'nav_graph', fallbackKey: 'Alt+4' },
+    { id: 'novus', label: 'Novus AI', lore: 'Asystent', icon: Bot, shortcutId: 'open_novus', fallbackKey: 'Ctrl+Shift+A' },
   ];
 
   const currentTaskSubView = () => props.taskSubView || 'kanban';
+  const projectName = () => props.activeProjectName ?? props.activeProject?.name;
+  const projectColor = () => props.activeProjectColor ?? props.activeProject?.color ?? 'var(--accent)';
+  const activeSub = () => (props.activeTab === 'tasks' ? currentTaskSubView() : props.activeTab);
 
   return (
-    <div class="tab-bar" style={{ display: 'flex', 'align-items': 'center', 'justify-content': 'space-between', padding: '0 8px', gap: '8px' }}>
+    <div class="tab-bar">
+      <Show when={projectName()}>
+        <div class="tab-project-pill" title={`Aktywny projekt: ${projectName()}`}>
+          <span
+            style={{
+              width: '8px',
+              height: '8px',
+              'border-radius': '50%',
+              background: projectColor(),
+              'box-shadow': `0 0 8px ${projectColor()}`,
+              'flex-shrink': '0',
+            }}
+          />
+          <span>{projectName()}</span>
+        </div>
+      </Show>
+
       {/* Grupa Głównych Zakładek */}
       <div class="tab-bar-scroll">
-        {tabs.map((tab) => {
-          const IconComp = tab.icon;
-          const isActive = () => props.activeTab === tab.id || (tab.id === 'tasks' && ['kanban', 'table', 'timeline', 'tasks'].includes(props.activeTab));
+        <For each={tabs}>
+          {(tab) => {
+            const IconComp = tab.icon;
+            const isActive = () =>
+              props.activeTab === tab.id ||
+              (tab.id === 'tasks' && ['kanban', 'table', 'timeline', 'tasks'].includes(props.activeTab));
+            const shortcut = () => (tab.shortcutId ? getShortcutKey(tab.shortcutId) || tab.fallbackKey : undefined);
+            const tooltip = () => (shortcut() ? `${tab.label} (${shortcut()})` : tab.label);
 
-          return (
-            <button
-              class={`tab-btn ${isActive() ? 'active' : ''}`}
-              onClick={() => props.onTabChange(tab.id === 'tasks' ? currentTaskSubView() : tab.id)}
-              style={{
-                display: 'inline-flex',
-                'align-items': 'center',
-                gap: '8px',
-                padding: '6px 12px',
-                'border-radius': '8px',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              <IconComp size={15} />
-              <div style={{ display: 'flex', 'flex-direction': 'column', 'align-items': 'flex-start', 'line-height': 1.1 }}>
-                <span style={{ 'font-size': '13px', 'font-weight': isActive() ? 700 : 500 }}>{tab.label}</span>
-                <Show when={showLore()}>
-                  <span class="tab-lore-sub" style={{ 'font-size': '9px', opacity: 0.65, 'text-transform': 'uppercase', 'letter-spacing': '0.5px' }}>
-                    {tab.lore}
-                  </span>
-                </Show>
-              </div>
-            </button>
-          );
-        })}
+            return (
+              <button
+                type="button"
+                classList={{ 'tab-btn': true, active: isActive() }}
+                onClick={() => props.onTabChange(tab.id === 'tasks' ? currentTaskSubView() : tab.id)}
+                title={tooltip()}
+              >
+                <IconComp size={15} />
+                <div style={{ display: 'flex', 'flex-direction': 'column', 'align-items': 'flex-start', 'line-height': 1.1 }}>
+                  <span style={{ 'font-size': '13px', 'font-weight': isActive() ? 700 : 500 }}>{tab.label}</span>
+                  <Show when={showLore()}>
+                    <span class="tab-lore-sub">{tab.lore}</span>
+                  </Show>
+                </div>
+              </button>
+            );
+          }}
+        </For>
 
         {/* Sub-przełącznik widoków zadań (Kanban / Tabela / Terminarz) gdy aktywny jest moduł zadań */}
         <Show when={['kanban', 'table', 'timeline', 'tasks'].includes(props.activeTab)}>
-          {(() => {
-            const activeSub = () => (props.activeTab === 'tasks' ? props.taskSubView : props.activeTab);
-            return (
-              <div
-                style={{
-                  display: 'inline-flex',
-                  'align-items': 'center',
-                  background: 'rgba(0, 0, 0, 0.35)',
-                  padding: '2px 4px',
-                  'border-radius': '8px',
-                  border: '1px solid var(--border-subtle, rgba(255, 255, 255, 0.08))',
-                  'margin-left': '6px',
-                  gap: '2px',
-                }}
-              >
-                <button
-                  class={`tab-sub-btn ${activeSub() === 'kanban' ? 'active' : ''}`}
-                  onClick={() => {
-                    props.onTaskSubViewChange?.('kanban');
-                    props.onTabChange('kanban');
-                  }}
-                  style={{
-                    display: 'inline-flex',
-                    'align-items': 'center',
-                    gap: '4px',
-                    padding: '3px 8px',
-                    'font-size': '11px',
-                    'border-radius': '6px',
-                    background: activeSub() === 'kanban' ? 'var(--accent, #6366f1)' : 'transparent',
-                    color: activeSub() === 'kanban' ? '#ffffff' : 'var(--text-muted)',
-                  }}
-                  title="Widok tablicy Kanban"
-                >
-                  <Kanban size={12} />
-                  <span>Tablica</span>
-                </button>
+          <div class="tab-view-switcher">
+            <button
+              type="button"
+              classList={{ 'tab-sub-btn': true, active: activeSub() === 'kanban' }}
+              onClick={() => {
+                props.onTaskSubViewChange?.('kanban');
+                props.onTabChange('kanban');
+              }}
+              title={`Widok tablicy Kanban (${getShortcutKey('nav_kanban') || 'Alt+1'})`}
+            >
+              <Kanban size={12} />
+              <span>Tablica</span>
+            </button>
 
-                <button
-                  class={`tab-sub-btn ${activeSub() === 'table' ? 'active' : ''}`}
-                  onClick={() => {
-                    props.onTaskSubViewChange?.('table');
-                    props.onTabChange('table');
-                  }}
-                  style={{
-                    display: 'inline-flex',
-                    'align-items': 'center',
-                    gap: '4px',
-                    padding: '3px 8px',
-                    'font-size': '11px',
-                    'border-radius': '6px',
-                    background: activeSub() === 'table' ? 'var(--accent, #6366f1)' : 'transparent',
-                    color: activeSub() === 'table' ? '#ffffff' : 'var(--text-muted)',
-                  }}
-                  title="Widok tabeli zadań"
-                >
-                  <Table2 size={12} />
-                  <span>Tabela</span>
-                </button>
+            <button
+              type="button"
+              classList={{ 'tab-sub-btn': true, active: activeSub() === 'table' }}
+              onClick={() => {
+                props.onTaskSubViewChange?.('table');
+                props.onTabChange('table');
+              }}
+              title={`Widok tabeli zadań (${getShortcutKey('nav_table') || 'Alt+6'})`}
+            >
+              <Table2 size={12} />
+              <span>Tabela</span>
+            </button>
 
-                <button
-                  class={`tab-sub-btn ${activeSub() === 'timeline' ? 'active' : ''}`}
-                  onClick={() => {
-                    props.onTaskSubViewChange?.('timeline');
-                    props.onTabChange('timeline');
-                  }}
-                  style={{
-                    display: 'inline-flex',
-                    'align-items': 'center',
-                    gap: '4px',
-                    padding: '3px 8px',
-                    'font-size': '11px',
-                    'border-radius': '6px',
-                    background: activeSub() === 'timeline' ? 'var(--accent, #6366f1)' : 'transparent',
-                    color: activeSub() === 'timeline' ? '#ffffff' : 'var(--text-muted)',
-                  }}
-                  title="Widok terminarza / osi czasu"
-                >
-                  <CalendarDays size={12} />
-                  <span>Terminarz</span>
-                </button>
-              </div>
-            );
-          })()}
+            <button
+              type="button"
+              classList={{ 'tab-sub-btn': true, active: activeSub() === 'timeline' }}
+              onClick={() => {
+                props.onTaskSubViewChange?.('timeline');
+                props.onTabChange('timeline');
+              }}
+              title="Widok terminarza / osi czasu"
+            >
+              <CalendarDays size={12} />
+              <span>Terminarz</span>
+            </button>
+          </div>
         </Show>
       </div>
 
       {/* Prawa strona TabBar: Vault & Git, Przełącznik Lore, Przewodnik NVT, Ustawienia */}
       <div class="tab-bar-actions">
         <Show when={props.activeProject?.project_dir}>
-          <div style={{
-            display: 'flex',
-            'align-items': 'center',
-            gap: '3px',
-            'margin-right': '6px',
-            background: 'rgba(255, 255, 255, 0.04)',
-            padding: '2px 4px',
-            'border-radius': '6px',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-          }}>
+          <div class="tab-utility-group">
             <button
-              class="tab-btn"
-              style={{
-                padding: '4px 8px',
-                'font-size': '11px',
-                display: 'inline-flex',
-                'align-items': 'center',
-                gap: '5px',
-                color: isSyncing() ? 'var(--accent, #6366f1)' : 'var(--text-main, #ffffff)',
-              }}
+              type="button"
+              classList={{ 'tab-sub-btn': true, active: isSyncing() }}
               onClick={handleSyncVault}
               disabled={isSyncing()}
               title="Synchronizuj pliki projektu z folderem na dysku (dwukierunkowo)"
@@ -243,8 +217,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
             </button>
 
             <button
-              class="tab-btn"
-              style={{ padding: '4px 6px', 'font-size': '11px', display: 'inline-flex', 'align-items': 'center' }}
+              type="button"
+              class="tab-sub-btn"
               onClick={handleOpenExplorer}
               title="Otwórz folder projektu w Eksploratorze Windows"
             >
@@ -252,8 +226,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
             </button>
 
             <button
-              class="tab-btn"
-              style={{ padding: '4px 6px', 'font-size': '11px', display: 'inline-flex', 'align-items': 'center' }}
+              type="button"
+              class="tab-sub-btn"
               onClick={handleOpenGitHub}
               title="Otwórz repozytorium w GitHub Desktop"
             >
@@ -263,17 +237,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
         </Show>
 
         <button
-          class="tab-btn"
-          style={{
-            padding: '4px 8px',
-            'font-size': '11px',
-            opacity: showLore() ? 1 : 0.6,
-            display: 'inline-flex',
-            'align-items': 'center',
-            gap: '4px',
-            border: '1px solid var(--border-subtle, rgba(255, 255, 255, 0.08))',
-            'border-radius': '6px',
-          }}
+          type="button"
+          classList={{ 'tab-sub-btn': true, active: showLore() }}
           onClick={toggleLore}
           title={showLore() ? 'Ukryj podtytuły Lore w zakładkach' : 'Pokaż podtytuły Lore w zakładkach'}
         >
@@ -282,19 +247,19 @@ export const TabBar: Component<TabBarProps> = (props) => {
 
         <Show when={props.onNewProject}>
           <button
+            type="button"
             class="tab-btn"
-            style={{ padding: '4px 10px', 'font-size': '12px', opacity: 0.9, display: 'inline-flex', 'align-items': 'center', gap: '5px' }}
             onClick={() => props.onNewProject && props.onNewProject()}
-            title="Utwórz nowy projekt (Ctrl+N)"
+            title={`Utwórz nowy projekt (${getShortcutKey('new_project') || 'Ctrl+N'})`}
           >
-            <FolderPlus size={14} color="var(--accent, #6366f1)" />
+            <FolderPlus size={14} color="var(--accent)" />
             <span class="tab-utility-label">Nowy Projekt</span>
           </button>
         </Show>
 
         <button
+          type="button"
           class="tab-btn"
-          style={{ padding: '4px 10px', 'font-size': '12px', opacity: 0.85, display: 'inline-flex', 'align-items': 'center', gap: '6px' }}
           onClick={() => props.onOpenNvtGuide && props.onOpenNvtGuide()}
           title="Przewodnik & Poligon NovumText (.nvt)"
         >
@@ -303,10 +268,10 @@ export const TabBar: Component<TabBarProps> = (props) => {
         </button>
 
         <button
+          type="button"
           class="tab-btn"
-          style={{ padding: '4px 10px', 'font-size': '12px', opacity: 0.85, display: 'inline-flex', 'align-items': 'center', gap: '6px' }}
           onClick={() => props.onOpenSettings && props.onOpenSettings()}
-          title="Ustawienia aplikacji (Ctrl+,)"
+          title={`Ustawienia aplikacji (${getShortcutKey('open_settings') || 'Ctrl+,'})`}
         >
           <Settings size={14} />
           <span class="tab-utility-label">Ustawienia</span>
