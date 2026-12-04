@@ -15,6 +15,9 @@ import {
   FolderInput,
   BookOpen,
   ImagePlus,
+  PanelLeftClose,
+  PanelLeftOpen,
+  X,
 } from 'lucide-solid';
 import { NoteSplitView } from './NoteSplitView';
 import { NovenLiteModal } from '../novenlite/NovenLiteModal';
@@ -29,6 +32,8 @@ interface NotesDashboardProps {
   onSelectNote?: (id: string | null) => void;
 }
 
+const STORAGE_SIDEBAR_COLLAPSED_KEY = 'noven_notes_sidebar_collapsed';
+
 export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
   const [activeNoteId, setActiveNoteId] = createSignal<string | null>(props.selectedNoteId || null);
   const [noteList, setNoteList] = createSignal<Note[]>([]);
@@ -42,6 +47,11 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
     'Architektura': true,
   });
 
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = createSignal<boolean>(
+    typeof localStorage !== 'undefined' && localStorage.getItem(STORAGE_SIDEBAR_COLLAPSED_KEY) === 'true'
+  );
+  const [isZenActive, setIsZenActive] = createSignal(false);
+
   // Tworzenie nowego folderu inline
   const [isCreatingFolder, setIsCreatingFolder] = createSignal(false);
   const [newFolderName, setNewFolderName] = createSignal('');
@@ -53,6 +63,16 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
   // Noven Lite Reader Modal
   const [isNovenLiteOpen, setIsNovenLiteOpen] = createSignal(false);
 
+  const toggleSidebar = () => {
+    const next = !isSidebarCollapsed();
+    setIsSidebarCollapsed(next);
+    try {
+      localStorage.setItem(STORAGE_SIDEBAR_COLLAPSED_KEY, String(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   // Synchronizacja przy przekazaniu wybranego ID z grafu
   createEffect(() => {
     const sel = props.selectedNoteId;
@@ -61,9 +81,11 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
     }
   });
 
-  const loadNotes = async () => {
+  const loadNotes = async (silent = false) => {
     if (!props.projectId) return;
-    setIsLoading(true);
+    if (!silent) {
+      setIsLoading(true);
+    }
     try {
       const data = await invoke<Note[]>('list_notes', { projectId: props.projectId });
       const list = data || [];
@@ -84,15 +106,19 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
       }
     } catch (e) {
       console.error('Błąd pobierania notatek:', e);
-      setNoteList([]);
+      if (!silent) {
+        setNoteList([]);
+      }
     } finally {
-      setIsLoading(false);
+      if (!silent) {
+        setIsLoading(false);
+      }
     }
   };
 
   createEffect(() => {
     if (props.projectId) {
-      loadNotes();
+      loadNotes(false);
     }
   });
 
@@ -102,19 +128,28 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
 
     listen<any>('note-created', (e) => {
       if (e.payload?.project_id === props.projectId) {
-        loadNotes();
+        loadNotes(true);
       }
     }).then((u) => { unlistenCreated = u; }).catch(() => {});
 
     listen<any>('note-updated', (e) => {
-      if (e.payload?.project_id === props.projectId) {
-        loadNotes();
+      if (!e.payload?.project_id || e.payload?.project_id === props.projectId) {
+        loadNotes(true);
       }
     }).then((u) => { unlistenUpdated = u; }).catch(() => {});
+
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
+        e.preventDefault();
+        toggleSidebar();
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
 
     onCleanup(() => {
       unlistenCreated?.();
       unlistenUpdated?.();
+      window.removeEventListener('keydown', handleGlobalKeyDown);
     });
   });
 
@@ -243,7 +278,7 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
           createNote: true,
         });
         toastStore.success(`Dodano grafikę "${file.name}" do folderu "${folderName || 'Główne'}"`);
-        await loadNotes();
+        await loadNotes(true);
         if (res.note_id) {
           setActiveNoteId(res.note_id);
           props.onSelectNote?.(res.note_id);
@@ -343,7 +378,7 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
       props.onSelectNote?.(found.id);
       if (headingSlug) {
         setTimeout(() => {
-          const headingEl = document.querySelector(`#heading-${headingSlug}`);
+          const headingEl = document.querySelector(`#heading-${CSS.escape(headingSlug)}`);
           if (headingEl) {
             headingEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
             headingEl.classList.add('nvt-heading-highlight');
@@ -359,13 +394,14 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
   const activeNote = createMemo(() => noteList().find((n) => n.id === activeNoteId()));
 
   return (
-    <div style="display: flex; height: 100%; width: 100%; overflow: hidden; background-color: var(--bg-primary, #0c0c10);">
+    <div class="notes-dashboard-root">
       {/* ================= LEWA KOLUMNA: DRZEWO FOLDERÓW ================= */}
-      <aside class="notes-tree-sidebar">
+      <aside class="notes-tree-sidebar" classList={{ 'is-collapsed': isSidebarCollapsed() || isZenActive() }}>
         {/* Pasek Narzędzi Drzewa */}
         <div class="notes-tree-header">
           <div class="notes-tree-btn-row">
             <button
+              type="button"
               class="notes-tree-add-btn"
               onClick={() => handleCreateNoteInFolder('')}
               title="Utwórz nową notatkę"
@@ -375,20 +411,32 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
             </button>
 
             <button
+              type="button"
               class="notes-tree-folder-btn"
               onClick={() => setIsCreatingFolder(!isCreatingFolder())}
               title="Utwórz nowy folder"
             >
-              <FolderPlus size={14} color="#f59e0b" />
+              <FolderPlus size={14} style={{ color: 'var(--warning)' }} />
               <span>Folder</span>
             </button>
 
             <button
+              type="button"
               class="notes-tree-folder-btn"
               onClick={() => setIsNovenLiteOpen(true)}
               title="Otwórz czytnik Noven Lite"
             >
-              <BookOpen size={14} color="#6366f1" />
+              <BookOpen size={14} style={{ color: 'var(--accent)' }} />
+            </button>
+
+            <button
+              type="button"
+              class="notes-tree-folder-btn"
+              onClick={toggleSidebar}
+              title="Zwiń panel notatek (Ctrl+\)"
+              aria-label="Zwiń panel notatek"
+            >
+              <PanelLeftClose size={14} />
             </button>
           </div>
 
@@ -410,14 +458,16 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
               <div style={{ display: 'flex', 'justify-content': 'flex-end', gap: '6px' }}>
                 <button
                   type="button"
-                  style="font-size: 10px; background: transparent; border: none; color: #94a3b8; cursor: pointer;"
+                  class="btn btn-ghost btn-sm"
+                  style={{ 'font-size': '11px', padding: '2px 8px' }}
                   onClick={() => setIsCreatingFolder(false)}
                 >
                   Anuluj
                 </button>
                 <button
                   type="button"
-                  style="font-size: 10px; background: #6366f1; border: none; border-radius: 4px; padding: 2px 8px; color: #fff; cursor: pointer; font-weight: 600;"
+                  class="btn btn-primary btn-sm"
+                  style={{ 'font-size': '11px', padding: '2px 10px' }}
                   onClick={handleCreateFolder}
                 >
                   Dodaj
@@ -436,19 +486,30 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
               value={searchQuery()}
               onInput={(e) => setSearchQuery(e.currentTarget.value)}
             />
+            <Show when={searchQuery()}>
+              <button
+                type="button"
+                class="notes-tree-search-clear"
+                onClick={() => setSearchQuery('')}
+                title="Wyczyść wyszukiwanie"
+                aria-label="Wyczyść wyszukiwanie"
+              >
+                <X size={12} />
+              </button>
+            </Show>
           </div>
         </div>
 
         {/* Lista Drzewa Folderów */}
         <div class="notes-tree-scroll">
           <Show when={isLoading()}>
-            <div style="padding: 20px; color: #94a3b8; font-size: 12px; text-align: center;">
+            <div class="notes-tree-state-msg">
               Ładowanie drzewa notatek...
             </div>
           </Show>
 
           <Show when={!isLoading() && noteList().length === 0}>
-            <div style="padding: 24px 16px; color: #64748b; font-size: 12px; text-align: center;">
+            <div class="notes-tree-state-msg">
               Brak notatek w tym projekcie.<br />Kliknij "Nowa Notatka", aby rozpocząć.
             </div>
           </Show>
@@ -473,15 +534,15 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
                     <div class="tree-folder-left">
                       <Show
                         when={isExpanded()}
-                        fallback={<ChevronRight size={13} color="#64748b" />}
+                        fallback={<ChevronRight size={13} style={{ color: 'var(--text-muted)', 'flex-shrink': 0 }} />}
                       >
-                        <ChevronDown size={13} color="#64748b" />
+                        <ChevronDown size={13} style={{ color: 'var(--text-muted)', 'flex-shrink': 0 }} />
                       </Show>
                       <Show
                         when={isExpanded()}
-                        fallback={<Folder size={14} color="#f59e0b" />}
+                        fallback={<Folder size={14} style={{ color: 'var(--warning)', 'flex-shrink': 0 }} />}
                       >
-                        <FolderOpen size={14} color="#f59e0b" />
+                        <FolderOpen size={14} style={{ color: 'var(--warning)', 'flex-shrink': 0 }} />
                       </Show>
                       <span class="tree-folder-name">{folderName}</span>
                       <span class="tree-folder-badge">{notesInFolder().length}</span>
@@ -494,9 +555,9 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
                       <label
                         class="tree-folder-action-btn"
                         title={`Prześlij grafikę do folderu ${folderName}`}
-                        style={{ cursor: 'pointer', display: 'inline-flex', 'align-items': 'center' }}
+                        style={{ cursor: 'pointer' }}
                       >
-                        <ImagePlus size={12} color="#38bdf8" />
+                        <ImagePlus size={12} style={{ color: 'var(--info)' }} />
                         <input
                           type="file"
                           accept="image/*"
@@ -511,6 +572,7 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
                         />
                       </label>
                       <button
+                        type="button"
                         class="tree-folder-action-btn"
                         title={`Dodaj notatkę do folderu ${folderName}`}
                         onClick={() => handleCreateNoteInFolder(folderName)}
@@ -534,7 +596,7 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
                           }}
                         >
                           <div class="tree-note-left">
-                            <FileText size={13} color="#38bdf8" style={{ 'flex-shrink': 0 }} />
+                            <FileText size={13} style={{ color: 'var(--info)', 'flex-shrink': 0 }} />
                             <span class="tree-note-title">{note.title}</span>
                           </div>
 
@@ -544,21 +606,23 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
                           >
                             {/* Przenieś */}
                             <button
+                              type="button"
                               class="tree-note-action-btn"
                               title="Przenieś do innego folderu"
                               onClick={() =>
                                 setMovingNoteId(movingNoteId() === note.id ? null : note.id)
                               }
                             >
-                              <FolderInput size={11} />
+                              <FolderInput size={12} />
                             </button>
                             {/* Usuń */}
                             <button
-                              class="tree-note-action-btn"
+                              type="button"
+                              class="tree-note-action-btn is-danger"
                               title="Usuń notatkę"
                               onClick={() => handleDeleteNote(note.id, note.title)}
                             >
-                              <Trash2 size={11} />
+                              <Trash2 size={12} />
                             </button>
                           </div>
                         </div>
@@ -590,12 +654,12 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
                     <div class="tree-folder-left">
                       <Show
                         when={isRootExpanded()}
-                        fallback={<ChevronRight size={13} color="#64748b" />}
+                        fallback={<ChevronRight size={13} style={{ color: 'var(--text-muted)', 'flex-shrink': 0 }} />}
                       >
-                        <ChevronDown size={13} color="#64748b" />
+                        <ChevronDown size={13} style={{ color: 'var(--text-muted)', 'flex-shrink': 0 }} />
                       </Show>
-                      <Folder size={14} color="#94a3b8" />
-                      <span class="tree-folder-name" style={{ color: '#94a3b8' }}>
+                      <Folder size={14} style={{ color: 'var(--text-muted)', 'flex-shrink': 0 }} />
+                      <span class="tree-folder-name is-root">
                         Główne (Bez folderu)
                       </span>
                       <span class="tree-folder-badge">{rootNotes().length}</span>
@@ -608,9 +672,9 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
                       <label
                         class="tree-folder-action-btn"
                         title="Prześlij grafikę do folderu głównego"
-                        style={{ cursor: 'pointer', display: 'inline-flex', 'align-items': 'center' }}
+                        style={{ cursor: 'pointer' }}
                       >
-                        <ImagePlus size={12} color="#38bdf8" />
+                        <ImagePlus size={12} style={{ color: 'var(--info)' }} />
                         <input
                           type="file"
                           accept="image/*"
@@ -625,6 +689,7 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
                         />
                       </label>
                       <button
+                        type="button"
                         class="tree-folder-action-btn"
                         title="Dodaj notatkę główną"
                         onClick={() => handleCreateNoteInFolder('')}
@@ -647,7 +712,7 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
                           }}
                         >
                           <div class="tree-note-left">
-                            <FileText size={13} color="#a5b4fc" style={{ 'flex-shrink': 0 }} />
+                            <FileText size={13} style={{ color: 'var(--accent)', 'flex-shrink': 0 }} />
                             <span class="tree-note-title">{note.title}</span>
                           </div>
 
@@ -656,20 +721,22 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
                             onClick={(e) => e.stopPropagation()}
                           >
                             <button
+                              type="button"
                               class="tree-note-action-btn"
                               title="Przenieś do folderu"
                               onClick={() =>
                                 setMovingNoteId(movingNoteId() === note.id ? null : note.id)
                               }
                             >
-                              <FolderInput size={11} />
+                              <FolderInput size={12} />
                             </button>
                             <button
-                              class="tree-note-action-btn"
+                              type="button"
+                              class="tree-note-action-btn is-danger"
                               title="Usuń notatkę"
                               onClick={() => handleDeleteNote(note.id, note.title)}
                             >
-                              <Trash2 size={11} />
+                              <Trash2 size={12} />
                             </button>
                           </div>
                         </div>
@@ -684,29 +751,13 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
 
         {/* Popover Przenoszenia Folderu */}
         <Show when={movingNoteId()}>
-          <div
-            style={{
-              padding: '10px 14px',
-              background: '#181824',
-              'border-top': '1px solid rgba(255,255,255,0.1)',
-              display: 'flex',
-              'flex-direction': 'column',
-              gap: '6px',
-            }}
-          >
-            <div style={{ 'font-size': '11px', 'font-weight': 600, color: '#f1f5f9' }}>
+          <div class="notes-move-popover">
+            <div class="notes-move-popover-title">
               Wybierz folder docelowy:
             </div>
             <select
+              class="form-select form-select-sm"
               value={noteList().find((n) => n.id === movingNoteId())?.folder || ''}
-              style={{
-                background: '#0d0d12',
-                border: '1px solid rgba(255,255,255,0.12)',
-                'border-radius': '6px',
-                color: '#fff',
-                padding: '4px 8px',
-                'font-size': '11px',
-              }}
               onChange={(e) => handleMoveNote(movingNoteId()!, e.currentTarget.value)}
             >
               <option value="">(Brak folderu - Główny)</option>
@@ -714,14 +765,8 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
             </select>
             <button
               type="button"
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: '#94a3b8',
-                'font-size': '10px',
-                cursor: 'pointer',
-                'text-align': 'right',
-              }}
+              class="btn btn-ghost btn-sm"
+              style={{ 'align-self': 'flex-end', 'font-size': '11px' }}
               onClick={() => setMovingNoteId(null)}
             >
               Anuluj
@@ -731,21 +776,30 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
       </aside>
 
       {/* ================= PRAWA KOLUMNA: EDYTOR NOTATKI ================= */}
-      <main style="flex: 1; height: 100%; min-width: 0; overflow: hidden; background-color: var(--bg-color, #09090d); display: flex; flex-direction: column;">
+      <main class="notes-main-pane">
         <Show
           when={activeNoteId()}
           fallback={
-            <div style="display: flex; height: 100%; flex-direction: column; align-items: center; justify-content: center; color: var(--text-secondary, #94a3b8); gap: 12px;">
-              <FileText size={40} color="#334155" />
+            <div class="notes-empty-state">
+              <FileText size={40} style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
               <div>Wybierz notatkę z drzewa po lewej stronie lub utwórz nową</div>
+              <Show when={isSidebarCollapsed()}>
+                <button type="button" class="btn btn-secondary btn-sm" onClick={toggleSidebar}>
+                  <PanelLeftOpen size={14} />
+                  <span>Pokaż drzewo notatek (Ctrl+\)</span>
+                </button>
+              </Show>
             </div>
           }
         >
           <NoteSplitView
             noteId={activeNoteId()!}
             projectId={props.projectId}
-            onSave={loadNotes}
+            onSave={() => loadNotes(true)}
             onNavigateNote={handleNavigateNote}
+            isSidebarCollapsed={isSidebarCollapsed()}
+            onToggleSidebar={toggleSidebar}
+            onZenChange={setIsZenActive}
           />
         </Show>
       </main>
