@@ -4,6 +4,35 @@ Wszystkie istotne zmiany w projekcie **Noven** są dokumentowane tutaj według k
 
 ---
 
+## [0.9.2-beta.1] — 2026-12-04 (Open Beta — UI/UX & Ergonomia)
+
+### Dodano
+- **Adaptacyjny Plan Tygodniowy i Kalendarz (`WeeklyPlannerView`, `DailyCockpit`, `CalendarEventsView`, `ProjectCalendarView`, `calendarLayout.ts`):**
+  - Regulowany zoom osi czasu (`Kompaktowy 44px`, `Standard 68px`, `Rozszerzony 104px`, `Fokus 140px` + przyciski `-`/`+`), przełącznik zakresu dni (**1 dzień / 3 dni / Pn–Pt / 7 dni / Kartki**) oraz klikanie nagłówka dnia otwierające widok 1-dniowy.
+  - **Rozwijanie pojedynczych godzin:** kliknięcie etykiety godziny (`.timetable-time-label`) rozszerza wybrany wiersz godziny z podziałką co `15 min`, ułatwiając odczyt nakładających się zdarzeń i precyzyjne dodawanie wydarzeń co `15/30 min`.
+  - Bezpośrednia manipulacja: przeciąganie (D&D) i zmiana czasu trwania (resize) wydarzeń na siatce, upuszczanie zadań na konkretną godzinę (*time-blocking*), autoprzesuwanie do bieżącej godziny oraz wskaźnik `HH:MM`.
+  - Persystencja preferencji widoków w `localStorage`, spójne filtry (projekt, typy wydarzeń, ukończone, deadline'y), zwijane sekcje `upcoming_events` i `urgent_tasks` w *Mój Dzień*, a także zadania oraz przełącznik **Kropki / Etykiety** w kalendarzu miesięcznym.
+- **Nowoczesne Grafy Wiedzy (`GraphCanvas`, `GraphControls`, `GraphView`, `MiniGraphWidget`):**
+  - Prawy szklany **Inspektor Węzła** (pojedyncze kliknięcie = podgląd metadanych i sąsiadów, dwuklik = otwarcie notatki), podświetlanie sąsiedztwa 1-hop, przypinanie węzłów (`fx`/`fy`), dolny pasek kamery (*Zoom-to-Fit*, `-`/`+`, `%`, *Pauza fizyki*), skróty klawiszowe i skok wyszukiwania (`Enter`).
+  - Nowe filtry (nagłówki, węzły izolowane, głębokość 1/2-hop, projekty), siatka tła, krzywe łuki dla linków dwukierunkowych, groty kierunkowe, przezroczystość zależna od `last_modified` oraz etykiety bez kolizji.
+- **Edytor Notatek `.nvt` — Narzędzia Power-User (`NoteSplitView`, `NotesDashboard`, `editorUtils.ts`):**
+  - Zwijany panel drzewa folderów (`Ctrl+\`), **Tryb Skupienia (Zen)**, zapamiętywane proporcje podziału i tryb widoku, pogrupowany kompaktowy pasek narzędzi oraz realny pomiar czasu parsowania (`ms`).
+  - Wewnętrzny stos **Undo/Redo (`Ctrl+Z` / `Ctrl+Y`)**, pasek **Szukaj/Zamień (`Ctrl+F` / `Ctrl+H`)**, opcjonalny **Scroll Sync**, zachowanie stanu otwartych bloków `<details>` oraz zwijany panel **Backlinków (odwołań przychodzących)**.
+- **Ujednolicenie Design Systemu i Ergonomia Globalna (`global.css`, `themeManager.ts`, `CommandPalette`, `toastStore`, `bentoStore`, `Sidebar`):**
+  - Kompletne tokeny motywów `Dark`, `Light` i `Midnight` dla wszystkich modułów, ujednolicona paleta priorytetów (`--prio-*`), aktywne ustawienia `font_size_base`, `animations_enabled`, `start_with_last_project`, `kanban.card_size` i `kanban.show_description`.
+  - Globalne wyszukiwanie zadań i notatek w `CommandPalette` z nagłówkami grup i otwieraniem `TaskModal`, akcje systemowe, toasty z przyciskiem **„Cofnij”**, globalny przycisk `+ Atom` w Sidebarze oraz responsywny domyślny układ Bento pod okno `1200×800`.
+
+### Naprawiono
+- **Krytyczny błąd tasków w Widoku Tygodniowym i Mini-Kanbanie:** oddzielono dedykowany checkbox ukończenia od kliknięcia karty zadania (które teraz otwiera `TaskModal` zamiast przypadkowo kończyć zadanie) oraz dodano 2-liniowe zawijanie i rozwijaną sekcję *Zadania dnia* + przycisk `+ Zadanie` na wybrany dzień.
+- **Wydajność i motywy `GraphCanvas`:** wyeliminowano skanowanie `O(E × N)` w pętli `draw()`, wdrożono renderowanie *on-demand* (zatrzymanie RAF w bezruchu), dodano `ResizeObserver` (HiDPI) oraz dynamiczny odczyt kolorów motywu.
+- **Bezpieczeństwo danych i układ Edytora `.nvt`:** zamieniono `calc(100% - 95px)` na `flex: 1; min-height: 0;`, usunięto migotanie drzewa po autozapisie, zabezpieczono klikanie checkboxów w podglądzie przed nadpisaniem niezapisanych zmian, naprawiono Outline dla `@id{...}` oraz ujednolicono wszystkie modale notatek (`ChartBuilderModal`, `CustomBoxModal`, `InsertImageModal`, `CustomSlashCommandsModal`, `NvtGuideModal`).
+- **Kaskada CSS & Integracja GitHub:** usunięto nadpisywanie `forms.css` przez `modal.css`, naprawiono przycisk **Zmień token** i wyłączanie auto-logowania `gh` CLI w `GitHubProjectModal`, a także wydzielono `mcp-server/schema.js` naprawiając import w Vitest/Vite 8.
+
+### Podgląd wizualny (Screenshoty)
+> Miejsce na zrzuty ekranu przed publikacją wydania: [`docs/screenshots/v0.9.2/`](docs/screenshots/v0.9.2/README.md).
+
+---
+
 ## [0.9.0-beta.1] — 2026-11-21 (Open Beta)
 
 ### Dodano
