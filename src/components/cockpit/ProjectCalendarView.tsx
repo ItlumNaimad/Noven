@@ -13,12 +13,14 @@ import {
 import { WeeklyPlannerView } from './WeeklyPlannerView';
 import { CalendarEventsView } from './CalendarEventsView';
 import { CreateEventModal } from './CreateEventModal';
+import { TaskModal } from '../kanban/TaskModal';
+import { QuickTaskModal } from '../kanban/QuickTaskModal';
 import { cockpitService } from '../../services/cockpitService';
 import { toastStore } from '../../services/toastStore';
-import { getMondayOfWeek, shiftDateDays } from '../../utils/calendarLayout';
+import { getMondayOfWeek, minutesToHHMM, shiftDateDays, splitDateTime } from '../../utils/calendarLayout';
 import { invoke } from '@tauri-apps/api/core';
 import type { CalendarEvent, CockpitProjectSummary, DaySchedule } from '../../types/cockpit';
-import type { Project } from '../../types/kanban';
+import type { KanbanColumn, Project, Task } from '../../types/kanban';
 import '../../styles/cockpit.css';
 
 interface SprintSummary {
@@ -36,12 +38,37 @@ interface ProjectCalendarViewProps {
   onProjectsChange?: () => void;
 }
 
+const STORAGE_PREFIX = 'noven.cockpit.projectCalendar.';
+
+function readPref<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(STORAGE_PREFIX + key);
+    if (raw === null) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writePref<T>(key: string, value: T): void {
+  try {
+    localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const ProjectCalendarView: Component<ProjectCalendarViewProps> = (props) => {
-  const [subView, setSubView] = createSignal<'week' | 'month'>('week');
-  const [includeGlobal, setIncludeGlobal] = createSignal(false);
+  const [subView, setSubView] = createSignal<'week' | 'month'>(
+    readPref<'week' | 'month'>('subView', 'week')
+  );
+  const [includeGlobal, setIncludeGlobal] = createSignal<boolean>(
+    readPref<boolean>('includeGlobal', false)
+  );
   const [weekStart, setWeekStart] = createSignal<string>(getMondayOfWeek());
   const [weekSchedule, setWeekSchedule] = createSignal<DaySchedule[]>([]);
   const [events, setEvents] = createSignal<CalendarEvent[]>([]);
+  const [projectTasks, setProjectTasks] = createSignal<Task[]>([]);
   const [projectSummaries, setProjectSummaries] = createSignal<CockpitProjectSummary[]>([]);
   const [sprints, setSprints] = createSignal<SprintSummary[]>([]);
   const [isLoading, setIsLoading] = createSignal(false);
@@ -51,6 +78,15 @@ export const ProjectCalendarView: Component<ProjectCalendarViewProps> = (props) 
   const [modalDefaultTime, setModalDefaultTime] = createSignal<string | undefined>();
   const [editingEvent, setEditingEvent] = createSignal<CalendarEvent | null>(null);
 
+  const [inspectedTask, setInspectedTask] = createSignal<Task | null>(null);
+  const [, setInspectedTaskColumns] = createSignal<KanbanColumn[]>([]);
+
+  const [isQuickTaskOpen, setIsQuickTaskOpen] = createSignal(false);
+  const [quickTaskScheduledDate, setQuickTaskScheduledDate] = createSignal<string | undefined>();
+
+  createEffect(() => writePref('subView', subView()));
+  createEffect(() => writePref('includeGlobal', includeGlobal()));
+
   const loadData = async () => {
     const pid = props.projectId;
     if (!pid) return;
@@ -58,14 +94,14 @@ export const ProjectCalendarView: Component<ProjectCalendarViewProps> = (props) 
     try {
       const ws = weekStart();
       const showGlobal = includeGlobal();
-      const [weekData, eventsList, cockpit, projectSprints] = await Promise.all([
+      const [weekData, eventsList, cockpit, projectSprints, tasksList] = await Promise.all([
         cockpitService.getWeekSchedule(ws, showGlobal ? undefined : pid),
         cockpitService.listCalendarEvents(undefined, undefined, showGlobal ? undefined : pid),
         cockpitService.getCockpitData(),
         invoke<SprintSummary[]>('list_sprints', { projectId: pid }).catch(() => []),
+        invoke<Task[]>('list_tasks', { projectId: pid }).catch(() => [] as Task[]),
       ]);
 
-      // Jeśli włączone globalne wydarzenia w projekcie, filtrujemy obce projekty (zostają tego projektu + ogólne)
       const filteredEvents = showGlobal
         ? eventsList.filter((e) => !e.project_id || e.project_id === pid)
         : eventsList;
@@ -79,6 +115,7 @@ export const ProjectCalendarView: Component<ProjectCalendarViewProps> = (props) 
 
       setWeekSchedule(filteredWeek);
       setEvents(filteredEvents);
+      setProjectTasks(tasksList || []);
       setProjectSummaries(cockpit.projects);
       setSprints(projectSprints || []);
     } catch (e: any) {
@@ -125,6 +162,32 @@ export const ProjectCalendarView: Component<ProjectCalendarViewProps> = (props) 
     setWeekStart(next);
   };
 
+  const openInspectTask = async (task: Task) => {
+    setInspectedTask(task);
+    const pid = task.project_id || props.projectId;
+    if (pid) {
+      try {
+        const cols = await invoke<KanbanColumn[]>('list_columns', { projectId: pid });
+        setInspectedTaskColumns(cols || []);
+      } catch {
+        setInspectedTaskColumns([]);
+      }
+    } else {
+      setInspectedTaskColumns([]);
+    }
+  };
+
+  const handleSaveInspectedTask = async (updatedTask: Task) => {
+    try {
+      await invoke('update_task', { task: updatedTask });
+      setInspectedTask(null);
+      toastStore.success('Zaktualizowano zadanie');
+      loadData();
+    } catch (e: any) {
+      toastStore.error(`Błąd zapisu zadania: ${e}`);
+    }
+  };
+
   const handleToggleComplete = async (taskId: string) => {
     try {
       await cockpitService.quickCompleteTask(taskId);
@@ -145,6 +208,33 @@ export const ProjectCalendarView: Component<ProjectCalendarViewProps> = (props) 
     }
   };
 
+  const handleTimeBlockTask = async (task: Task, date: string, startTime: string) => {
+    try {
+      await cockpitService.scheduleTask(task.id, date);
+      const parsed = splitDateTime(`${date}T${startTime}`);
+      const startMin = parsed.minutes ?? 9 * 60;
+      const endMin = Math.min(23 * 60 + 59, startMin + 60);
+      const endTime = minutesToHHMM(endMin);
+
+      await cockpitService.createCalendarEvent({
+        title: task.title,
+        description: task.description || '',
+        event_date: `${date}T${startTime}`,
+        end_date: `${date}T${endTime}`,
+        event_type: 'event',
+        project_id: task.project_id || props.projectId,
+        color: props.project?.color || '#6366f1',
+        all_day: false,
+        location: '',
+      });
+
+      toastStore.success(`Zaplanowano „${task.title}” na ${date} (${startTime}–${endTime})`);
+      loadData();
+    } catch (e: any) {
+      toastStore.error(`Błąd planowania bloku czasu: ${e}`);
+    }
+  };
+
   const handleSaveEvent = async (eventPayload: Partial<CalendarEvent>) => {
     try {
       if (eventPayload.id) {
@@ -161,6 +251,16 @@ export const ProjectCalendarView: Component<ProjectCalendarViewProps> = (props) 
       loadData();
     } catch (e: any) {
       toastStore.error(`Błąd zapisu wydarzenia: ${e}`);
+    }
+  };
+
+  const handleUpdateEvent = async (ev: CalendarEvent) => {
+    try {
+      await cockpitService.updateCalendarEvent(ev);
+      toastStore.success('Zaktualizowano termin wydarzenia');
+      loadData();
+    } catch (e: any) {
+      toastStore.error(`Błąd aktualizacji wydarzenia: ${e}`);
     }
   };
 
@@ -213,6 +313,11 @@ export const ProjectCalendarView: Component<ProjectCalendarViewProps> = (props) 
     setIsEventModalOpen(true);
   };
 
+  const openQuickTaskForDate = (date?: string) => {
+    setQuickTaskScheduledDate(date);
+    setIsQuickTaskOpen(true);
+  };
+
   return (
     <div class="cockpit-container">
       <header class="cockpit-header">
@@ -231,17 +336,7 @@ export const ProjectCalendarView: Component<ProjectCalendarViewProps> = (props) 
         <div class="cockpit-header-actions" style={{ 'flex-wrap': 'wrap' }}>
           {/* Deadline projektu */}
           <label
-            style={{
-              display: 'inline-flex',
-              'align-items': 'center',
-              gap: '6px',
-              padding: '5px 10px',
-              'border-radius': '8px',
-              background: 'rgba(239, 68, 68, 0.08)',
-              border: '1px solid rgba(239, 68, 68, 0.25)',
-              'font-size': '12px',
-              color: '#fca5a5',
-            }}
+            class="project-deadline-picker"
             title="Twardy termin oddania projektu"
           >
             <Flag size={13} color="#ef4444" />
@@ -261,8 +356,8 @@ export const ProjectCalendarView: Component<ProjectCalendarViewProps> = (props) 
             class="cockpit-subtab-btn"
             classList={{ active: includeGlobal() }}
             style={{
-              border: '1px solid rgba(255,255,255,0.08)',
-              background: includeGlobal() ? 'rgba(56, 189, 248, 0.16)' : 'rgba(255,255,255,0.03)',
+              border: '1px solid var(--border-subtle)',
+              background: includeGlobal() ? 'var(--accent-subtle)' : 'var(--surface-subtle)',
             }}
             onClick={() => setIncludeGlobal((v) => !v)}
             title="Pokaż również wydarzenia ogólne (bez przypisanego projektu)"
@@ -324,21 +419,15 @@ export const ProjectCalendarView: Component<ProjectCalendarViewProps> = (props) 
       {/* Pasek Sprintów projektu jako punkty odniesienia */}
       <Show when={sprints().length > 0}>
         <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap' }}>
-          <span style={{ 'font-size': '11px', color: '#94a3b8', 'font-weight': '700', display: 'inline-flex', 'align-items': 'center', gap: '4px' }}>
+          <span style={{ 'font-size': '11px', color: 'var(--text-muted)', 'font-weight': '700', display: 'inline-flex', 'align-items': 'center', gap: '4px' }}>
             <Flame size={12} color="#f59e0b" />
             Sprinty projektu:
           </span>
           <For each={sprints().slice(0, 6)}>
             {(sp) => (
               <span
-                style={{
-                  'font-size': '11px',
-                  padding: '3px 8px',
-                  'border-radius': '6px',
-                  background: sp.is_active ? 'rgba(245, 158, 11, 0.16)' : 'rgba(255, 255, 255, 0.04)',
-                  border: sp.is_active ? '1px solid rgba(245, 158, 11, 0.4)' : '1px solid rgba(255, 255, 255, 0.08)',
-                  color: sp.is_active ? '#fcd34d' : '#cbd5e1',
-                }}
+                class="project-sprint-chip"
+                classList={{ 'is-active': sp.is_active }}
               >
                 {sp.name}: {sp.start_date} → {sp.end_date}
               </span>
@@ -352,20 +441,30 @@ export const ProjectCalendarView: Component<ProjectCalendarViewProps> = (props) 
           <WeeklyPlannerView
             weekSchedule={weekSchedule()}
             projects={scopedProjects()}
+            lockedProjectId={props.projectId}
             onToggleCompleteTask={handleToggleComplete}
             onPostponeTask={handleScheduleTask}
+            onInspectTask={openInspectTask}
+            onAddTaskForDay={(date) => openQuickTaskForDate(date)}
             onAddEventForDay={(date, time) => openNewEventModal(date, time)}
             onEditEvent={openEditEventModal}
+            onUpdateEvent={handleUpdateEvent}
+            onTimeBlockTask={handleTimeBlockTask}
             onNavigateWeek={handleNavigateWeek}
           />
         </Match>
         <Match when={subView() === 'month'}>
           <CalendarEventsView
             events={events()}
+            tasks={projectTasks()}
             projects={activeProjectsOnly()}
+            lockedProjectId={props.projectId}
             onAddEvent={(date) => openNewEventModal(date)}
+            onAddTask={(date) => openQuickTaskForDate(date)}
             onEditEvent={openEditEventModal}
             onDeleteEvent={handleDeleteEvent}
+            onInspectTask={openInspectTask}
+            onToggleCompleteTask={handleToggleComplete}
             onImportIcs={handleImportIcs}
           />
         </Match>
@@ -385,6 +484,25 @@ export const ProjectCalendarView: Component<ProjectCalendarViewProps> = (props) 
         onSave={handleSaveEvent}
         onDelete={handleDeleteEvent}
       />
+
+      <QuickTaskModal
+        isOpen={isQuickTaskOpen()}
+        projects={props.projects}
+        activeProjectId={props.projectId}
+        defaultScheduledDate={quickTaskScheduledDate()}
+        onClose={() => setIsQuickTaskOpen(false)}
+        onTaskCreated={loadData}
+      />
+
+      <Show when={inspectedTask()}>
+        {(task) => (
+          <TaskModal
+            task={task()}
+            onClose={() => setInspectedTask(null)}
+            onSave={handleSaveInspectedTask}
+          />
+        )}
+      </Show>
     </div>
   );
 };

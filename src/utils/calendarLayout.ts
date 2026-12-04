@@ -30,6 +30,31 @@ export interface DayTimetableLayout {
   timedBlocks: TimetableBlock[];
 }
 
+export interface HourRowMetric {
+  hour: number;
+  topPx: number;
+  heightPx: number;
+  isExpanded: boolean;
+}
+
+export interface AdaptiveTimetableMetrics {
+  startHour: number;
+  endHour: number;
+  totalHeightPx: number;
+  rows: HourRowMetric[];
+}
+
+export interface AdaptiveTimetableBlock extends TimetableBlock {
+  topPx: number;
+  heightPx: number;
+}
+
+export interface AdaptiveDayTimetableLayout {
+  bannerEvents: BannerEventItem[];
+  timedBlocks: AdaptiveTimetableBlock[];
+  metrics: AdaptiveTimetableMetrics;
+}
+
 export function formatLocalDate(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -170,11 +195,173 @@ export function computeWeekHourBounds(daysEvents: CalendarEvent[][]): {
   };
 }
 
-function minutesToHHMM(mins: number): string {
+export function minutesToHHMM(mins: number): string {
   const clamped = Math.max(0, Math.min(24 * 60, Math.round(mins)));
   const h = Math.floor(clamped / 60);
   const m = clamped % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function snapMinutesFromOffset(
+  offsetY: number,
+  cellHeightPx: number,
+  hour: number,
+  granularityMinutes: 15 | 30 = 30
+): { minutes: number; time: string } {
+  const safeHeight = Math.max(1, cellHeightPx);
+  const ratio = Math.max(0, Math.min(0.9999, offsetY / safeHeight));
+  const stepsPerHour = 60 / granularityMinutes;
+  const stepIndex = Math.floor(ratio * stepsPerHour);
+  const offsetMinutes = stepIndex * granularityMinutes;
+  const minutes = Math.max(0, Math.min(23 * 60 + 59, hour * 60 + offsetMinutes));
+  return {
+    minutes,
+    time: minutesToHHMM(minutes),
+  };
+}
+
+export function getExpandedHourHeightPx(baseHourHeightPx: number): number {
+  return Math.max(152, Math.round(baseHourHeightPx * 2.4));
+}
+
+export function buildAdaptiveTimetableMetrics(
+  startHour: number,
+  endHour: number,
+  baseHourHeightPx: number,
+  expandedHour: number | null,
+  expandedHeightPx?: number
+): AdaptiveTimetableMetrics {
+  const safeStart = Math.max(0, Math.min(23, startHour));
+  const safeEnd = Math.max(safeStart + 1, Math.min(24, endHour));
+  const baseH = Math.max(24, baseHourHeightPx);
+  const expH = expandedHeightPx ?? getExpandedHourHeightPx(baseH);
+
+  const rows: HourRowMetric[] = [];
+  let currentTop = 0;
+  for (let h = safeStart; h < safeEnd; h++) {
+    const isExpanded = expandedHour === h;
+    const heightPx = isExpanded ? expH : baseH;
+    rows.push({
+      hour: h,
+      topPx: currentTop,
+      heightPx,
+      isExpanded,
+    });
+    currentTop += heightPx;
+  }
+
+  return {
+    startHour: safeStart,
+    endHour: safeEnd,
+    totalHeightPx: currentTop,
+    rows,
+  };
+}
+
+export function minutesToAdaptivePx(minutes: number, metrics: AdaptiveTimetableMetrics): number {
+  const startMin = metrics.startHour * 60;
+  const endMin = metrics.endHour * 60;
+  if (minutes <= startMin) return 0;
+  if (minutes >= endMin) return metrics.totalHeightPx;
+
+  const targetHour = Math.floor(minutes / 60);
+  const row = metrics.rows.find((r) => r.hour === targetHour);
+  if (!row) return metrics.totalHeightPx;
+
+  const fraction = (minutes - row.hour * 60) / 60;
+  return row.topPx + fraction * row.heightPx;
+}
+
+export function adaptivePxToMinutes(
+  px: number,
+  metrics: AdaptiveTimetableMetrics,
+  snapStepMinutes = 30
+): number {
+  if (metrics.rows.length === 0) return metrics.startHour * 60;
+  const clampedPx = Math.max(0, Math.min(metrics.totalHeightPx, px));
+
+  let matchedRow = metrics.rows[metrics.rows.length - 1];
+  for (const row of metrics.rows) {
+    if (clampedPx <= row.topPx + row.heightPx) {
+      matchedRow = row;
+      break;
+    }
+  }
+
+  const localFraction = Math.max(0, Math.min(1, (clampedPx - matchedRow.topPx) / matchedRow.heightPx));
+  const rawMinutes = matchedRow.hour * 60 + localFraction * 60;
+  const snapped = Math.round(rawMinutes / snapStepMinutes) * snapStepMinutes;
+  return Math.max(metrics.startHour * 60, Math.min(metrics.endHour * 60, snapped));
+}
+
+export function computeAdaptiveTimetableLayout(
+  events: CalendarEvent[],
+  dateStr: string,
+  gridStartHour: number,
+  gridEndHour: number,
+  baseHourHeightPx: number,
+  expandedHour: number | null,
+  expandedHeightPx?: number
+): AdaptiveDayTimetableLayout {
+  const baseLayout = computeDayTimetableLayout(events, dateStr, gridStartHour, gridEndHour);
+  const metrics = buildAdaptiveTimetableMetrics(
+    gridStartHour,
+    gridEndHour,
+    baseHourHeightPx,
+    expandedHour,
+    expandedHeightPx
+  );
+
+  const timedBlocks: AdaptiveTimetableBlock[] = baseLayout.timedBlocks.map((block) => {
+    const topPx = minutesToAdaptivePx(block.startMinutes, metrics);
+    const endPx = minutesToAdaptivePx(block.endMinutes, metrics);
+    return {
+      ...block,
+      topPx,
+      heightPx: Math.max(20, endPx - topPx),
+    };
+  });
+
+  return {
+    bannerEvents: baseLayout.bannerEvents,
+    timedBlocks,
+    metrics,
+  };
+}
+
+export function buildShiftedEventDates(
+  ev: Pick<CalendarEvent, 'event_date' | 'end_date' | 'all_day'>,
+  targetDate: string,
+  targetStartMinutes: number
+): { event_date: string; end_date: string | null } {
+  const origStart = splitDateTime(ev.event_date);
+  const origEnd = splitDateTime(ev.end_date);
+  const origStartMin = origStart.minutes ?? 9 * 60;
+  const origDuration =
+    origEnd.date === origStart.date && origEnd.minutes !== null && origEnd.minutes > origStartMin
+      ? origEnd.minutes - origStartMin
+      : 60;
+
+  const clampedStart = Math.max(0, Math.min(23 * 60 + 45, Math.round(targetStartMinutes)));
+  const rawEnd = clampedStart + Math.max(15, origDuration);
+  const clampedEnd = Math.min(23 * 60 + 59, rawEnd);
+
+  return {
+    event_date: `${targetDate}T${minutesToHHMM(clampedStart)}`,
+    end_date: `${targetDate}T${minutesToHHMM(clampedEnd)}`,
+  };
+}
+
+export function buildResizedEventEnd(
+  ev: Pick<CalendarEvent, 'event_date' | 'end_date'>,
+  newEndMinutes: number,
+  minDurationMinutes = 15
+): string {
+  const start = splitDateTime(ev.event_date);
+  const startMin = start.minutes ?? 0;
+  const minEnd = Math.min(23 * 60 + 59, startMin + minDurationMinutes);
+  const clampedEnd = Math.max(minEnd, Math.min(23 * 60 + 59, Math.round(newEndMinutes)));
+  return `${start.date}T${minutesToHHMM(clampedEnd)}`;
 }
 
 export function computeDayTimetableLayout(

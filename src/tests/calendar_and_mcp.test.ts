@@ -1,11 +1,19 @@
 import { describe, it, expect } from 'vitest';
 import {
+  adaptivePxToMinutes,
+  buildAdaptiveTimetableMetrics,
+  buildResizedEventEnd,
+  buildShiftedEventDates,
+  computeAdaptiveTimetableLayout,
   computeDayTimetableLayout,
   computeWeekHourBounds,
   eventCoversDate,
   formatEventTimeRange,
+  getExpandedHourHeightPx,
   getMondayOfWeek,
+  minutesToAdaptivePx,
   shiftDateDays,
+  snapMinutesFromOffset,
   splitDateTime,
 } from '../utils/calendarLayout';
 import type { CalendarEvent } from '../types/cockpit';
@@ -167,6 +175,99 @@ describe('Calendar Timetable Layout & Multi-day Logic', () => {
     // 2026-11-11 to środa -> poniedziałek to 2026-11-09
     expect(getMondayOfWeek('2026-11-11')).toBe('2026-11-09');
     expect(shiftDateDays('2026-11-09', 7)).toBe('2026-11-16');
+  });
+
+  it('snaps click Y offsets to 30-min and 15-min slots accurately', () => {
+    // 30-min granularity inside 68px hour cell at 09:00
+    expect(snapMinutesFromOffset(5, 68, 9, 30)).toEqual({ minutes: 540, time: '09:00' });
+    expect(snapMinutesFromOffset(40, 68, 9, 30)).toEqual({ minutes: 570, time: '09:30' });
+
+    // 15-min granularity inside 160px expanded hour cell at 14:00
+    expect(snapMinutesFromOffset(10, 160, 14, 15)).toEqual({ minutes: 840, time: '14:00' });
+    expect(snapMinutesFromOffset(45, 160, 14, 15)).toEqual({ minutes: 855, time: '14:15' });
+    expect(snapMinutesFromOffset(90, 160, 14, 15)).toEqual({ minutes: 870, time: '14:30' });
+    expect(snapMinutesFromOffset(150, 160, 14, 15)).toEqual({ minutes: 885, time: '14:45' });
+    // Out-of-bounds clamping stays inside the clicked hour
+    expect(snapMinutesFromOffset(999, 160, 14, 15)).toEqual({ minutes: 885, time: '14:45' });
+    expect(snapMinutesFromOffset(-20, 160, 14, 15)).toEqual({ minutes: 840, time: '14:00' });
+  });
+
+  it('computes adaptive pixel layout when an individual hour is expanded', () => {
+    const baseHeight = 60;
+    const expandedHeight = getExpandedHourHeightPx(baseHeight); // max(152, 144) = 152
+    expect(expandedHeight).toBe(152);
+
+    const metrics = buildAdaptiveTimetableMetrics(8, 12, baseHeight, 9, expandedHeight);
+    // Rows: 8 (60px), 9 (152px), 10 (60px), 11 (60px) -> total = 332px
+    expect(metrics.totalHeightPx).toBe(332);
+    expect(metrics.rows[0]).toEqual({ hour: 8, topPx: 0, heightPx: 60, isExpanded: false });
+    expect(metrics.rows[1]).toEqual({ hour: 9, topPx: 60, heightPx: 152, isExpanded: true });
+    expect(metrics.rows[2]).toEqual({ hour: 10, topPx: 212, heightPx: 60, isExpanded: false });
+
+    // Pixel mapping for 09:30 should be 60 + 76 = 136px
+    expect(minutesToAdaptivePx(9 * 60 + 30, metrics)).toBe(136);
+    // Inverse pixel-to-minutes mapping
+    expect(adaptivePxToMinutes(136, metrics, 30)).toBe(9 * 60 + 30);
+    expect(adaptivePxToMinutes(212, metrics, 30)).toBe(10 * 60);
+
+    const events: CalendarEvent[] = [
+      {
+        id: 'ev-in-expanded',
+        title: 'Standup',
+        description: '',
+        event_date: '2026-11-11T09:15',
+        end_date: '2026-11-11T09:45',
+        event_type: 'meeting',
+        color: '#38bdf8',
+        all_day: false,
+        location: '',
+      },
+      {
+        id: 'ev-after-expanded',
+        title: 'Review',
+        description: '',
+        event_date: '2026-11-11T10:30',
+        end_date: '2026-11-11T11:30',
+        event_type: 'call',
+        color: '#10b981',
+        all_day: false,
+        location: '',
+      },
+    ];
+
+    const adaptive = computeAdaptiveTimetableLayout(events, '2026-11-11', 8, 12, baseHeight, 9, expandedHeight);
+    const b1 = adaptive.timedBlocks.find((b) => b.event.id === 'ev-in-expanded')!;
+    const b2 = adaptive.timedBlocks.find((b) => b.event.id === 'ev-after-expanded')!;
+
+    // 09:15 -> 60 + 38 = 98px; 09:45 -> 60 + 114 = 174px; height = 76px
+    expect(b1.topPx).toBe(98);
+    expect(b1.heightPx).toBe(76);
+    // 10:30 -> 212 + 30 = 242px; 11:30 -> 272 + 30 = 302px; height = 60px
+    expect(b2.topPx).toBe(242);
+    expect(b2.heightPx).toBe(60);
+  });
+
+  it('builds shifted and resized event timestamps preserving duration and bounds', () => {
+    const ev: CalendarEvent = {
+      id: 'ev-drag',
+      title: 'Warsztat',
+      description: '',
+      event_date: '2026-11-11T10:00',
+      end_date: '2026-11-11T11:30',
+      event_type: 'meeting',
+      color: '#6366f1',
+      all_day: false,
+      location: '',
+    };
+
+    expect(buildShiftedEventDates(ev, '2026-11-12', 14 * 60 + 30)).toEqual({
+      event_date: '2026-11-12T14:30',
+      end_date: '2026-11-12T16:00',
+    });
+
+    expect(buildResizedEventEnd(ev, 12 * 60 + 15)).toBe('2026-11-11T12:15');
+    // Enforces minimum 15-minute duration
+    expect(buildResizedEventEnd(ev, 9 * 60)).toBe('2026-11-11T10:15');
   });
 });
 

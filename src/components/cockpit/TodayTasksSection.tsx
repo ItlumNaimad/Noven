@@ -133,7 +133,7 @@ export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
 
       {/* Quick Add Form */}
       <form class="quick-add-task-form" onSubmit={handleQuickAdd}>
-        <Plus size={16} color="#94a3b8" />
+        <Plus size={16} color="var(--text-muted)" />
         <input
           type="text"
           class="quick-add-task-input"
@@ -163,7 +163,7 @@ export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
             {/* Column 1: Do zrobienia */}
             <div class="mini-kanban-col">
               <div class="mini-col-header">
-                <span style={{ display: "inline-flex", "align-items": "center", gap: "5px" }}><CircleDot size={12} color="#94a3b8" /> DO ZROBIENIA</span>
+                <span style={{ display: "inline-flex", "align-items": "center", gap: "5px" }}><CircleDot size={12} color="var(--text-muted)" /> DO ZROBIENIA</span>
                 <span>{filteredTasks().filter((t) => !t.completed_at && !t.actual_hours).length}</span>
               </div>
               <div class="mini-kanban-cards">
@@ -171,14 +171,33 @@ export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
                   {(task) => {
                     const proj = getProject(task.project_id);
                     return (
-                      <div class="mini-kanban-card" onClick={() => props.onToggleComplete(task.id)}>
-                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center' }}>
+                      <div
+                        class="mini-kanban-card"
+                        onClick={() => props.onOpenTaskDetails?.(task)}
+                        title="Kliknij, aby otworzyć szczegóły zadania"
+                      >
+                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center', gap: '6px' }}>
                           <span class="project-tag-pill" style={{ color: proj?.color, 'font-size': '10px' }}>
-                            {proj?.name}
+                            {proj?.name || 'Projekt'}
                           </span>
-                          <span class={`priority-pill priority-${task.priority}`}>{task.priority}</span>
+                          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
+                            <span class={`priority-pill priority-${task.priority}`}>{task.priority}</span>
+                            <button
+                              type="button"
+                              class="task-checkbox-btn task-check-btn mini-task-check-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                props.onToggleComplete(task.id);
+                              }}
+                              title="Oznacz jako ukończone"
+                              aria-label="Oznacz zadanie jako ukończone"
+                            />
+                          </div>
                         </div>
-                        <div style={{ 'font-size': '13px', 'font-weight': '600', color: '#f1f5f9' }}>
+                        <div class="mini-kanban-card-title">
+                          <Show when={task.short_id}>
+                            <span class="task-short-id-inline">#{task.short_id}</span>
+                          </Show>
                           {task.title}
                         </div>
                       </div>
@@ -199,14 +218,33 @@ export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
                   {(task) => {
                     const proj = getProject(task.project_id);
                     return (
-                      <div class="mini-kanban-card" onClick={() => props.onToggleComplete(task.id)}>
-                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center' }}>
+                      <div
+                        class="mini-kanban-card"
+                        onClick={() => props.onOpenTaskDetails?.(task)}
+                        title="Kliknij, aby otworzyć szczegóły zadania"
+                      >
+                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center', gap: '6px' }}>
                           <span class="project-tag-pill" style={{ color: proj?.color, 'font-size': '10px' }}>
-                            {proj?.name}
+                            {proj?.name || 'Projekt'}
                           </span>
-                          <span class={`priority-pill priority-${task.priority}`}>{task.priority}</span>
+                          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
+                            <span class={`priority-pill priority-${task.priority}`}>{task.priority}</span>
+                            <button
+                              type="button"
+                              class="task-checkbox-btn task-check-btn mini-task-check-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                props.onToggleComplete(task.id);
+                              }}
+                              title="Oznacz jako ukończone"
+                              aria-label="Oznacz zadanie jako ukończone"
+                            />
+                          </div>
                         </div>
-                        <div style={{ 'font-size': '13px', 'font-weight': '600', color: '#f1f5f9' }}>
+                        <div class="mini-kanban-card-title">
+                          <Show when={task.short_id}>
+                            <span class="task-short-id-inline">#{task.short_id}</span>
+                          </Show>
                           {task.title}
                         </div>
                       </div>
@@ -227,14 +265,32 @@ export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
                   {(task) => {
                     const proj = getProject(task.project_id);
                     return (
-                      <div class="mini-kanban-card" style={{ opacity: 0.6 }} onClick={() => props.onToggleComplete(task.id)}>
-                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center' }}>
+                      <div
+                        class="mini-kanban-card is-completed"
+                        onClick={() => props.onOpenTaskDetails?.(task)}
+                        title="Kliknij, aby otworzyć szczegóły zadania"
+                      >
+                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center', gap: '6px' }}>
                           <span class="project-tag-pill" style={{ color: proj?.color, 'font-size': '10px' }}>
-                            {proj?.name}
+                            {proj?.name || 'Projekt'}
                           </span>
-                          <CheckCircle2 size={13} color="#10b981" />
+                          <button
+                            type="button"
+                            class="task-checkbox-btn task-check-btn mini-task-check-btn checked"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              props.onToggleComplete(task.id);
+                            }}
+                            title="Cofnij ukończenie"
+                            aria-label="Cofnij ukończenie zadania"
+                          >
+                            <Check size={12} stroke-width={3} />
+                          </button>
                         </div>
-                        <div style={{ 'font-size': '13px', 'text-decoration': 'line-through', color: '#64748b' }}>
+                        <div class="mini-kanban-card-title completed">
+                          <Show when={task.short_id}>
+                            <span class="task-short-id-inline">#{task.short_id}</span>
+                          </Show>
                           {task.title}
                         </div>
                       </div>
@@ -262,27 +318,46 @@ export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
                 const isCompleted = () => !!task.completed_at;
 
                 return (
-                  <div class="cockpit-task-row" classList={{ completed: isCompleted() }}>
+                  <div
+                    class="cockpit-task-row"
+                    classList={{ completed: isCompleted() }}
+                    onClick={() => props.onOpenTaskDetails?.(task)}
+                    title="Kliknij, aby otworzyć szczegóły zadania"
+                  >
                     <div class="task-row-left">
                       <button
                         type="button"
-                        class="task-checkbox-btn"
+                        class="task-checkbox-btn task-check-btn"
                         classList={{ checked: isCompleted() }}
-                        onClick={() => props.onToggleComplete(task.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          props.onToggleComplete(task.id);
+                        }}
                         title={isCompleted() ? 'Kliknij, aby cofnąć ukończenie' : 'Kliknij, aby oznaczyć jako ukończone'}
+                        aria-label={isCompleted() ? 'Cofnij ukończenie' : 'Oznacz jako ukończone'}
                       >
                         <Show when={isCompleted()}>
                           <Check size={13} stroke-width={3} />
                         </Show>
                       </button>
 
-                      <span class="task-row-title" title={task.title}>
-                        {task.short_id && <span style={{ color: '#64748b', 'margin-right': '6px', 'font-family': 'monospace' }}>[{task.short_id}]</span>}
+                      <button
+                        type="button"
+                        class="task-row-title"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          props.onOpenTaskDetails?.(task);
+                        }}
+                        title={task.title}
+                      >
+                        <Show when={task.short_id}>
+                          <span class="task-short-id-inline">[{task.short_id}]</span>
+                        </Show>
                         {task.title}
-                      </span>
+                      </button>
                     </div>
 
-                    <div class="task-row-badges">
+                    <div class="task-row-badges" onClick={(e) => e.stopPropagation()}>
                       <GitHubBadge taskId={task.id} />
                       {/* Priority */}
                       <span class={`priority-pill priority-${task.priority}`}>
@@ -305,7 +380,10 @@ export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
                         <button
                           type="button"
                           class="task-schedule-btn"
-                          onClick={() => handlePostponeTomorrow(task.id)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handlePostponeTomorrow(task.id);
+                          }}
                           title="Przełóż na jutro"
                         >
                           <Clock size={11} />

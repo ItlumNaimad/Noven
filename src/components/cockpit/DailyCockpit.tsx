@@ -1,4 +1,4 @@
-import { type Component, createSignal, onMount, Show, Switch, Match } from 'solid-js';
+import { type Component, createSignal, createEffect, onMount, Show, Switch, Match, For } from 'solid-js';
 import {
   Sun,
   CalendarDays,
@@ -6,15 +6,31 @@ import {
   Plus,
   Target,
   RefreshCw,
+  ChevronDown,
+  ChevronUp,
+  AlertTriangle,
+  Clock,
+  Check,
+  MapPin,
 } from 'lucide-solid';
 import { ProjectProgressCards } from './ProjectProgressCards';
 import { TodayTasksSection } from './TodayTasksSection';
 import { WeeklyPlannerView } from './WeeklyPlannerView';
 import { CalendarEventsView } from './CalendarEventsView';
 import { CreateEventModal } from './CreateEventModal';
+import { TaskModal } from '../kanban/TaskModal';
+import { QuickTaskModal } from '../kanban/QuickTaskModal';
 import { cockpitService } from '../../services/cockpitService';
 import { toastStore } from '../../services/toastStore';
-import { formatLocalDate, getMondayOfWeek, shiftDateDays } from '../../utils/calendarLayout';
+import {
+  formatEventTimeRange,
+  formatLocalDate,
+  formatShortDate,
+  getMondayOfWeek,
+  minutesToHHMM,
+  shiftDateDays,
+  splitDateTime,
+} from '../../utils/calendarLayout';
 import { invoke } from '@tauri-apps/api/core';
 import type { DailyCockpitData, CalendarEvent, DaySchedule } from '../../types/cockpit';
 import type { Task, KanbanColumn } from '../../types/kanban';
@@ -25,30 +41,80 @@ interface DailyCockpitProps {
   onOpenQuickTask?: () => void;
 }
 
+type CockpitSubTab = 'my_day' | 'week' | 'calendar';
+
+const STORAGE_PREFIX = 'noven.cockpit.main.';
+
+function readPref<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(STORAGE_PREFIX + key);
+    if (raw === null) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writePref<T>(key: string, value: T): void {
+  try {
+    localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
   const [cockpitData, setCockpitData] = createSignal<DailyCockpitData | null>(null);
   const [allEvents, setAllEvents] = createSignal<CalendarEvent[]>([]);
+  const [allTasks, setAllTasks] = createSignal<Task[]>([]);
   const [weekStart, setWeekStart] = createSignal<string>(getMondayOfWeek());
   const [weekSchedule, setWeekSchedule] = createSignal<DaySchedule[]>([]);
-  const [activeSubTab, setActiveSubTab] = createSignal<'my_day' | 'week' | 'calendar'>('my_day');
+  const [activeSubTab, setActiveSubTab] = createSignal<CockpitSubTab>(
+    readPref<CockpitSubTab>('activeSubTab', 'my_day')
+  );
   const [selectedProjectId, setSelectedProjectId] = createSignal<string | null>(null);
+
+  const [showProjectsSection, setShowProjectsSection] = createSignal<boolean>(
+    readPref<boolean>('showProjectsSection', true)
+  );
+  const [showUpcomingWidget, setShowUpcomingWidget] = createSignal<boolean>(
+    readPref<boolean>('showUpcomingWidget', true)
+  );
+  const [showUrgentWidget, setShowUrgentWidget] = createSignal<boolean>(
+    readPref<boolean>('showUrgentWidget', true)
+  );
+
   const [isEventModalOpen, setIsEventModalOpen] = createSignal(false);
   const [modalDefaultDate, setModalDefaultDate] = createSignal<string | undefined>();
   const [modalDefaultTime, setModalDefaultTime] = createSignal<string | undefined>();
   const [editingEvent, setEditingEvent] = createSignal<CalendarEvent | null>(null);
+
+  const [inspectedTask, setInspectedTask] = createSignal<Task | null>(null);
+  const [, setInspectedTaskColumns] = createSignal<KanbanColumn[]>([]);
+
+  const [isQuickTaskOpen, setIsQuickTaskOpen] = createSignal(false);
+  const [quickTaskScheduledDate, setQuickTaskScheduledDate] = createSignal<string | undefined>();
+
   const [isLoading, setIsLoading] = createSignal(false);
+
+  createEffect(() => writePref('activeSubTab', activeSubTab()));
+  createEffect(() => writePref('showProjectsSection', showProjectsSection()));
+  createEffect(() => writePref('showUpcomingWidget', showUpcomingWidget()));
+  createEffect(() => writePref('showUrgentWidget', showUrgentWidget()));
 
   const fetchCockpit = async () => {
     setIsLoading(true);
     try {
-      const [data, eventsList, weekData] = await Promise.all([
+      const [data, eventsList, weekData, tasksList] = await Promise.all([
         cockpitService.getCockpitData(),
         cockpitService.listCalendarEvents(),
         cockpitService.getWeekSchedule(weekStart()),
+        invoke<Task[]>('list_all_tasks').catch(() => [] as Task[]),
       ]);
       setCockpitData(data);
       setAllEvents(eventsList);
       setWeekSchedule(weekData);
+      setAllTasks(tasksList || []);
     } catch (e: any) {
       console.error('Failed to load cockpit data:', e);
       toastStore.error('Nie udało się załadować danych Kokpitu Dnia');
@@ -75,6 +141,32 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
     fetchCockpit();
   });
 
+  const openInspectTask = async (task: Task) => {
+    setInspectedTask(task);
+    if (task.project_id) {
+      try {
+        const cols = await invoke<KanbanColumn[]>('list_columns', { projectId: task.project_id });
+        setInspectedTaskColumns(cols || []);
+      } catch {
+        setInspectedTaskColumns([]);
+      }
+    } else {
+      setInspectedTaskColumns([]);
+    }
+  };
+
+  const handleSaveInspectedTask = async (updatedTask: Task) => {
+    try {
+      await invoke('update_task', { task: updatedTask });
+      setInspectedTask(null);
+      toastStore.success('Zaktualizowano zadanie');
+      fetchCockpit();
+    } catch (e: any) {
+      console.error('Failed to update task:', e);
+      toastStore.error(`Błąd zapisu zadania: ${e}`);
+    }
+  };
+
   const handleToggleComplete = async (taskId: string) => {
     try {
       await cockpitService.quickCompleteTask(taskId);
@@ -97,6 +189,35 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
     }
   };
 
+  const handleTimeBlockTask = async (task: Task, date: string, startTime: string) => {
+    try {
+      await cockpitService.scheduleTask(task.id, date);
+      const parsed = splitDateTime(`${date}T${startTime}`);
+      const startMin = parsed.minutes ?? 9 * 60;
+      const endMin = Math.min(23 * 60 + 59, startMin + 60);
+      const endTime = minutesToHHMM(endMin);
+      const proj = cockpitData()?.projects.find((p) => p.id === task.project_id);
+
+      await cockpitService.createCalendarEvent({
+        title: task.title,
+        description: task.description || '',
+        event_date: `${date}T${startTime}`,
+        end_date: `${date}T${endTime}`,
+        event_type: 'event',
+        project_id: task.project_id || null,
+        color: proj?.color || '#6366f1',
+        all_day: false,
+        location: '',
+      });
+
+      toastStore.success(`Zaplanowano „${task.title}” na ${date} (${startTime}–${endTime})`);
+      fetchCockpit();
+    } catch (e: any) {
+      console.error('Failed to time-block task:', e);
+      toastStore.error(`Błąd planowania bloku czasu: ${e}`);
+    }
+  };
+
   const handleSetTargetDate = async (projectId: string, date: string | null) => {
     try {
       await cockpitService.setProjectTargetDate(projectId, date);
@@ -110,7 +231,6 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
 
   const handleQuickAddTask = async (title: string, projectId: string) => {
     try {
-      // Find columns for project to get default start column
       const cols = await invoke<KanbanColumn[]>('list_columns', { projectId });
       const targetCol = cols.find((c) => c.is_start) || cols[0];
       if (!targetCol) {
@@ -133,7 +253,7 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
         sprintId: null,
       });
 
-      toastStore.success(`Dodano zadanie do projektu na dziś`);
+      toastStore.success('Dodano zadanie do projektu na dziś');
       fetchCockpit();
     } catch (e: any) {
       console.error('Failed to quick add task:', e);
@@ -158,6 +278,17 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
     }
   };
 
+  const handleUpdateEvent = async (ev: CalendarEvent) => {
+    try {
+      await cockpitService.updateCalendarEvent(ev);
+      toastStore.success('Zaktualizowano termin wydarzenia');
+      fetchCockpit();
+    } catch (e: any) {
+      console.error('Failed to update event:', e);
+      toastStore.error(`Błąd aktualizacji wydarzenia: ${e}`);
+    }
+  };
+
   const openNewEventModal = (date?: string, time?: string) => {
     setEditingEvent(null);
     setModalDefaultDate(date);
@@ -170,6 +301,11 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
     setModalDefaultDate(undefined);
     setModalDefaultTime(undefined);
     setIsEventModalOpen(true);
+  };
+
+  const openQuickTaskForDate = (date?: string) => {
+    setQuickTaskScheduledDate(date);
+    setIsQuickTaskOpen(true);
   };
 
   const handleImportIcs = async () => {
@@ -205,6 +341,11 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
       month: 'long',
       year: 'numeric',
     });
+  };
+
+  const getProject = (projectId?: string | null) => {
+    if (!projectId) return undefined;
+    return cockpitData()?.projects.find((p) => p.id === projectId);
   };
 
   return (
@@ -279,31 +420,41 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
       {/* Main Content Switcher */}
       <Show when={cockpitData()} fallback={<div class="cockpit-empty-state"><p>Ładowanie kokpitu...</p></div>}>
         <Switch>
-          {/* 1. MÓJ DZIEŃ (Progresy Projektów + Zadania na Dziś) */}
+          {/* 1. MÓJ DZIEŃ (Progresy Projektów + Zadania na Dziś + Collapsible Widżety) */}
           <Match when={activeSubTab() === 'my_day'}>
-            {/* Top: Projects Progress & Deadlines */}
+            {/* Top: Projects Progress & Deadlines (collapsible) */}
             <section>
               <div class="cockpit-section-header">
-                <h3 class="cockpit-section-title">
+                <button
+                  type="button"
+                  class="cockpit-collapsible-btn"
+                  onClick={() => setShowProjectsSection((v) => !v)}
+                  aria-expanded={showProjectsSection()}
+                >
+                  <Show when={showProjectsSection()} fallback={<ChevronDown size={16} />}>
+                    <ChevronUp size={16} />
+                  </Show>
                   <Target size={18} color="#818cf8" />
-                  Kluczowe Projekty & Terminy Oddania
-                </h3>
+                  <h3 class="cockpit-section-title">Kluczowe Projekty & Terminy Oddania</h3>
+                </button>
                 <span class="cockpit-section-count">
                   {cockpitData()!.projects.length} aktywnych
                 </span>
               </div>
 
-              <ProjectProgressCards
-                projects={cockpitData()!.projects}
-                selectedProjectId={selectedProjectId()}
-                onFilterProject={setSelectedProjectId}
-                onOpenProject={props.onSelectProject}
-                onSetTargetDate={handleSetTargetDate}
-              />
+              <Show when={showProjectsSection()}>
+                <ProjectProgressCards
+                  projects={cockpitData()!.projects}
+                  selectedProjectId={selectedProjectId()}
+                  onFilterProject={setSelectedProjectId}
+                  onOpenProject={props.onSelectProject}
+                  onSetTargetDate={handleSetTargetDate}
+                />
+              </Show>
             </section>
 
-            {/* Bottom: Today's Focus Tasks */}
-            <section style={{ 'margin-top': '8px' }}>
+            {/* Middle: Today's Focus Tasks */}
+            <section style={{ 'margin-top': '4px' }}>
               <TodayTasksSection
                 tasks={cockpitData()!.today_tasks}
                 projects={cockpitData()!.projects}
@@ -311,7 +462,151 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
                 onToggleComplete={handleToggleComplete}
                 onScheduleTask={handleScheduleTask}
                 onQuickAddTask={handleQuickAddTask}
+                onOpenTaskDetails={openInspectTask}
               />
+            </section>
+
+            {/* Bottom: Collapsible Upcoming Events & Urgent Tasks */}
+            <section class="cockpit-widgets-grid">
+              {/* Upcoming Events */}
+              <div class="cockpit-widget-card">
+                <div class="cockpit-section-header" style={{ 'margin-bottom': showUpcomingWidget() ? '10px' : '0' }}>
+                  <button
+                    type="button"
+                    class="cockpit-collapsible-btn"
+                    onClick={() => setShowUpcomingWidget((v) => !v)}
+                    aria-expanded={showUpcomingWidget()}
+                  >
+                    <Show when={showUpcomingWidget()} fallback={<ChevronDown size={15} />}>
+                      <ChevronUp size={15} />
+                    </Show>
+                    <Clock size={16} color="#38bdf8" />
+                    <h4 class="cockpit-section-title" style={{ 'font-size': '15px' }}>
+                      Nadchodzące Wydarzenia
+                    </h4>
+                  </button>
+                  <span class="cockpit-section-count">{cockpitData()!.upcoming_events.length}</span>
+                </div>
+
+                <Show when={showUpcomingWidget()}>
+                  <Show
+                    when={cockpitData()!.upcoming_events.length > 0}
+                    fallback={<p class="cockpit-widget-empty">Brak nadchodzących wydarzeń.</p>}
+                  >
+                    <div class="cockpit-widget-list">
+                      <For each={cockpitData()!.upcoming_events.slice(0, 8)}>
+                        {(ev) => {
+                          const proj = getProject(ev.project_id);
+                          return (
+                            <div
+                              class="cockpit-widget-row clickable"
+                              style={{ 'border-left': `3px solid ${ev.color || '#6366f1'}` }}
+                              onClick={() => openEditEventModal(ev)}
+                            >
+                              <div class="cockpit-widget-row-main">
+                                <span class="cockpit-widget-row-title">{ev.title}</span>
+                                <span class="cockpit-widget-row-meta">
+                                  {formatShortDate(ev.event_date)} • {formatEventTimeRange(ev)}
+                                  <Show when={ev.location}>
+                                    <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '3px', 'margin-left': '6px' }}>
+                                      <MapPin size={10} />
+                                      {ev.location}
+                                    </span>
+                                  </Show>
+                                </span>
+                              </div>
+                              <Show when={proj}>
+                                <span class="project-tag-pill" style={{ color: proj!.color, 'font-size': '10px' }}>
+                                  {proj!.name}
+                                </span>
+                              </Show>
+                            </div>
+                          );
+                        }}
+                      </For>
+                    </div>
+                  </Show>
+                </Show>
+              </div>
+
+              {/* Urgent Tasks */}
+              <div class="cockpit-widget-card">
+                <div class="cockpit-section-header" style={{ 'margin-bottom': showUrgentWidget() ? '10px' : '0' }}>
+                  <button
+                    type="button"
+                    class="cockpit-collapsible-btn"
+                    onClick={() => setShowUrgentWidget((v) => !v)}
+                    aria-expanded={showUrgentWidget()}
+                  >
+                    <Show when={showUrgentWidget()} fallback={<ChevronDown size={15} />}>
+                      <ChevronUp size={15} />
+                    </Show>
+                    <AlertTriangle size={16} color="#f59e0b" />
+                    <h4 class="cockpit-section-title" style={{ 'font-size': '15px' }}>
+                      Pilne Zadania
+                    </h4>
+                  </button>
+                  <span class="cockpit-section-count">{cockpitData()!.urgent_tasks.length}</span>
+                </div>
+
+                <Show when={showUrgentWidget()}>
+                  <Show
+                    when={cockpitData()!.urgent_tasks.length > 0}
+                    fallback={<p class="cockpit-widget-empty">Brak pilnych zadań o wysokim priorytecie.</p>}
+                  >
+                    <div class="cockpit-widget-list">
+                      <For each={cockpitData()!.urgent_tasks.slice(0, 8)}>
+                        {(task) => {
+                          const proj = getProject(task.project_id);
+                          const isCompleted = () => !!task.completed_at;
+                          return (
+                            <div
+                              class="cockpit-widget-row clickable"
+                              style={{ 'border-left': `3px solid ${proj?.color || '#f59e0b'}` }}
+                              onClick={() => openInspectTask(task)}
+                              title="Kliknij, aby otworzyć szczegóły zadania"
+                            >
+                              <button
+                                type="button"
+                                class="task-checkbox-btn task-check-btn mini-task-check-btn"
+                                classList={{ checked: isCompleted() }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleComplete(task.id);
+                                }}
+                                title={isCompleted() ? 'Cofnij ukończenie' : 'Oznacz jako ukończone'}
+                                aria-label={isCompleted() ? 'Cofnij ukończenie' : 'Oznacz jako ukończone'}
+                              >
+                                <Show when={isCompleted()}>
+                                  <Check size={11} stroke-width={3} />
+                                </Show>
+                              </button>
+
+                              <div class="cockpit-widget-row-main">
+                                <span
+                                  class="cockpit-widget-row-title"
+                                  style={{ 'text-decoration': isCompleted() ? 'line-through' : 'none' }}
+                                >
+                                  <Show when={task.short_id}>
+                                    <span class="task-short-id-inline">#{task.short_id}</span>
+                                  </Show>
+                                  {task.title}
+                                </span>
+                                <span class="cockpit-widget-row-meta">
+                                  {proj?.name || 'Projekt'}
+                                  {task.due_date ? ` • Termin: ${formatShortDate(task.due_date)}` : ''}
+                                </span>
+                              </div>
+
+                              <span class={`priority-pill priority-${task.priority}`}>{task.priority}</span>
+                            </div>
+                          );
+                        }}
+                      </For>
+                    </div>
+                  </Show>
+                </Show>
+              </div>
             </section>
           </Match>
 
@@ -322,9 +617,12 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
               projects={cockpitData()!.projects}
               onToggleCompleteTask={handleToggleComplete}
               onPostponeTask={handleScheduleTask}
-              onAddTaskForDay={() => props.onOpenQuickTask?.()}
+              onInspectTask={openInspectTask}
+              onAddTaskForDay={(date) => openQuickTaskForDate(date)}
               onAddEventForDay={(date, time) => openNewEventModal(date, time)}
               onEditEvent={openEditEventModal}
+              onUpdateEvent={handleUpdateEvent}
+              onTimeBlockTask={handleTimeBlockTask}
               onNavigateWeek={handleNavigateWeek}
             />
           </Match>
@@ -333,10 +631,14 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
           <Match when={activeSubTab() === 'calendar'}>
             <CalendarEventsView
               events={allEvents()}
+              tasks={allTasks()}
               projects={cockpitData()!.projects}
               onAddEvent={(date) => openNewEventModal(date)}
+              onAddTask={(date) => openQuickTaskForDate(date)}
               onEditEvent={openEditEventModal}
               onDeleteEvent={handleDeleteEvent}
+              onInspectTask={openInspectTask}
+              onToggleCompleteTask={handleToggleComplete}
               onImportIcs={handleImportIcs}
             />
           </Match>
@@ -357,6 +659,27 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
         onSave={handleSaveEvent}
         onDelete={handleDeleteEvent}
       />
+
+      {/* Modal: Quick Task scheduled to specific day */}
+      <QuickTaskModal
+        isOpen={isQuickTaskOpen()}
+        projects={cockpitData()?.projects || []}
+        activeProjectId={selectedProjectId()}
+        defaultScheduledDate={quickTaskScheduledDate()}
+        onClose={() => setIsQuickTaskOpen(false)}
+        onTaskCreated={fetchCockpit}
+      />
+
+      {/* Modal: Inspect / Edit Task Details */}
+      <Show when={inspectedTask()}>
+        {(task) => (
+          <TaskModal
+            task={task()}
+            onClose={() => setInspectedTask(null)}
+            onSave={handleSaveInspectedTask}
+          />
+        )}
+      </Show>
     </div>
   );
 };

@@ -1,5 +1,6 @@
 import { type Component, createSignal, createEffect, onCleanup, For, Show } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
+import { Zap, X } from 'lucide-solid';
 import { toastStore } from '../../services/toastStore';
 import '../../styles/modal.css';
 
@@ -7,6 +8,7 @@ interface QuickTaskModalProps {
   isOpen: boolean;
   projects: any[];
   activeProjectId: string | null;
+  defaultScheduledDate?: string;
   onClose: () => void;
   onTaskCreated?: () => void;
 }
@@ -78,7 +80,7 @@ export const QuickTaskModal: Component<QuickTaskModalProps> = (props) => {
 
     setIsSubmitting(true);
     try {
-      await invoke('create_task', {
+      const created = await invoke<{ id: string }>('create_task', {
         projectId: selectedProjectId(),
         columnId: selectedColumnId(),
         title: title().trim(),
@@ -86,7 +88,14 @@ export const QuickTaskModal: Component<QuickTaskModalProps> = (props) => {
         priority: priority(),
         source: 'ui',
         assigneeId: null,
+        dueDate: props.defaultScheduledDate || null,
       });
+      if (props.defaultScheduledDate && created?.id) {
+        await invoke('schedule_task', {
+          taskId: created.id,
+          scheduledDate: props.defaultScheduledDate,
+        });
+      }
       toastStore.success(`Dodano zadanie: "${title().trim()}"`);
       if (props.onTaskCreated) {
         props.onTaskCreated();
@@ -105,9 +114,12 @@ export const QuickTaskModal: Component<QuickTaskModalProps> = (props) => {
       <div class="modal-overlay" onClick={props.onClose}>
         <div class="modal-content" onClick={(e) => e.stopPropagation()} style="max-width: 500px;">
           <div class="modal-header">
-            <h2 class="modal-title">⚡ Szybkie Nowe Zadanie</h2>
+            <h2 class="modal-title" style="display: inline-flex; align-items: center; gap: 8px;">
+              <Zap size={18} color="var(--accent)" />
+              Szybkie Nowe Zadanie
+            </h2>
             <button class="modal-close" onClick={props.onClose} aria-label="Zamknij">
-              &times;
+              <X size={18} />
             </button>
           </div>
 

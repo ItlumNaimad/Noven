@@ -23,7 +23,7 @@ function addHoursToHHMM(hhmm: string, deltaHours: number): string {
   const h = parseInt(hStr, 10);
   const m = parseInt(mStr, 10);
   if (Number.isNaN(h) || Number.isNaN(m)) return '10:00';
-  const total = Math.min(23 * 60 + 45, Math.max(0, h * 60 + m + deltaHours * 60));
+  const total = Math.min(23 * 60 + 59, Math.max(0, h * 60 + m + deltaHours * 60));
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
@@ -205,8 +205,8 @@ export const CreateEventModal: Component<CreateEventModalProps> = (props) => {
             'flex-direction': 'column',
             gap: '10px',
             padding: '10px 12px',
-            background: 'rgba(255, 255, 255, 0.03)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
+            background: 'var(--surface-subtle)',
+            border: '1px solid var(--border-subtle)',
             'border-radius': '10px',
           }}
         >
@@ -218,7 +218,7 @@ export const CreateEventModal: Component<CreateEventModalProps> = (props) => {
               cursor: 'pointer',
               'font-size': '13px',
               'font-weight': 600,
-              color: '#e2e8f0',
+              color: 'var(--text-primary)',
             }}
           >
             <input
@@ -227,7 +227,7 @@ export const CreateEventModal: Component<CreateEventModalProps> = (props) => {
               onChange={(e) => setAllDay(e.currentTarget.checked)}
               style={{ 'accent-color': color(), width: '15px', height: '15px', cursor: 'pointer' }}
             />
-            <Clock size={14} color={allDay() ? '#94a3b8' : color()} />
+            <Clock size={14} color={allDay() ? 'var(--text-muted)' : color()} />
             <span>Wydarzenie całodniowe (bez konkretnych godzin)</span>
           </label>
 
