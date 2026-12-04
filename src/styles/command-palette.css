@@ -4,14 +4,14 @@
   left: 0;
   width: 100vw;
   height: 100vh;
-  background-color: rgba(0, 0, 0, 0.75);
+  background-color: var(--bg-overlay);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   display: flex;
   justify-content: center;
   align-items: flex-start;
   padding-top: 12vh;
-  z-index: 10000;
+  z-index: var(--z-palette, 1100);
   animation: cpFadeIn 0.15s ease-out forwards;
 }
 
@@ -23,12 +23,12 @@
 .command-palette-card {
   width: 100%;
   max-width: 620px;
-  background: rgba(16, 16, 23, 0.94);
+  background: var(--surface-glass-strong);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--border);
   border-radius: 14px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.8), 0 0 32px rgba(99, 102, 241, 0.2);
+  box-shadow: var(--shadow-modal);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -49,13 +49,12 @@
   display: flex;
   align-items: center;
   padding: 16px 20px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(12, 12, 18, 0.7);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-input);
 }
 
 .command-palette-icon {
-  font-size: 18px;
-  color: #818cf8;
+  color: var(--accent);
   margin-right: 12px;
 }
 
@@ -66,19 +65,19 @@
   outline: none;
   font-family: var(--font-ui);
   font-size: 15px;
-  color: #f1f5f9;
+  color: var(--text-primary);
 }
 
 .command-palette-input::placeholder {
-  color: #64748b;
+  color: var(--text-muted);
 }
 
 .command-palette-badge {
   font-size: 11px;
   font-family: var(--font-mono, monospace);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #c7d2fe;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
   padding: 2px 7px;
   border-radius: 6px;
 }
@@ -92,7 +91,7 @@
 .cp-empty {
   padding: 32px 20px;
   text-align: center;
-  color: #64748b;
+  color: var(--text-muted);
   font-size: 14px;
 }
 
@@ -107,7 +106,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #64748b;
+  color: var(--text-muted);
 }
 
 .cp-item {
@@ -119,20 +118,20 @@
   border-radius: 8px;
   cursor: pointer;
   transition: all 0.12s ease;
-  color: #cbd5e1;
+  color: var(--text-secondary);
   font-size: 13px;
   border-left: 3px solid transparent;
 }
 
 .cp-item:hover,
 .cp-item.selected {
-  background: rgba(99, 102, 241, 0.18);
-  color: #ffffff;
+  background: var(--accent-subtle);
+  color: var(--text-primary);
 }
 
 .cp-item.selected {
-  border-left-color: #818cf8;
-  box-shadow: 0 0 16px rgba(99, 102, 241, 0.15);
+  border-left-color: var(--accent);
+  box-shadow: 0 0 16px var(--accent-subtle);
 }
 
 .cp-item-left {
@@ -140,13 +139,17 @@
   align-items: center;
   gap: 12px;
   overflow: hidden;
+  min-width: 0;
 }
 
 .cp-item-icon {
-  font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 20px;
-  text-align: center;
-  color: #818cf8;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--accent);
 }
 
 .cp-item-title {
@@ -158,8 +161,11 @@
 
 .cp-item-subtitle {
   font-size: 12px;
-  color: #64748b;
+  color: var(--text-muted);
   margin-left: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cp-item-right {
@@ -172,9 +178,9 @@
 .cp-item-right kbd {
   font-family: var(--font-mono, monospace);
   font-size: 10px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #94a3b8;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
   padding: 2px 6px;
   border-radius: 4px;
 }
@@ -184,11 +190,11 @@
   align-items: center;
   justify-content: space-between;
   padding: 10px 20px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(12, 12, 18, 0.7);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-input);
   font-size: 11px;
   font-family: var(--font-mono, monospace);
-  color: #64748b;
+  color: var(--text-muted);
 }
 
 .cp-hints {
@@ -206,9 +212,9 @@
 .cp-hint-item kbd {
   font-family: var(--font-mono, monospace);
   font-size: 10px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #94a3b8;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
   padding: 1px 5px;
   border-radius: 4px;
 }

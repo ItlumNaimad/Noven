@@ -1,22 +1,95 @@
-import { type Component, createSignal, createEffect, For, Show, onCleanup } from 'solid-js';
+import { type Component, createSignal, createEffect, createMemo, For, Show, onCleanup } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
-import { Search } from 'lucide-solid';
+import {
+  Search,
+  Zap,
+  Keyboard,
+  BookOpen,
+  PlusCircle,
+  Settings,
+  Sun,
+  Home,
+  KanbanSquare,
+  Table2,
+  Calendar,
+  GanttChart,
+  FileText,
+  BarChart3,
+  Network,
+  Timer,
+  Bot,
+  Folder,
+  CheckSquare,
+  Square,
+  Palette,
+  RefreshCw,
+  Users,
+  LayoutGrid,
+  Sparkles,
+  FilePlus,
+} from 'lucide-solid';
 import { getShortcutKey } from '../../stores/shortcutStore';
+import { themeManager } from '../../services/themeManager';
+import { toastStore } from '../../services/toastStore';
+import { activePreset, setLayoutType } from '../../stores/bentoStore';
+import { isPomodoroRunning, startPomodoro, pausePomodoro } from '../../stores/timerStore';
+import type { Task, Note, Project } from '../../types/kanban';
 import '../../styles/command-palette.css';
+
+export type CommandCategory = 'KOMENDY' | 'PROJEKTY' | 'ZADANIA' | 'NOTATKI';
+
+export type CommandIconKind =
+  | 'zap'
+  | 'keyboard'
+  | 'book'
+  | 'plus'
+  | 'settings'
+  | 'sun'
+  | 'home'
+  | 'kanban'
+  | 'table'
+  | 'calendar'
+  | 'timeline'
+  | 'notes'
+  | 'charts'
+  | 'graph'
+  | 'timer'
+  | 'bot'
+  | 'folder'
+  | 'task-done'
+  | 'task-todo'
+  | 'palette'
+  | 'sync'
+  | 'users'
+  | 'grid'
+  | 'sparkles'
+  | 'note-plus';
 
 export interface CommandItem {
   id: string;
-  category: 'KOMENDY' | 'PROJEKTY' | 'TASKI' | 'NOTATKI';
+  category: CommandCategory;
   title: string;
   subtitle?: string;
-  icon: string;
+  icon: CommandIconKind;
   shortcut?: string;
   action: () => void;
 }
 
+interface GlobalTaskEntry {
+  task: Task;
+  projectId: string;
+  projectName: string;
+}
+
+interface GlobalNoteEntry {
+  note: Note;
+  projectId: string;
+  projectName: string;
+}
+
 interface CommandPaletteProps {
   isOpen: boolean;
-  projects: any[];
+  projects: Project[];
   activeProjectId: string | null;
   onClose: () => void;
   onSelectProject: (id: string) => void;
@@ -29,15 +102,76 @@ interface CommandPaletteProps {
   onOpenShortcuts?: () => void;
   onOpenSlashCommands?: () => void;
   onSelectNote?: (noteId: string) => void;
+  onOpenNote?: (projectId: string, noteId: string) => void;
+  onOpenTask?: (projectId: string, task: Task) => void;
+  onOpenTeam?: () => void;
+  onCreateNote?: () => void;
   onOpenCockpit?: () => void;
   onOpenHome?: () => void;
 }
 
+const CATEGORY_ORDER: CommandCategory[] = ['KOMENDY', 'PROJEKTY', 'ZADANIA', 'NOTATKI'];
+
+const renderCommandIcon = (kind: CommandIconKind) => {
+  switch (kind) {
+    case 'zap':
+      return <Zap size={15} />;
+    case 'keyboard':
+      return <Keyboard size={15} />;
+    case 'book':
+      return <BookOpen size={15} />;
+    case 'plus':
+      return <PlusCircle size={15} />;
+    case 'settings':
+      return <Settings size={15} />;
+    case 'sun':
+      return <Sun size={15} />;
+    case 'home':
+      return <Home size={15} />;
+    case 'kanban':
+      return <KanbanSquare size={15} />;
+    case 'table':
+      return <Table2 size={15} />;
+    case 'calendar':
+      return <Calendar size={15} />;
+    case 'timeline':
+      return <GanttChart size={15} />;
+    case 'notes':
+      return <FileText size={15} />;
+    case 'charts':
+      return <BarChart3 size={15} />;
+    case 'graph':
+      return <Network size={15} />;
+    case 'timer':
+      return <Timer size={15} />;
+    case 'bot':
+      return <Bot size={15} />;
+    case 'folder':
+      return <Folder size={15} />;
+    case 'task-done':
+      return <CheckSquare size={15} />;
+    case 'task-todo':
+      return <Square size={15} />;
+    case 'palette':
+      return <Palette size={15} />;
+    case 'sync':
+      return <RefreshCw size={15} />;
+    case 'users':
+      return <Users size={15} />;
+    case 'grid':
+      return <LayoutGrid size={15} />;
+    case 'sparkles':
+      return <Sparkles size={15} />;
+    case 'note-plus':
+      return <FilePlus size={15} />;
+  }
+};
+
 export const CommandPalette: Component<CommandPaletteProps> = (props) => {
   const [query, setQuery] = createSignal('');
   const [selectedIndex, setSelectedIndex] = createSignal(0);
-  const [tasks, setTasks] = createSignal<any[]>([]);
-  const [notes, setNotes] = createSignal<any[]>([]);
+  const [tasks, setTasks] = createSignal<GlobalTaskEntry[]>([]);
+  const [notes, setNotes] = createSignal<GlobalNoteEntry[]>([]);
   let inputRef: HTMLInputElement | undefined;
   let listBodyRef: HTMLDivElement | undefined;
 
@@ -50,42 +184,135 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
     }
   });
 
-  createEffect(async () => {
-    if (props.isOpen) {
-      setQuery('');
-      setSelectedIndex(0);
-      setTimeout(() => inputRef?.focus(), 50);
+  createEffect(() => {
+    if (!props.isOpen) return;
 
-      const pid = props.activeProjectId;
-      if (pid) {
-        try {
-          const fetchedTasks = await invoke<any[]>('list_tasks', { projectId: pid });
-          setTasks(fetchedTasks || []);
-        } catch {
-          setTasks([]);
-        }
-        try {
-          const fetchedNotes = await invoke<any[]>('list_notes', { projectId: pid });
-          setNotes(fetchedNotes || []);
-        } catch {
-          setNotes([]);
-        }
-      } else {
-        setTasks([]);
-        setNotes([]);
-      }
+    let cancelled = false;
+    setQuery('');
+    setSelectedIndex(0);
+    const focusTimer = window.setTimeout(() => inputRef?.focus(), 50);
+
+    onCleanup(() => {
+      cancelled = true;
+      window.clearTimeout(focusTimer);
+    });
+
+    const activePid = props.activeProjectId;
+    const rawProjects = props.projects || [];
+    const targetProjects =
+      rawProjects.length > 0
+        ? [...rawProjects].sort((a, b) => {
+            if (a.id === activePid) return -1;
+            if (b.id === activePid) return 1;
+            return 0;
+          })
+        : activePid
+          ? [{ id: activePid, name: '' } as Project]
+          : [];
+
+    if (targetProjects.length === 0) {
+      setTasks([]);
+      setNotes([]);
+      return;
     }
+
+    void (async () => {
+      const [taskResults, noteResults] = await Promise.all([
+        Promise.allSettled(
+          targetProjects.map(async (proj) => {
+            const fetchedTasks = await invoke<Task[]>('list_tasks', { projectId: proj.id });
+            return (fetchedTasks || []).map((task) => ({
+              task,
+              projectId: proj.id,
+              projectName: proj.name,
+            }));
+          })
+        ),
+        Promise.allSettled(
+          targetProjects.map(async (proj) => {
+            const fetchedNotes = await invoke<Note[]>('list_notes', { projectId: proj.id });
+            return (fetchedNotes || []).map((note) => ({
+              note,
+              projectId: proj.id,
+              projectName: proj.name,
+            }));
+          })
+        ),
+      ]);
+
+      if (cancelled) return;
+
+      const allTasks: GlobalTaskEntry[] = [];
+      for (const res of taskResults) {
+        if (res.status === 'fulfilled') {
+          allTasks.push(...res.value);
+        }
+      }
+      setTasks(allTasks);
+
+      const allNotes: GlobalNoteEntry[] = [];
+      for (const res of noteResults) {
+        if (res.status === 'fulfilled') {
+          allNotes.push(...res.value);
+        }
+      }
+      setNotes(allNotes);
+    })();
   });
 
-  const allItems = (): CommandItem[] => {
+  const handleToggleLore = () => {
+    const current = localStorage.getItem('noven_show_lore_subtitles') !== 'false';
+    const next = !current;
+    localStorage.setItem('noven_show_lore_subtitles', String(next));
+    window.dispatchEvent(new CustomEvent('noven-lore-subtitles-changed', { detail: next }));
+    toastStore.info(`Podtytuły Lore: ${next ? 'włączone' : 'wyłączone'}`);
+  };
+
+  const handleSyncVault = async () => {
+    const pid = props.activeProjectId;
+    if (!pid) {
+      toastStore.info('Wybierz najpierw projekt, aby zsynchronizować Vault');
+      return;
+    }
+    try {
+      const res = await invoke<{ tasks_synced?: number; notes_synced?: number }>('sync_project_vault', {
+        projectId: pid,
+      });
+      toastStore.success(
+        `Zsynchronizowano Vault (${res?.tasks_synced ?? 0} zadań, ${res?.notes_synced ?? 0} notatek)`
+      );
+    } catch (e) {
+      toastStore.error(`Błąd synchronizacji Vault: ${e}`);
+    }
+  };
+
+  const handleTogglePomodoro = () => {
+    if (isPomodoroRunning()) {
+      pausePomodoro();
+      toastStore.info('Pomodoro wstrzymane');
+    } else {
+      startPomodoro();
+      toastStore.success('Pomodoro uruchomione');
+    }
+  };
+
+  const handleToggleBentoMode = () => {
+    const next = activePreset().layoutType === 'grid' ? 'canvas' : 'grid';
+    setLayoutType(next);
+    toastStore.info(
+      `Tryb Bento: ${next === 'grid' ? 'Ustrukturyzowana Siatka' : 'Swobodna Canva'}`
+    );
+  };
+
+  const allItems = createMemo<CommandItem[]>(() => {
     const items: CommandItem[] = [
       // KOMENDY
       {
         id: 'cmd-quick-task',
         category: 'KOMENDY',
         title: 'Nowe zadanie',
-        subtitle: 'Szybkie dodanie taska',
-        icon: '⚡',
+        subtitle: 'Szybkie dodanie atomu zadania',
+        icon: 'zap',
         shortcut: getShortcutKey('open_quick_task') || 'Ctrl+Shift+N',
         action: () => {
           props.onClose();
@@ -93,73 +320,30 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         },
       },
       {
-        id: 'cmd-shortcuts',
+        id: 'cmd-new-note',
         category: 'KOMENDY',
-        title: 'Konfiguracja skrótów klawiszowych',
-        subtitle: 'Dostosuj przypisania klawiszy i paletę komend',
-        icon: '⌨',
-        shortcut: getShortcutKey('open_command_palette') || 'Ctrl+K',
+        title: 'Nowa Notatka',
+        subtitle: 'Utwórz i otwórz nową notatkę .nvt',
+        icon: 'note-plus',
         action: () => {
           props.onClose();
-          props.onOpenShortcuts?.();
+          if (props.onCreateNote) {
+            props.onCreateNote();
+          } else {
+            props.onNavigateTab('notes');
+          }
         },
       },
       {
-        id: 'cmd-slash-commands',
+        id: 'cmd-pomodoro',
         category: 'KOMENDY',
-        title: 'Dostosuj komendy Slash (/) w edytorze',
-        subtitle: 'Zarządzaj szablonami wyróżnień, wykresów i bloków NVT',
-        icon: '⚡',
+        title: 'Start / Pauza Pomodoro',
+        subtitle: isPomodoroRunning() ? 'Aktualnie trwa odliczanie' : 'Uruchom sesję skupienia',
+        icon: 'timer',
+        shortcut: getShortcutKey('toggle_pomodoro') || 'Alt+P',
         action: () => {
           props.onClose();
-          props.onOpenSlashCommands?.();
-        },
-      },
-      {
-        id: 'cmd-nvt-guide',
-        category: 'KOMENDY',
-        title: 'Przewodnik & Poligon NovumText (.nvt)',
-        subtitle: 'Interaktywna składnia, callouty, live AST',
-        icon: '📖',
-        action: () => {
-          props.onClose();
-          props.onOpenNvtGuide?.();
-        },
-      },
-      {
-        id: 'cmd-noven-lite',
-        category: 'KOMENDY',
-        title: 'Noven Lite — Czytnik & Edytor Zen',
-        subtitle: 'Błyskawiczny czytnik i edytor notatek Markdown & NVT',
-        icon: '⚡',
-        shortcut: getShortcutKey('open_noven_lite') || 'Ctrl+Shift+L',
-        action: () => {
-          props.onClose();
-          props.onOpenNovenLite?.();
-        },
-      },
-      {
-        id: 'cmd-new-project',
-        category: 'KOMENDY',
-        title: 'Nowy projekt',
-        subtitle: 'Utwórz nowy projekt',
-        icon: '⊕',
-        shortcut: getShortcutKey('new_project') || 'Ctrl+N',
-        action: () => {
-          props.onClose();
-          props.onOpenNewProject();
-        },
-      },
-      {
-        id: 'cmd-settings',
-        category: 'KOMENDY',
-        title: 'Ustawienia aplikacji & AI Matrix',
-        subtitle: 'Motywy, modele LLM, parametry',
-        icon: '⚙',
-        shortcut: getShortcutKey('open_settings') || 'Ctrl+,',
-        action: () => {
-          props.onClose();
-          props.onOpenSettings();
+          handleTogglePomodoro();
         },
       },
       {
@@ -167,7 +351,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         category: 'KOMENDY',
         title: 'Przejdź do: Mój Dzień & Kalendarz (Kokpit)',
         subtitle: 'Plan tygodnia, wydarzenia i zadania na dziś',
-        icon: '☀',
+        icon: 'sun',
         action: () => {
           props.onClose();
           props.onOpenCockpit?.();
@@ -176,20 +360,31 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
       {
         id: 'cmd-home',
         category: 'KOMENDY',
-        title: 'Przejdź do: Ekran Startowy (Home)',
+        title: 'Przejdź do: Ekran Główny (Bento Workspace)',
         subtitle: 'Widżety Bento i lista projektów',
-        icon: '⌂',
-        shortcut: getShortcutKey('nav_home') || 'Alt+H',
+        icon: 'home',
+        shortcut: getShortcutKey('nav_home') || 'Alt+0',
         action: () => {
           props.onClose();
           props.onOpenHome?.();
         },
       },
       {
+        id: 'cmd-bento-mode',
+        category: 'KOMENDY',
+        title: 'Przełącz tryb Bento (Siatka / Płótno)',
+        subtitle: `Obecnie: ${activePreset().layoutType === 'grid' ? 'Siatka Bento' : 'Swobodna Canva'}`,
+        icon: 'grid',
+        action: () => {
+          props.onClose();
+          handleToggleBentoMode();
+        },
+      },
+      {
         id: 'cmd-tab-kanban',
         category: 'KOMENDY',
         title: 'Przejdź do: Tablica Kanban',
-        icon: '📋',
+        icon: 'kanban',
         shortcut: getShortcutKey('nav_kanban') || 'Alt+1',
         action: () => {
           props.onClose();
@@ -200,7 +395,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         id: 'cmd-tab-table',
         category: 'KOMENDY',
         title: 'Przejdź do: Tabela Wszystkich Zadań',
-        icon: '📋',
+        icon: 'table',
         shortcut: getShortcutKey('nav_table') || 'Alt+6',
         action: () => {
           props.onClose();
@@ -208,30 +403,32 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         },
       },
       {
-        id: 'cmd-tab-timeline',
-        category: 'KOMENDY',
-        title: 'Przejdź do: Terminarz i Oś Czasu',
-        icon: '📅',
-        action: () => {
-          props.onClose();
-          props.onNavigateTab('timeline');
-        },
-      },
-      {
         id: 'cmd-tab-calendar',
         category: 'KOMENDY',
         title: 'Przejdź do: Kalendarz Projektu',
-        icon: '🗓',
+        icon: 'calendar',
+        shortcut: getShortcutKey('nav_calendar') || 'Alt+7',
         action: () => {
           props.onClose();
           props.onNavigateTab('calendar');
         },
       },
       {
+        id: 'cmd-tab-timeline',
+        category: 'KOMENDY',
+        title: 'Przejdź do: Terminarz i Oś Czasu',
+        icon: 'timeline',
+        shortcut: getShortcutKey('nav_timeline') || 'Alt+8',
+        action: () => {
+          props.onClose();
+          props.onNavigateTab('timeline');
+        },
+      },
+      {
         id: 'cmd-tab-notes',
         category: 'KOMENDY',
         title: 'Przejdź do: Notatki NovumText',
-        icon: '📝',
+        icon: 'notes',
         shortcut: getShortcutKey('nav_notes') || 'Alt+2',
         action: () => {
           props.onClose();
@@ -242,7 +439,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         id: 'cmd-tab-charts',
         category: 'KOMENDY',
         title: 'Przejdź do: Wykresy i Statystyki',
-        icon: '📊',
+        icon: 'charts',
         shortcut: getShortcutKey('nav_charts') || 'Alt+3',
         action: () => {
           props.onClose();
@@ -253,7 +450,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         id: 'cmd-tab-graph',
         category: 'KOMENDY',
         title: 'Przejdź do: Graf Powiązań Wiedzy',
-        icon: '🕸',
+        icon: 'graph',
         shortcut: getShortcutKey('nav_graph') || 'Alt+4',
         action: () => {
           props.onClose();
@@ -264,7 +461,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         id: 'cmd-tab-sprints',
         category: 'KOMENDY',
         title: 'Przejdź do: Sprinty i Planowanie',
-        icon: '⏱',
+        icon: 'timer',
         shortcut: getShortcutKey('nav_sprints') || 'Alt+5',
         action: () => {
           props.onClose();
@@ -276,11 +473,150 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         category: 'KOMENDY',
         title: 'Przejdź do: Agent Novus AI',
         subtitle: 'Multi-projektowy agent i orkiestrator wiedzy',
-        icon: '🤖',
+        icon: 'bot',
         shortcut: getShortcutKey('open_novus') || 'Ctrl+Shift+A',
         action: () => {
           props.onClose();
           props.onNavigateTab('novus');
+        },
+      },
+      {
+        id: 'cmd-team',
+        category: 'KOMENDY',
+        title: 'Otwórz Zespół projektu',
+        subtitle: 'Członkowie zespołu i role',
+        icon: 'users',
+        action: () => {
+          props.onClose();
+          props.onOpenTeam?.();
+        },
+      },
+      {
+        id: 'cmd-sync-vault',
+        category: 'KOMENDY',
+        title: 'Synchronizuj Vault projektu',
+        subtitle: 'Odśwież zadania i notatki z plików projektu na dysku',
+        icon: 'sync',
+        action: () => {
+          props.onClose();
+          void handleSyncVault();
+        },
+      },
+      {
+        id: 'cmd-toggle-lore',
+        category: 'KOMENDY',
+        title: 'Przełącz podtytuły Lore',
+        subtitle: 'Pokaż lub ukryj poetyckie podtytuły w pasku zakładek',
+        icon: 'sparkles',
+        action: () => {
+          props.onClose();
+          handleToggleLore();
+        },
+      },
+      {
+        id: 'cmd-theme-dark',
+        category: 'KOMENDY',
+        title: 'Motyw: Noven Dark',
+        subtitle: 'Domyślny ciemny motyw roboczego kokpitu',
+        icon: 'palette',
+        action: () => {
+          props.onClose();
+          themeManager.applyTheme('dark');
+          toastStore.success('Aktywowano motyw: Noven Dark');
+        },
+      },
+      {
+        id: 'cmd-theme-light',
+        category: 'KOMENDY',
+        title: 'Motyw: Noven Light',
+        subtitle: 'Jasny motyw wysokiego kontrastu',
+        icon: 'palette',
+        action: () => {
+          props.onClose();
+          themeManager.applyTheme('light');
+          toastStore.success('Aktywowano motyw: Noven Light');
+        },
+      },
+      {
+        id: 'cmd-theme-midnight',
+        category: 'KOMENDY',
+        title: 'Motyw: Noven Midnight',
+        subtitle: 'Głęboka czerń OLED',
+        icon: 'palette',
+        action: () => {
+          props.onClose();
+          themeManager.applyTheme('midnight');
+          toastStore.success('Aktywowano motyw: Noven Midnight (OLED)');
+        },
+      },
+      {
+        id: 'cmd-new-project',
+        category: 'KOMENDY',
+        title: 'Nowy projekt',
+        subtitle: 'Utwórz nowy projekt',
+        icon: 'plus',
+        shortcut: getShortcutKey('new_project') || 'Ctrl+N',
+        action: () => {
+          props.onClose();
+          props.onOpenNewProject();
+        },
+      },
+      {
+        id: 'cmd-noven-lite',
+        category: 'KOMENDY',
+        title: 'Noven Lite — Czytnik & Edytor Zen',
+        subtitle: 'Błyskawiczny czytnik i edytor notatek Markdown & NVT',
+        icon: 'book',
+        shortcut: getShortcutKey('open_noven_lite') || 'Ctrl+Shift+L',
+        action: () => {
+          props.onClose();
+          props.onOpenNovenLite?.();
+        },
+      },
+      {
+        id: 'cmd-nvt-guide',
+        category: 'KOMENDY',
+        title: 'Przewodnik & Poligon NovumText (.nvt)',
+        subtitle: 'Interaktywna składnia, callouty, live AST',
+        icon: 'book',
+        action: () => {
+          props.onClose();
+          props.onOpenNvtGuide?.();
+        },
+      },
+      {
+        id: 'cmd-slash-commands',
+        category: 'KOMENDY',
+        title: 'Dostosuj komendy Slash (/) w edytorze',
+        subtitle: 'Zarządzaj szablonami wyróżnień, wykresów i bloków NVT',
+        icon: 'zap',
+        action: () => {
+          props.onClose();
+          props.onOpenSlashCommands?.();
+        },
+      },
+      {
+        id: 'cmd-shortcuts',
+        category: 'KOMENDY',
+        title: 'Konfiguracja skrótów klawiszowych',
+        subtitle: 'Dostosuj przypisania klawiszy i paletę komend',
+        icon: 'keyboard',
+        shortcut: getShortcutKey('open_command_palette') || 'Ctrl+K',
+        action: () => {
+          props.onClose();
+          props.onOpenShortcuts?.();
+        },
+      },
+      {
+        id: 'cmd-settings',
+        category: 'KOMENDY',
+        title: 'Ustawienia aplikacji & AI Matrix',
+        subtitle: 'Motywy, modele LLM, parametry',
+        icon: 'settings',
+        shortcut: getShortcutKey('open_settings') || 'Ctrl+,',
+        action: () => {
+          props.onClose();
+          props.onOpenSettings();
         },
       },
     ];
@@ -292,7 +628,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         category: 'PROJEKTY',
         title: proj.name,
         subtitle: proj.short_desc || 'Otwórz projekt',
-        icon: '📁',
+        icon: 'folder',
         action: () => {
           props.onClose();
           props.onSelectProject(proj.id);
@@ -300,43 +636,59 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
       });
     });
 
-    // TASKI
-    tasks().forEach((t) => {
+    // ZADANIA
+    tasks().forEach((entry) => {
+      const t = entry.task;
+      const projPrefix = entry.projectName ? `${entry.projectName} • ` : '';
       items.push({
         id: `task-${t.id}`,
-        category: 'TASKI',
+        category: 'ZADANIA',
         title: t.title,
-        subtitle: `Priorytet: ${t.priority || 'none'}`,
-        icon: t.completed_at ? '☑' : '☐',
+        subtitle: `${projPrefix}Priorytet: ${t.priority || 'none'}`,
+        icon: t.completed_at ? 'task-done' : 'task-todo',
         action: () => {
           props.onClose();
-          props.onNavigateTab('kanban');
+          if (props.onOpenTask) {
+            props.onOpenTask(entry.projectId, t);
+          } else {
+            if (entry.projectId && entry.projectId !== props.activeProjectId) {
+              props.onSelectProject(entry.projectId);
+            }
+            props.onNavigateTab('kanban');
+          }
         },
       });
     });
 
     // NOTATKI
-    notes().forEach((n) => {
+    notes().forEach((entry) => {
+      const n = entry.note;
+      const projPrefix = entry.projectName ? `${entry.projectName} • ` : '';
       items.push({
         id: `note-${n.id}`,
         category: 'NOTATKI',
         title: n.title,
-        subtitle: 'Otwórz notatkę w edytorze',
-        icon: '📄',
+        subtitle: `${projPrefix}Otwórz notatkę w edytorze`,
+        icon: 'notes',
         action: () => {
           props.onClose();
-          props.onNavigateTab('notes');
-          if (props.onSelectNote) {
-            props.onSelectNote(n.id);
+          if (props.onOpenNote) {
+            props.onOpenNote(entry.projectId, n.id);
+          } else {
+            if (entry.projectId && entry.projectId !== props.activeProjectId) {
+              props.onSelectProject(entry.projectId);
+            }
+            props.onNavigateTab('notes');
+            props.onSelectNote?.(n.id);
           }
         },
       });
     });
 
     return items;
-  };
+  });
 
-  const filteredItems = (): CommandItem[] => {
+  const filteredItems = createMemo<CommandItem[]>(() => {
     const q = query().trim().toLowerCase();
     if (!q) return allItems();
 
@@ -346,39 +698,57 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         (item.subtitle && item.subtitle.toLowerCase().includes(q)) ||
         item.category.toLowerCase().includes(q)
     );
-  };
+  });
 
-  const handleKeyDown = (e: KeyboardEvent) => {
+  const groupedSections = createMemo(() => {
+    const items = filteredItems();
+    const buckets = new Map<CommandCategory, { item: CommandItem; flatIndex: number }[]>();
+    for (const cat of CATEGORY_ORDER) {
+      buckets.set(cat, []);
+    }
+    items.forEach((item, flatIndex) => {
+      buckets.get(item.category)?.push({ item, flatIndex });
+    });
+
+    return CATEGORY_ORDER.map((category) => ({
+      category,
+      items: buckets.get(category) || [],
+    })).filter((section) => section.items.length > 0);
+  });
+
+  createEffect(() => {
     if (!props.isOpen) return;
 
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      const count = filteredItems().length;
-      if (count > 0) {
-        setSelectedIndex((prev) => (prev + 1) % count);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        const count = filteredItems().length;
+        if (count > 0) {
+          setSelectedIndex((prev) => (prev + 1) % count);
+        }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        const count = filteredItems().length;
+        if (count > 0) {
+          setSelectedIndex((prev) => (prev - 1 + count) % count);
+        }
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const list = filteredItems();
+        const item = list[selectedIndex()];
+        if (item) {
+          item.action();
+        }
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        props.onClose();
       }
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      const count = filteredItems().length;
-      if (count > 0) {
-        setSelectedIndex((prev) => (prev - 1 + count) % count);
-      }
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      const list = filteredItems();
-      const item = list[selectedIndex()];
-      if (item) {
-        item.action();
-      }
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      props.onClose();
-    }
-  };
+    };
 
-  window.addEventListener('keydown', handleKeyDown);
-  onCleanup(() => {
-    window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown);
+    onCleanup(() => {
+      window.removeEventListener('keydown', handleKeyDown);
+    });
   });
 
   return (
@@ -386,12 +756,12 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
       <div class="command-palette-overlay" onClick={props.onClose}>
         <div class="command-palette-card" onClick={(e) => e.stopPropagation()}>
           <div class="command-palette-header">
-            <Search size={18} color="#818cf8" style={{ 'margin-right': '12px', 'flex-shrink': 0 }} />
+            <Search size={18} class="command-palette-icon" style={{ 'flex-shrink': 0 }} />
             <input
               ref={inputRef}
               type="text"
               class="command-palette-input"
-              placeholder="Wpisz komendę, nazwę projektu, taska lub notatki..."
+              placeholder="Wpisz komendę, nazwę projektu, zadania lub notatki..."
               value={query()}
               onInput={(e) => {
                 setQuery(e.currentTarget.value);
@@ -406,26 +776,33 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
               when={filteredItems().length > 0}
               fallback={<div class="cp-empty">Brak wyników dla "{query()}"</div>}
             >
-              <For each={filteredItems()}>
-                {(item, idx) => (
-                  <div
-                    class={`cp-item ${idx() === selectedIndex() ? 'selected' : ''}`}
-                    onClick={() => item.action()}
-                    onMouseEnter={() => setSelectedIndex(idx())}
-                  >
-                    <div class="cp-item-left">
-                      <span class="cp-item-icon">{item.icon}</span>
-                      <span class="cp-item-title">{item.title}</span>
-                      <Show when={item.subtitle}>
-                        <span class="cp-item-subtitle">{item.subtitle}</span>
-                      </Show>
-                    </div>
+              <For each={groupedSections()}>
+                {(section) => (
+                  <div class="cp-group">
+                    <div class="cp-group-header">{section.category}</div>
+                    <For each={section.items}>
+                      {(entry) => (
+                        <div
+                          class={`cp-item ${entry.flatIndex === selectedIndex() ? 'selected' : ''}`}
+                          onClick={() => entry.item.action()}
+                          onMouseEnter={() => setSelectedIndex(entry.flatIndex)}
+                        >
+                          <div class="cp-item-left">
+                            <span class="cp-item-icon">{renderCommandIcon(entry.item.icon)}</span>
+                            <span class="cp-item-title">{entry.item.title}</span>
+                            <Show when={entry.item.subtitle}>
+                              <span class="cp-item-subtitle">{entry.item.subtitle}</span>
+                            </Show>
+                          </div>
 
-                    <div class="cp-item-right">
-                      <Show when={item.shortcut}>
-                        <kbd>{item.shortcut}</kbd>
-                      </Show>
-                    </div>
+                          <div class="cp-item-right">
+                            <Show when={entry.item.shortcut}>
+                              <kbd>{entry.item.shortcut}</kbd>
+                            </Show>
+                          </div>
+                        </div>
+                      )}
+                    </For>
                   </div>
                 )}
               </For>

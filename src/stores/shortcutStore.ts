@@ -130,6 +130,30 @@ export const DEFAULT_SHORTCUTS: ShortcutDefinition[] = [
     currentKey: 'Alt+6',
     description: 'Przełącza aktywną zakładkę na Tabelę Zadań',
   },
+  {
+    id: 'nav_calendar',
+    label: 'Widok: Kalendarz Projektu',
+    category: 'Nawigacja',
+    defaultKey: 'Alt+7',
+    currentKey: 'Alt+7',
+    description: 'Przełącza aktywną zakładkę na Kalendarz projektu',
+  },
+  {
+    id: 'nav_timeline',
+    label: 'Widok: Terminarz i Oś Czasu',
+    category: 'Nawigacja',
+    defaultKey: 'Alt+8',
+    currentKey: 'Alt+8',
+    description: 'Przełącza aktywną zakładkę na Oś Czasu',
+  },
+  {
+    id: 'toggle_pomodoro',
+    label: 'Start / Pauza Pomodoro',
+    category: 'Aplikacja',
+    defaultKey: 'Alt+P',
+    currentKey: 'Alt+P',
+    description: 'Uruchamia lub wstrzymuje globalny timer Pomodoro',
+  },
 ];
 
 const STORAGE_KEY = 'noven_custom_shortcuts';
