@@ -1,4 +1,4 @@
-import { type Component, createSignal, Show } from 'solid-js';
+import { type Component, createSignal, createEffect, onCleanup, For, Show } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import {
   Image as ImageIcon,
@@ -9,7 +9,9 @@ import {
   AlignRight,
   Check,
   X,
+  Loader2,
 } from 'lucide-solid';
+import { toastStore } from '../../services/toastStore';
 import '../../styles/modal.css';
 
 interface InsertImageModalProps {
@@ -18,6 +20,9 @@ interface InsertImageModalProps {
   onInsert: (snippet: string) => void;
   projectId?: string;
 }
+
+const SCALE_PRESETS = ['25', '50', '75', '100', '125', '150'];
+const RADIUS_PRESETS = ['0px', '8px', '16px', '50%'];
 
 export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
   const [sourceType, setSourceType] = createSignal<'url' | 'file'>('url');
@@ -32,48 +37,114 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
   const [borderRadius, setBorderRadius] = createSignal('10px');
   const [shadow, setShadow] = createSignal(true);
   const [border, setBorder] = createSignal('rgba(255,255,255,0.12)');
+  const [isDraggingFile, setIsDraggingFile] = createSignal(false);
+  const [isUploading, setIsUploading] = createSignal(false);
+
+  createEffect(() => {
+    if (!props.isOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        props.onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    onCleanup(() => window.removeEventListener('keydown', handleEsc));
+  });
+
+  const processImageFile = (file: File) => {
+    if (!file.type.startsWith('image/') && !/\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(file.name)) {
+      toastStore.warning(`Plik "${file.name}" nie jest rozpoznawanym obrazem`);
+      return;
+    }
+
+    setIsUploading(true);
+    const reader = new FileReader();
+    reader.onload = async (loadEvent) => {
+      const result = loadEvent.target?.result as string;
+      try {
+        if (!result) return;
+        if (props.projectId) {
+          try {
+            const res: any = await invoke('save_project_image', {
+              projectId: props.projectId,
+              folder: 'images',
+              fileName: file.name,
+              base64Data: result,
+              createNote: false,
+            });
+            const resolvedUrl = res.asset_url || res.relative_path;
+            if (!resolvedUrl) {
+              throw new Error('Brak ścieżki zwróconej przez backend');
+            }
+            setImageUrl(resolvedUrl);
+            toastStore.success(`Zapisano obraz "${file.name}" w zasobach projektu`);
+          } catch (err) {
+            console.warn('Could not save image to project assets:', err);
+            toastStore.warning(
+              `Nie udało się zapisać pliku w zasobach projektu (${err}). Użyj adresu URL lub spróbuj ponownie.`
+            );
+            return;
+          }
+        } else {
+          toastStore.warning('Brak aktywnego projektu — nie można zapisać pliku w zasobach projektu.');
+          return;
+        }
+
+        if (!altText() || altText() === 'Podgląd architektury') {
+          setAltText(file.name.replace(/\.[^/.]+$/, ''));
+        }
+      } finally {
+        setIsUploading(false);
+      }
+    };
+    reader.onerror = () => {
+      setIsUploading(false);
+      toastStore.error('Nie udało się odczytać pliku graficznego');
+    };
+    reader.readAsDataURL(file);
+  };
 
   const handleFileUpload = (e: Event) => {
     const input = e.target as HTMLInputElement;
     if (input.files && input.files[0]) {
-      const file = input.files[0];
-      const reader = new FileReader();
-      reader.onload = async (loadEvent) => {
-        const result = loadEvent.target?.result as string;
-        if (result) {
-          if (props.projectId) {
-            try {
-              const res: any = await invoke('save_project_image', {
-                projectId: props.projectId,
-                folder: 'images',
-                fileName: file.name,
-                base64Data: result,
-                createNote: false,
-              });
-              setImageUrl(res.asset_url || res.relative_path);
-            } catch (err) {
-              console.warn('Could not save to project assets, using base64 fallback:', err);
-              setImageUrl(result);
-            }
-          } else {
-            setImageUrl(result);
-          }
-          if (!altText() || altText() === 'Podgląd architektury') {
-            setAltText(file.name.replace(/\.[^/.]+$/, ''));
-          }
+      processImageFile(input.files[0]);
+      input.value = '';
+    }
+  };
+
+  const handleDropZoneDrop = (e: DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingFile(false);
+    const files = e.dataTransfer?.files;
+    if (files && files[0]) {
+      setSourceType('file');
+      processImageFile(files[0]);
+    }
+  };
+
+  const handleModalPaste = (e: ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.startsWith('image/')) {
+        e.preventDefault();
+        const file = items[i].getAsFile();
+        if (file) {
+          setSourceType('file');
+          processImageFile(file);
         }
-      };
-      reader.readAsDataURL(file);
+        return;
+      }
     }
   };
 
   const generateSnippet = () => {
     const parts: string[] = [];
 
-    // 1. Źródło obrazka
     parts.push(`src="${imageUrl()}"`);
 
-    // 2. Skalowanie i wymiary
     if (width() && width() !== 'auto') {
       parts.push(`width=${width()}`);
     }
@@ -85,19 +156,16 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
       parts.push(`scale=${scaleNum}`);
     }
 
-    // 3. Marginesy
     if (marginPreset()) {
       parts.push(`margin="${marginPreset()}"`);
     }
 
-    // 4. Wyrównanie
     if (align() !== 'center') {
       parts.push(`align="${align()}"`);
     } else {
       parts.push(`align="center"`);
     }
 
-    // 5. Stylistyka: zaokrąglenie, cień, ramka
     if (borderRadius() && borderRadius() !== '0px') {
       parts.push(`radius=${borderRadius()}`);
     }
@@ -108,7 +176,6 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
       parts.push(`border="${border()}"`);
     }
 
-    // 6. Podpis & Alt
     if (altText().trim()) {
       parts.push(`alt="${altText().trim()}"`);
     }
@@ -129,67 +196,106 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
       <div class="modal-overlay" onClick={props.onClose}>
         <div
           class="modal-content"
-          style={{ 'max-width': '620px', display: 'flex', 'flex-direction': 'column', 'max-height': '90vh', overflow: 'hidden' }}
+          style={{ width: 'min(620px, 95vw)', display: 'flex', 'flex-direction': 'column', 'max-height': '90vh', overflow: 'hidden' }}
           onClick={(e) => e.stopPropagation()}
+          onPaste={handleModalPaste}
         >
           {/* Nagłówek modala */}
           <div class="modal-header">
             <h3 class="modal-title" style="display: flex; align-items: center; gap: 8px;">
-              <ImageIcon size={18} class="text-accent" />
+              <ImageIcon size={18} style={{ color: 'var(--accent)' }} />
               <span>Wstawianie Obrazka NVT</span>
             </h3>
-            <button class="modal-close-btn" onClick={props.onClose} aria-label="Zamknij"><X size={16} /></button>
+            <button type="button" class="modal-close-btn" onClick={props.onClose} aria-label="Zamknij" title="Zamknij (Esc)">
+              <X size={16} />
+            </button>
           </div>
 
           {/* Formularz ze scrollowalnym ciałem */}
-          <div class="modal-body" style="display: flex; flex-direction: column; gap: 16px; overflow-y: auto; flex: 1; min-height: 0; padding: 20px;">
+          <div class="modal-body" style="padding: 20px;">
             {/* 1. Źródło grafiki: URL vs Plik */}
-            <div>
-              <label style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 6px; display: block;">
-                Źródło Grafiki
-              </label>
-              <div style="display: flex; gap: 8px; margin-bottom: 8px;">
+            <div class="form-group">
+              <label class="form-label">Źródło Grafiki</label>
+              <div style="display: flex; gap: 8px; margin-bottom: 4px;">
                 <button
                   type="button"
-                  class={`btn btn-secondary ${sourceType() === 'url' ? 'btn-primary' : ''}`}
-                  style="font-size: 11px; padding: 5px 12px; display: inline-flex; align-items: center; gap: 6px;"
+                  class={`btn btn-sm ${sourceType() === 'url' ? 'btn-primary' : 'btn-secondary'}`}
                   onClick={() => setSourceType('url')}
                 >
                   <Link size={13} />
-                  <span>Adres URL / Sieć</span>
+                  <span>Adres URL / Ścieżka</span>
                 </button>
                 <button
                   type="button"
-                  class={`btn btn-secondary ${sourceType() === 'file' ? 'btn-primary' : ''}`}
-                  style="font-size: 11px; padding: 5px 12px; display: inline-flex; align-items: center; gap: 6px;"
+                  class={`btn btn-sm ${sourceType() === 'file' ? 'btn-primary' : 'btn-secondary'}`}
                   onClick={() => setSourceType('file')}
                 >
                   <Upload size={13} />
-                  <span>Wybierz Plik z Dysku</span>
+                  <span>Plik z dysku / Upuść / Ctrl+V</span>
                 </button>
               </div>
 
               <Show
                 when={sourceType() === 'url'}
                 fallback={
-                  <div style="display: flex; flex-direction: column; gap: 6px;">
-                    <input
-                      type="file"
-                      accept="image/*"
-                      class="form-control"
-                      onChange={handleFileUpload}
-                      style="font-size: 12px;"
-                    />
-                    <span style="font-size: 10.5px; color: var(--text-muted);">
-                      Wybrany plik zostanie osadzony bezpośrednio w dokumencie jako lokalny data-url.
-                    </span>
+                  <div style="display: flex; flex-direction: column; gap: 8px;">
+                    <label
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setIsDraggingFile(true);
+                      }}
+                      onDragLeave={(e) => {
+                        e.stopPropagation();
+                        setIsDraggingFile(false);
+                      }}
+                      onDrop={handleDropZoneDrop}
+                      style={{
+                        display: 'flex',
+                        'flex-direction': 'column',
+                        'align-items': 'center',
+                        'justify-content': 'center',
+                        gap: '6px',
+                        padding: '16px',
+                        'border-radius': 'var(--radius-md)',
+                        border: isDraggingFile() ? '2px dashed var(--accent)' : '1px dashed var(--border)',
+                        background: isDraggingFile() ? 'var(--accent-subtle)' : 'var(--surface-input)',
+                        color: 'var(--text-secondary)',
+                        cursor: 'pointer',
+                        transition: 'all var(--transition-fast)',
+                        'text-align': 'center',
+                      }}
+                    >
+                      <Show
+                        when={!isUploading()}
+                        fallback={
+                          <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '6px', color: 'var(--accent)', 'font-size': '12px', 'font-weight': 600 }}>
+                            <Loader2 size={15} class="spin" /> Zapisywanie grafiki w zasobach projektu...
+                          </span>
+                        }
+                      >
+                        <Upload size={18} style={{ color: 'var(--accent)' }} />
+                        <span style={{ 'font-size': '12.5px', 'font-weight': 600, color: 'var(--text-primary)' }}>
+                          Kliknij, aby wybrać plik, upuść tutaj lub wklej (Ctrl+V)
+                        </span>
+                        <span style={{ 'font-size': '11px', color: 'var(--text-muted)' }}>
+                          Plik zostanie zapisany w katalogu zasobów projektu (assets/images) i osadzony przez lokalną ścieżkę.
+                        </span>
+                      </Show>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleFileUpload}
+                        style={{ display: 'none' }}
+                      />
+                    </label>
                   </div>
                 }
               >
                 <input
                   type="text"
-                  class="form-control"
-                  placeholder="https://... URL grafiki lub lokalna ścieżka"
+                  class="form-input"
+                  placeholder="https://... URL grafiki lub lokalna ścieżka zasobu"
                   value={imageUrl()}
                   onInput={(e) => setImageUrl(e.currentTarget.value)}
                 />
@@ -197,15 +303,19 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
             </div>
 
             {/* 2. Podgląd na żywo grafiki */}
-            <div>
-              <label style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 6px; display: block;">
-                Podgląd Na Żywo
-              </label>
+            <div class="form-group">
+              <label class="form-label">Podgląd Na Żywo</label>
               <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDraggingFile(true);
+                }}
+                onDragLeave={() => setIsDraggingFile(false)}
+                onDrop={handleDropZoneDrop}
                 style={{
-                  background: 'rgba(15, 23, 42, 0.65)',
-                  border: '1px solid var(--border)',
-                  'border-radius': '8px',
+                  background: 'var(--surface-input)',
+                  border: isDraggingFile() ? '2px dashed var(--accent)' : '1px solid var(--border)',
+                  'border-radius': 'var(--radius-md)',
                   padding: '16px',
                   display: 'flex',
                   'flex-direction': 'column',
@@ -228,7 +338,7 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
                       'max-height': '160px',
                       'border-radius': borderRadius(),
                       border: border() !== 'none' ? `1px solid ${border()}` : 'none',
-                      'box-shadow': shadow() ? '0 10px 25px -5px rgba(0,0,0,0.5), 0 0 15px rgba(99,102,241,0.2)' : 'none',
+                      'box-shadow': shadow() ? 'var(--shadow-lg)' : 'none',
                       'object-fit': 'contain',
                       transition: 'all 0.2s ease',
                     }}
@@ -244,14 +354,12 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
 
             {/* 3. Wymiary i Skalowanie */}
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-              <div>
-                <label style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 4px; display: block;">
-                  Szerokość (width)
-                </label>
+              <div class="form-group">
+                <label class="form-label">Szerokość (width)</label>
                 <div style="display: flex; gap: 6px;">
                   <input
                     type="text"
-                    class="form-control"
+                    class="form-input"
                     value={width()}
                     onInput={(e) => setWidth(e.currentTarget.value)}
                     placeholder="np. 480px, 80%, auto"
@@ -259,8 +367,7 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
                   />
                   <button
                     type="button"
-                    class="btn btn-secondary"
-                    style="padding: 4px 8px; font-size: 11px;"
+                    class="btn btn-secondary btn-sm"
                     onClick={() => setWidth('100%')}
                     title="100% szerokości"
                   >
@@ -268,8 +375,7 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
                   </button>
                   <button
                     type="button"
-                    class="btn btn-secondary"
-                    style="padding: 4px 8px; font-size: 11px;"
+                    class="btn btn-secondary btn-sm"
                     onClick={() => setWidth('480px')}
                     title="480px"
                   >
@@ -278,14 +384,12 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
                 </div>
               </div>
 
-              <div>
-                <label style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 4px; display: block;">
-                  Wysokość (height)
-                </label>
+              <div class="form-group">
+                <label class="form-label">Wysokość (height)</label>
                 <div style="display: flex; gap: 6px;">
                   <input
                     type="text"
-                    class="form-control"
+                    class="form-input"
                     value={height()}
                     onInput={(e) => setHeight(e.currentTarget.value)}
                     placeholder="auto, 240px, 320px"
@@ -293,8 +397,7 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
                   />
                   <button
                     type="button"
-                    class="btn btn-secondary"
-                    style="padding: 4px 8px; font-size: 11px;"
+                    class="btn btn-secondary btn-sm"
                     onClick={() => setHeight('auto')}
                   >
                     auto
@@ -303,48 +406,46 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
               </div>
             </div>
 
-            <div style="display: grid; grid-template-columns: 1fr; gap: 12px;">
-              <div>
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                  <label style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700;">
-                    Skalowanie (scale: {scale()}%)
-                  </label>
-                  <div style="display: flex; gap: 4px;">
-                    {['25', '50', '75', '100', '125', '150'].map((preset) => (
+            <div class="form-group">
+              <div style="display: flex; justify-content: space-between; align-items: center;">
+                <label class="form-label" style={{ margin: 0 }}>
+                  Skalowanie (scale: {scale()}%)
+                </label>
+                <div style="display: flex; gap: 4px;">
+                  <For each={SCALE_PRESETS}>
+                    {(preset) => (
                       <button
                         type="button"
-                        class={`btn btn-secondary ${scale() === preset ? 'btn-primary' : ''}`}
-                        style="padding: 2px 6px; font-size: 10px; border-radius: 4px;"
+                        class={`btn btn-sm ${scale() === preset ? 'btn-primary' : 'btn-secondary'}`}
+                        style="padding: 2px 7px; font-size: 10.5px;"
                         onClick={() => setScale(preset)}
                       >
                         {preset}%
                       </button>
-                    ))}
-                  </div>
+                    )}
+                  </For>
                 </div>
-                <input
-                  type="range"
-                  min="25"
-                  max="150"
-                  step="5"
-                  value={scale()}
-                  onInput={(e) => setScale(e.currentTarget.value)}
-                  style="width: 100%; accent-color: var(--accent); margin-top: 6px;"
-                />
               </div>
+              <input
+                type="range"
+                min="25"
+                max="150"
+                step="5"
+                value={scale()}
+                onInput={(e) => setScale(e.currentTarget.value)}
+                style="width: 100%; accent-color: var(--accent); margin-top: 4px;"
+              />
             </div>
 
             {/* 4. Marginesy & Wyrównanie */}
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-              <div>
-                <label style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 4px; display: block;">
-                  Wyrównanie (align)
-                </label>
+              <div class="form-group">
+                <label class="form-label">Wyrównanie (align)</label>
                 <div style="display: flex; gap: 6px;">
                   <button
                     type="button"
-                    class={`btn btn-secondary ${align() === 'left' ? 'btn-primary' : ''}`}
-                    style="flex: 1; padding: 6px; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; gap: 4px;"
+                    class={`btn btn-sm ${align() === 'left' ? 'btn-primary' : 'btn-secondary'}`}
+                    style="flex: 1;"
                     onClick={() => { setAlign('left'); setMarginPreset('16px 0'); }}
                   >
                     <AlignLeft size={13} />
@@ -352,8 +453,8 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
                   </button>
                   <button
                     type="button"
-                    class={`btn btn-secondary ${align() === 'center' ? 'btn-primary' : ''}`}
-                    style="flex: 1; padding: 6px; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; gap: 4px;"
+                    class={`btn btn-sm ${align() === 'center' ? 'btn-primary' : 'btn-secondary'}`}
+                    style="flex: 1;"
                     onClick={() => { setAlign('center'); setMarginPreset('20px auto'); }}
                   >
                     <AlignCenter size={13} />
@@ -361,8 +462,8 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
                   </button>
                   <button
                     type="button"
-                    class={`btn btn-secondary ${align() === 'right' ? 'btn-primary' : ''}`}
-                    style="flex: 1; padding: 6px; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; gap: 4px;"
+                    class={`btn btn-sm ${align() === 'right' ? 'btn-primary' : 'btn-secondary'}`}
+                    style="flex: 1;"
                     onClick={() => { setAlign('right'); setMarginPreset('16px 0'); }}
                   >
                     <AlignRight size={13} />
@@ -371,13 +472,11 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
                 </div>
               </div>
 
-              <div>
-                <label style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 4px; display: block;">
-                  Margines (margin)
-                </label>
+              <div class="form-group">
+                <label class="form-label">Margines (margin)</label>
                 <input
                   type="text"
-                  class="form-control"
+                  class="form-input"
                   value={marginPreset()}
                   onInput={(e) => setMarginPreset(e.currentTarget.value)}
                   placeholder="np. 20px auto, 16px 0, 0"
@@ -387,43 +486,41 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
 
             {/* 5. Zaokrąglenie i Efekty */}
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-              <div>
-                <label style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 4px; display: block;">
-                  Zaokrąglenie rogów (radius)
-                </label>
+              <div class="form-group">
+                <label class="form-label">Zaokrąglenie rogów (radius)</label>
                 <div style="display: flex; gap: 6px;">
-                  {['0px', '8px', '16px', '50%'].map((r) => (
-                    <button
-                      type="button"
-                      class={`btn btn-secondary ${borderRadius() === r ? 'btn-primary' : ''}`}
-                      style="flex: 1; padding: 4px; font-size: 11px;"
-                      onClick={() => setBorderRadius(r)}
-                    >
-                      {r === '50%' ? 'Koło' : r}
-                    </button>
-                  ))}
+                  <For each={RADIUS_PRESETS}>
+                    {(r) => (
+                      <button
+                        type="button"
+                        class={`btn btn-sm ${borderRadius() === r ? 'btn-primary' : 'btn-secondary'}`}
+                        style="flex: 1;"
+                        onClick={() => setBorderRadius(r)}
+                      >
+                        {r === '50%' ? 'Koło' : r}
+                      </button>
+                    )}
+                  </For>
                 </div>
               </div>
 
-              <div>
-                <label style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 4px; display: block;">
-                  Cień i Obramowanie
-                </label>
-                <div style="display: flex; gap: 10px; align-items: center; margin-top: 4px;">
-                  <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;">
+              <div class="form-group">
+                <label class="form-label">Cień i Obramowanie</label>
+                <div style="display: flex; gap: 10px; align-items: center;">
+                  <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); cursor: pointer; white-space: nowrap;">
                     <input
                       type="checkbox"
                       checked={shadow()}
                       onChange={(e) => setShadow(e.currentTarget.checked)}
                       style="accent-color: var(--accent);"
                     />
-                    <span>Głęboki cień</span>
+                    <span>Cień</span>
                   </label>
                   <select
-                    class="form-control"
+                    class="form-select form-select-sm"
                     value={border()}
                     onChange={(e) => setBorder(e.currentTarget.value)}
-                    style="font-size: 11px; padding: 4px 8px; flex: 1;"
+                    style="flex: 1;"
                   >
                     <option value="none">Brak ramki</option>
                     <option value="rgba(255,255,255,0.12)">Subtelna ramka</option>
@@ -436,26 +533,22 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
 
             {/* 6. Podpis i Alt */}
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-              <div>
-                <label style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 4px; display: block;">
-                  Tekst alternatywny (alt)
-                </label>
+              <div class="form-group">
+                <label class="form-label">Tekst alternatywny (alt)</label>
                 <input
                   type="text"
-                  class="form-control"
+                  class="form-input"
                   value={altText()}
                   onInput={(e) => setAltText(e.currentTarget.value)}
                   placeholder="Krótki opis grafiki"
                 />
               </div>
 
-              <div>
-                <label style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 4px; display: block;">
-                  Podpis pod grafiką (caption)
-                </label>
+              <div class="form-group">
+                <label class="form-label">Podpis pod grafiką (caption)</label>
                 <input
                   type="text"
-                  class="form-control"
+                  class="form-input"
                   value={caption()}
                   onInput={(e) => setCaption(e.currentTarget.value)}
                   placeholder="Opcjonalny podpis"
@@ -464,12 +557,10 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
             </div>
 
             {/* 7. Wygenerowany kod snippetu NVT */}
-            <div>
-              <label style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 4px; display: block;">
-                Generowany Kod NVT
-              </label>
+            <div class="form-group">
+              <label class="form-label">Generowany Kod NVT</label>
               <pre
-                style="background: rgba(0, 0, 0, 0.4); border: 1px solid var(--border); border-radius: 6px; padding: 10px; font-family: var(--font-mono); font-size: 11px; color: #a5b4fc; overflow-x: auto; margin: 0; white-space: pre-wrap; word-break: break-all;"
+                style="background: var(--surface-input); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 10px; font-family: var(--font-mono); font-size: 11.5px; color: var(--accent); overflow-x: auto; margin: 0; white-space: pre-wrap; word-break: break-all;"
               >
                 {generateSnippet().trim()}
               </pre>
@@ -484,9 +575,8 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
             <button
               type="button"
               class="btn btn-primary"
-              style="display: inline-flex; align-items: center; gap: 6px;"
               onClick={handleInsert}
-              disabled={!imageUrl().trim()}
+              disabled={!imageUrl().trim() || isUploading()}
             >
               <Check size={14} />
               <span>Wstaw Obrazek do NVT</span>

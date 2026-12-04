@@ -12,6 +12,7 @@ import {
   deleteCustomCommand,
   type SlashCommand,
 } from '../../stores/customCommandsStore';
+import '../../styles/modal.css';
 
 interface CustomSlashCommandsModalProps {
   isOpen: boolean;
@@ -86,138 +87,80 @@ export const CustomSlashCommandsModal: Component<CustomSlashCommandsModalProps> 
 
   return (
     <Show when={props.isOpen}>
-      <div
-        style={{
-          position: 'fixed',
-          inset: 0,
-          background: 'rgba(0, 0, 0, 0.75)',
-          'backdrop-filter': 'blur(10px)',
-          '-webkit-backdrop-filter': 'blur(10px)',
-          display: 'flex',
-          'align-items': 'center',
-          'justify-content': 'center',
-          'z-index': 1100,
-          animation: 'fadeIn 0.2s ease-out',
-        }}
-        onClick={props.onClose}
-      >
+      <div class="modal-overlay" onClick={props.onClose}>
         <div
-          style={{
-            background: 'rgba(18, 18, 28, 0.98)',
-            border: '1px solid rgba(99, 102, 241, 0.35)',
-            'border-radius': '14px',
-            width: 'min(680px, 94vw)',
-            'max-width': '94vw',
-            'max-height': '88vh',
-            display: 'flex',
-            'flex-direction': 'column',
-            overflow: 'hidden',
-            'box-shadow': '0 25px 50px -12px rgba(0, 0, 0, 0.8), 0 0 30px rgba(99, 102, 241, 0.15)',
-          }}
+          class="modal-content"
+          style={{ width: 'min(680px, 94vw)', 'max-height': '88vh' }}
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
-          <div
-            style={{
-              padding: '16px 20px',
-              'border-bottom': '1px solid rgba(255, 255, 255, 0.08)',
-              display: 'flex',
-              'align-items': 'center',
-              'justify-content': 'space-between',
-              background: 'rgba(24, 24, 38, 0.6)',
-            }}
-          >
+          <div class="modal-header">
             <div style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}>
               <div
                 style={{
                   width: '32px',
                   height: '32px',
-                  'border-radius': '8px',
-                  background: 'rgba(99, 102, 241, 0.2)',
+                  'border-radius': 'var(--radius-md)',
+                  background: 'var(--accent-subtle)',
+                  border: '1px solid var(--accent-border)',
                   display: 'flex',
                   'align-items': 'center',
                   'justify-content': 'center',
-                  color: '#818cf8',
+                  color: 'var(--accent)',
                 }}
               >
-                <Sparkles size={18} />
+                <Sparkles size={17} />
               </div>
               <div>
-                <h3 style={{ margin: 0, 'font-size': '15px', 'font-weight': 600, color: '#ffffff' }}>
+                <h3 class="modal-title" style={{ 'font-size': '15px' }}>
                   Zarządzaj Komendami Slash (/)
                 </h3>
-                <span style={{ 'font-size': '12px', color: '#94a3b8' }}>
+                <span style={{ 'font-size': '12px', color: 'var(--text-muted)' }}>
                   Dostosuj szablony i szybkie komendy autouzupełniania NovumText
                 </span>
               </div>
             </div>
 
             <button
+              type="button"
+              class="modal-close-btn"
               onClick={props.onClose}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: '#94a3b8',
-                cursor: 'pointer',
-                padding: '6px',
-                'border-radius': '6px',
-                display: 'flex',
-                'align-items': 'center',
-                'justify-content': 'center',
-              }}
+              title="Zamknij (Esc)"
+              aria-label="Zamknij"
             >
-              <X size={18} />
+              <X size={16} />
             </button>
           </div>
 
           {/* Subheader / Search & Add */}
           <div
             style={{
-              padding: '12px 20px',
+              padding: '12px 24px',
               display: 'flex',
               'align-items': 'center',
               'justify-content': 'space-between',
               gap: '12px',
-              background: 'rgba(15, 15, 24, 0.5)',
-              'border-bottom': '1px solid rgba(255, 255, 255, 0.05)',
+              background: 'var(--bg-secondary)',
+              'border-bottom': '1px solid var(--border-subtle)',
+              'flex-shrink': 0,
             }}
           >
             <input
               type="text"
+              class="form-input"
               placeholder="Filtruj komendy (np. tip, table, zadanie)..."
               value={search()}
               onInput={(e) => setSearch(e.currentTarget.value)}
-              style={{
-                flex: 1,
-                background: 'rgba(255, 255, 255, 0.05)',
-                border: '1px solid rgba(255, 255, 255, 0.1)',
-                'border-radius': '8px',
-                padding: '7px 12px',
-                color: '#ffffff',
-                'font-size': '12.5px',
-                outline: 'none',
-              }}
+              style={{ flex: 1 }}
             />
 
             <button
+              type="button"
+              class={`btn btn-sm ${isAdding() ? 'btn-danger' : 'btn-primary'}`}
               onClick={() => setIsAdding(!isAdding())}
-              style={{
-                background: isAdding() ? 'rgba(239, 68, 68, 0.2)' : 'linear-gradient(135deg, #4f46e5, #6366f1)',
-                border: isAdding() ? '1px solid rgba(239, 68, 68, 0.4)' : 'none',
-                color: '#ffffff',
-                padding: '7px 14px',
-                'border-radius': '8px',
-                'font-size': '12.5px',
-                'font-weight': 500,
-                cursor: 'pointer',
-                display: 'flex',
-                'align-items': 'center',
-                gap: '6px',
-                transition: 'all 0.15s ease',
-              }}
             >
-              <Show when={isAdding()} fallback={<><Plus size={15} /> Nowa Komenda</>}>
-                Anuluj
+              <Show when={isAdding()} fallback={<><Plus size={14} /><span>Nowa Komenda</span></>}>
+                <span>Anuluj</span>
               </Show>
             </button>
           </div>
@@ -226,126 +169,72 @@ export const CustomSlashCommandsModal: Component<CustomSlashCommandsModalProps> 
           <Show when={isAdding()}>
             <div
               style={{
-                padding: '16px 20px',
-                background: 'rgba(26, 26, 42, 0.9)',
-                'border-bottom': '1px solid rgba(99, 102, 241, 0.25)',
+                padding: '16px 24px',
+                background: 'var(--bg-tertiary)',
+                'border-bottom': '1px solid var(--border)',
                 display: 'flex',
                 'flex-direction': 'column',
-                gap: '10px',
+                gap: '12px',
+                'flex-shrink': 0,
               }}
             >
-              <span style={{ 'font-size': '12px', 'font-weight': 600, color: '#c7d2fe', 'text-transform': 'uppercase' }}>
+              <span style={{ 'font-size': '11px', 'font-weight': 700, color: 'var(--accent)', 'text-transform': 'uppercase', 'letter-spacing': '0.05em' }}>
                 Kreator Nowej Komendy Slash
               </span>
 
               <div style={{ display: 'grid', 'grid-template-columns': '1fr 1fr', gap: '10px' }}>
-                <div>
-                  <label style={{ 'font-size': '11px', color: '#94a3b8', display: 'block', 'margin-bottom': '4px' }}>
-                    Słowo wywołujące (po '/') *
-                  </label>
+                <div class="form-group">
+                  <label class="form-label">Słowo wywołujące (po '/') *</label>
                   <input
                     type="text"
+                    class="form-input"
                     placeholder="np. checklist, adr, bug"
                     value={trigger()}
                     onInput={(e) => setTrigger(e.currentTarget.value)}
-                    style={{
-                      width: '100%',
-                      background: 'rgba(10, 10, 18, 0.6)',
-                      border: '1px solid rgba(255, 255, 255, 0.12)',
-                      'border-radius': '6px',
-                      padding: '7px 10px',
-                      color: '#ffffff',
-                      'font-size': '12px',
-                      'box-sizing': 'border-box',
-                    }}
                   />
                 </div>
 
-                <div>
-                  <label style={{ 'font-size': '11px', color: '#94a3b8', display: 'block', 'margin-bottom': '4px' }}>
-                    Tytuł wyświetlany w menu *
-                  </label>
+                <div class="form-group">
+                  <label class="form-label">Tytuł wyświetlany w menu *</label>
                   <input
                     type="text"
+                    class="form-input"
                     placeholder="np. Szablon Raportu Błędu"
                     value={title()}
                     onInput={(e) => setTitle(e.currentTarget.value)}
-                    style={{
-                      width: '100%',
-                      background: 'rgba(10, 10, 18, 0.6)',
-                      border: '1px solid rgba(255, 255, 255, 0.12)',
-                      'border-radius': '6px',
-                      padding: '7px 10px',
-                      color: '#ffffff',
-                      'font-size': '12px',
-                      'box-sizing': 'border-box',
-                    }}
                   />
                 </div>
               </div>
 
               <div style={{ display: 'grid', 'grid-template-columns': '2fr 1fr 1fr', gap: '10px' }}>
-                <div>
-                  <label style={{ 'font-size': '11px', color: '#94a3b8', display: 'block', 'margin-bottom': '4px' }}>
-                    Opis pomocniczy
-                  </label>
+                <div class="form-group">
+                  <label class="form-label">Opis pomocniczy</label>
                   <input
                     type="text"
+                    class="form-input"
                     placeholder="np. Wstawia checklistę weryfikacji"
                     value={subtitle()}
                     onInput={(e) => setSubtitle(e.currentTarget.value)}
-                    style={{
-                      width: '100%',
-                      background: 'rgba(10, 10, 18, 0.6)',
-                      border: '1px solid rgba(255, 255, 255, 0.12)',
-                      'border-radius': '6px',
-                      padding: '7px 10px',
-                      color: '#ffffff',
-                      'font-size': '12px',
-                      'box-sizing': 'border-box',
-                    }}
                   />
                 </div>
 
-                <div>
-                  <label style={{ 'font-size': '11px', color: '#94a3b8', display: 'block', 'margin-bottom': '4px' }}>
-                    Etykieta (Badge)
-                  </label>
+                <div class="form-group">
+                  <label class="form-label">Etykieta (Badge)</label>
                   <input
                     type="text"
+                    class="form-input"
                     placeholder="np. BUG"
                     value={badge()}
                     onInput={(e) => setBadge(e.currentTarget.value)}
-                    style={{
-                      width: '100%',
-                      background: 'rgba(10, 10, 18, 0.6)',
-                      border: '1px solid rgba(255, 255, 255, 0.12)',
-                      'border-radius': '6px',
-                      padding: '7px 10px',
-                      color: '#ffffff',
-                      'font-size': '12px',
-                      'box-sizing': 'border-box',
-                    }}
                   />
                 </div>
 
-                <div>
-                  <label style={{ 'font-size': '11px', color: '#94a3b8', display: 'block', 'margin-bottom': '4px' }}>
-                    Ikona
-                  </label>
+                <div class="form-group">
+                  <label class="form-label">Ikona</label>
                   <select
+                    class="form-select"
                     value={iconType()}
                     onChange={(e) => setIconType(e.currentTarget.value as any)}
-                    style={{
-                      width: '100%',
-                      background: '#12121c',
-                      border: '1px solid rgba(255, 255, 255, 0.12)',
-                      'border-radius': '6px',
-                      padding: '7px 8px',
-                      color: '#ffffff',
-                      'font-size': '12px',
-                      'box-sizing': 'border-box',
-                    }}
                   >
                     <option value="code">Kod</option>
                     <option value="tip">Wskazówka (Żarówka)</option>
@@ -360,78 +249,32 @@ export const CustomSlashCommandsModal: Component<CustomSlashCommandsModalProps> 
                 </div>
               </div>
 
-              <div>
-                <label style={{ 'font-size': '11px', color: '#94a3b8', display: 'block', 'margin-bottom': '4px' }}>
-                  Szablon tekstu do wstawienia *
-                </label>
+              <div class="form-group">
+                <label class="form-label">Szablon tekstu do wstawienia *</label>
                 <textarea
-                  rows={4}
+                  class="form-textarea"
+                  rows={3}
                   placeholder="Wpisz treść formatowaną NovumText, np. :::callout[tip]{title='Tytuł'}...:::"
                   value={template()}
                   onInput={(e) => setTemplate(e.currentTarget.value)}
-                  style={{
-                    width: '100%',
-                    background: 'rgba(10, 10, 18, 0.6)',
-                    border: '1px solid rgba(255, 255, 255, 0.12)',
-                    'border-radius': '6px',
-                    padding: '8px 10px',
-                    color: '#ffffff',
-                    'font-family': 'monospace',
-                    'font-size': '12px',
-                    'box-sizing': 'border-box',
-                    resize: 'vertical',
-                  }}
+                  style={{ 'font-family': 'var(--font-mono)', 'font-size': '12px' }}
                 />
               </div>
 
               <div style={{ display: 'flex', 'justify-content': 'flex-end', gap: '8px' }}>
-                <button
-                  onClick={resetForm}
-                  style={{
-                    background: 'rgba(255, 255, 255, 0.06)',
-                    border: 'none',
-                    color: '#cbd5e1',
-                    padding: '6px 12px',
-                    'border-radius': '6px',
-                    'font-size': '12px',
-                    cursor: 'pointer',
-                  }}
-                >
+                <button type="button" class="btn btn-secondary btn-sm" onClick={resetForm}>
                   Anuluj
                 </button>
-                <button
-                  onClick={handleSave}
-                  style={{
-                    background: 'linear-gradient(135deg, #10b981, #059669)',
-                    border: 'none',
-                    color: '#ffffff',
-                    padding: '6px 16px',
-                    'border-radius': '6px',
-                    'font-size': '12px',
-                    'font-weight': 600,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    'align-items': 'center',
-                    gap: '6px',
-                  }}
-                >
-                  <Check size={14} /> Zapisz Komendę
+                <button type="button" class="btn btn-primary btn-sm" onClick={handleSave}>
+                  <Check size={14} />
+                  <span>Zapisz Komendę</span>
                 </button>
               </div>
             </div>
           </Show>
 
           {/* Commands List */}
-          <div
-            style={{
-              'flex-grow': 1,
-              'overflow-y': 'auto',
-              padding: '12px 20px',
-              display: 'flex',
-              'flex-direction': 'column',
-              gap: '6px',
-            }}
-          >
+          <div class="modal-body" style={{ padding: '14px 24px', gap: '8px', flex: 1 }}>
             <For each={filteredCommands()}>
               {(cmd) => (
                 <div
@@ -440,22 +283,24 @@ export const CustomSlashCommandsModal: Component<CustomSlashCommandsModalProps> 
                     'align-items': 'center',
                     'justify-content': 'space-between',
                     padding: '10px 14px',
-                    background: cmd.isCustom ? 'rgba(99, 102, 241, 0.08)' : 'rgba(255, 255, 255, 0.02)',
-                    border: cmd.isCustom ? '1px solid rgba(99, 102, 241, 0.25)' : '1px solid rgba(255, 255, 255, 0.06)',
-                    'border-radius': '8px',
-                    transition: 'all 0.15s ease',
+                    background: cmd.isCustom ? 'var(--accent-subtle)' : 'var(--surface-subtle)',
+                    border: cmd.isCustom ? '1px solid var(--accent-border)' : '1px solid var(--border-subtle)',
+                    'border-radius': 'var(--radius-md)',
+                    transition: 'all var(--transition-fast)',
+                    gap: '12px',
                   }}
                 >
                   <div style={{ display: 'flex', 'align-items': 'center', gap: '12px', 'min-width': 0 }}>
                     <div
                       style={{
                         padding: '4px 8px',
-                        background: 'rgba(99, 102, 241, 0.15)',
+                        background: 'var(--accent-subtle)',
+                        border: '1px solid var(--accent-border)',
                         'border-radius': '6px',
-                        'font-family': 'monospace',
+                        'font-family': 'var(--font-mono)',
                         'font-size': '12px',
                         'font-weight': 700,
-                        color: '#a5b4fc',
+                        color: 'var(--accent)',
                         'white-space': 'nowrap',
                       }}
                     >
@@ -463,23 +308,24 @@ export const CustomSlashCommandsModal: Component<CustomSlashCommandsModalProps> 
                     </div>
 
                     <div style={{ display: 'flex', 'flex-direction': 'column', 'min-width': 0 }}>
-                      <span style={{ 'font-size': '13px', 'font-weight': 600, color: '#f8fafc' }}>
+                      <span style={{ 'font-size': '13px', 'font-weight': 600, color: 'var(--text-primary)' }}>
                         {cmd.title}
                       </span>
-                      <span style={{ 'font-size': '11px', color: '#94a3b8', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+                      <span style={{ 'font-size': '11px', color: 'var(--text-muted)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
                         {cmd.subtitle}
                       </span>
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}>
+                  <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'flex-shrink': 0 }}>
                     <span
                       style={{
                         'font-size': '10px',
                         padding: '3px 7px',
                         'border-radius': '4px',
-                        background: cmd.isCustom ? 'rgba(168, 85, 247, 0.2)' : 'rgba(255, 255, 255, 0.06)',
-                        color: cmd.isCustom ? '#c084fc' : '#94a3b8',
+                        background: cmd.isCustom ? 'var(--accent-subtle)' : 'var(--bg-tertiary)',
+                        border: '1px solid var(--border-subtle)',
+                        color: cmd.isCustom ? 'var(--accent)' : 'var(--text-muted)',
                         'font-weight': 600,
                       }}
                     >
@@ -488,19 +334,11 @@ export const CustomSlashCommandsModal: Component<CustomSlashCommandsModalProps> 
 
                     <Show when={cmd.isCustom}>
                       <button
+                        type="button"
+                        class="btn btn-danger btn-icon"
                         onClick={() => deleteCustomCommand(cmd.id)}
                         title="Usuń tę komendę"
-                        style={{
-                          background: 'rgba(239, 68, 68, 0.15)',
-                          border: 'none',
-                          color: '#f87171',
-                          padding: '5px',
-                          'border-radius': '5px',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          'align-items': 'center',
-                          'justify-content': 'center',
-                        }}
+                        aria-label="Usuń tę komendę"
                       >
                         <Trash2 size={13} />
                       </button>
@@ -512,32 +350,12 @@ export const CustomSlashCommandsModal: Component<CustomSlashCommandsModalProps> 
           </div>
 
           {/* Footer */}
-          <div
-            style={{
-              padding: '12px 20px',
-              'border-top': '1px solid rgba(255, 255, 255, 0.08)',
-              background: 'rgba(15, 15, 24, 0.8)',
-              display: 'flex',
-              'align-items': 'center',
-              'justify-content': 'space-between',
-            }}
-          >
-            <span style={{ 'font-size': '11.5px', color: '#94a3b8' }}>
-              Wpisz <code>/</code> w nowej linii edytora, by wywołać menu
+          <div class="modal-footer" style={{ 'justify-content': 'space-between', 'align-items': 'center' }}>
+            <span style={{ 'font-size': '11.5px', color: 'var(--text-muted)' }}>
+              Wpisz <kbd>/</kbd> w nowej linii edytora, by wywołać menu
             </span>
 
-            <button
-              onClick={props.onClose}
-              style={{
-                background: 'rgba(255, 255, 255, 0.08)',
-                border: 'none',
-                color: '#ffffff',
-                padding: '7px 16px',
-                'border-radius': '6px',
-                'font-size': '12px',
-                cursor: 'pointer',
-              }}
-            >
+            <button type="button" class="btn btn-secondary" onClick={props.onClose}>
               Zamknij
             </button>
           </div>

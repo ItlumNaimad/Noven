@@ -1,10 +1,11 @@
-import { type Component, createSignal, createEffect, For, Show } from 'solid-js';
+import { type Component, createSignal, createEffect, onCleanup, For, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { invoke } from '@tauri-apps/api/core';
 import { renderMermaidDiagrams } from '../../lib/mermaidRenderer';
-import { BookOpen, FileText, Search, Copy, Check, ExternalLink, Sparkles, Plus, Grid, Columns } from 'lucide-solid';
+import { BookOpen, FileText, Search, Copy, Check, ExternalLink, Sparkles, Plus, Grid, Columns, X } from 'lucide-solid';
 import { handleEditorKeyDown } from '../../lib/editorUtils';
 import { toastStore } from '../../services/toastStore';
+import '../../styles/modal.css';
 import '../../styles/editor.css';
 
 interface NvtGuideModalProps {
@@ -851,22 +852,26 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
   const [copiedId, setCopiedId] = createSignal<string | null>(null);
   const [copiedStudio, setCopiedStudio] = createSignal(false);
   const [isParsing, setIsParsing] = createSignal(false);
+  const [parseMs, setParseMs] = createSignal<number | null>(null);
   let previewContainerRef: HTMLDivElement | undefined;
 
   // Funkcja kompilacji NVT -> HTML
   const parseNvt = async (code: string) => {
     setIsParsing(true);
+    const t0 = performance.now();
     try {
       const html = await invoke<string>('parse_nvt_content', { content: code });
+      setParseMs(performance.now() - t0);
       const processed = html
         ? enhanceRenderedNvtHtml(html)
-        : '<div style="color: #908fa0; padding: 20px;" data-nvt-style="color: #908fa0; padding: 20px;">Dokument pusty...</div>';
+        : '<div style="color: var(--text-muted); padding: 20px;">Dokument pusty...</div>';
       setRenderedHtml(processed);
     } catch (err) {
       console.warn('Tauri IPC parse_nvt_content fallback:', err);
+      setParseMs(performance.now() - t0);
       const fallbackHtml = code.trim()
         ? enhanceRenderedNvtHtml(compileNvtFallback(code))
-        : '<div style="color: #908fa0; padding: 20px;" data-nvt-style="color: #908fa0; padding: 20px;">Dokument pusty...</div>';
+        : '<div style="color: var(--text-muted); padding: 20px;">Dokument pusty...</div>';
       setRenderedHtml(fallbackHtml);
     } finally {
       setIsParsing(false);
@@ -962,12 +967,10 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
   };
 
   createEffect(() => {
-    if (props.isOpen) {
-      window.addEventListener('keydown', handleKeyDown);
-      parseNvt(playgroundText());
-    } else {
-      window.removeEventListener('keydown', handleKeyDown);
-    }
+    if (!props.isOpen) return;
+    window.addEventListener('keydown', handleKeyDown);
+    parseNvt(playgroundText());
+    onCleanup(() => window.removeEventListener('keydown', handleKeyDown));
   });
 
   const lineCount = () => {
@@ -997,18 +1000,20 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
   return (
     <Show when={props.isOpen}>
       <Portal>
-        <div class="nvt-cheatsheet-overlay" onClick={props.onClose}>
+        <div class="modal-overlay" onClick={props.onClose}>
           <div
-            class="nvt-cheatsheet-modal"
+            class="nvt-guide-modal"
             style={{
               width: 'min(1080px, 94vw)',
               'max-width': '94vw',
               height: '88vh',
               'max-height': '860px',
-              background: '#0c0d14',
-              border: '1px solid rgba(192, 193, 255, 0.22)',
-              'box-shadow': '0 25px 60px rgba(0, 0, 0, 0.9), 0 0 45px rgba(99, 102, 241, 0.18)',
-              'border-radius': '16px',
+              background: 'var(--surface-glass-strong)',
+              'backdrop-filter': 'blur(24px)',
+              '-webkit-backdrop-filter': 'blur(24px)',
+              border: '1px solid var(--border)',
+              'box-shadow': 'var(--shadow-modal)',
+              'border-radius': 'var(--radius-xl)',
               display: 'flex',
               'flex-direction': 'column',
               overflow: 'hidden',
@@ -1022,8 +1027,10 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                 'align-items': 'center',
                 'justify-content': 'space-between',
                 padding: '12px 22px',
-                background: '#12131c',
-                'border-bottom': '1px solid rgba(192, 193, 255, 0.15)',
+                background: 'var(--bg-secondary)',
+                'border-bottom': '1px solid var(--border-subtle)',
+                gap: '12px',
+                'flex-wrap': 'wrap',
               }}
             >
               <div style={{ display: 'flex', 'align-items': 'center', gap: '12px' }}>
@@ -1031,55 +1038,53 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                   style={{
                     width: '36px',
                     height: '36px',
-                    'border-radius': '8px',
-                    background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.25) 0%, rgba(168, 85, 247, 0.25) 100%)',
-                    border: '1px solid rgba(192, 193, 255, 0.3)',
+                    'border-radius': 'var(--radius-md)',
+                    background: 'var(--accent-subtle)',
+                    border: '1px solid var(--accent-border)',
                     display: 'flex',
                     'align-items': 'center',
                     'justify-content': 'center',
-                    'box-shadow': '0 0 15px rgba(99, 102, 241, 0.3)',
+                    color: 'var(--accent)',
                   }}
                 >
-                  <BookOpen size={18} color="#c0c1ff" />
+                  <BookOpen size={18} />
                 </div>
                 <div>
                   <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
-                    <span style={{ 'font-size': '15px', 'font-weight': '700', color: '#f1f0f5' }}>
+                    <span style={{ 'font-size': '15px', 'font-weight': '700', color: 'var(--text-primary)' }}>
                       Przewodnik & Ściągawka NovumText (.nvt)
                     </span>
                     <span
                       style={{
                         'font-size': '10px',
-                        'font-family': 'monospace',
+                        'font-family': 'var(--font-mono)',
                         'font-weight': '700',
-                        color: '#c0c1ff',
-                        background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.2) 0%, rgba(168, 85, 247, 0.2) 100%)',
-                        border: '1px solid rgba(192, 193, 255, 0.35)',
+                        color: 'var(--accent)',
+                        background: 'var(--accent-subtle)',
+                        border: '1px solid var(--accent-border)',
                         padding: '2px 7px',
-                        'border-radius': '5px',
-                        'box-shadow': '0 0 8px rgba(99, 102, 241, 0.2)',
+                        'border-radius': 'var(--radius-sm)',
                       }}
                     >
                       AST Engine v2.4
                     </span>
                   </div>
-                  <div style={{ 'font-size': '11.5px', color: '#908fa0', 'margin-top': '2px' }}>
+                  <div style={{ 'font-size': '11.5px', color: 'var(--text-muted)', 'margin-top': '2px' }}>
                     Przeglądaj wzorce składni lub testuj je w czasie rzeczywistym w poligońskim kompilatorze JIT
                   </div>
                 </div>
               </div>
 
-              {/* ŚRODKOWY PRZEŁĄCZNIK WIDOKÓW: [ ⊞ Katalog Kart ] vs [ ◫ Poligon & Podgląd ] */}
+              {/* ŚRODKOWY PRZEŁĄCZNIK WIDOKÓW: [ Katalog Kart ] vs [ Poligon & Podgląd ] */}
               <div
                 style={{
                   display: 'flex',
                   'align-items': 'center',
                   gap: '4px',
-                  background: 'rgba(255, 255, 255, 0.04)',
-                  padding: '4px',
-                  'border-radius': '8px',
-                  border: '1px solid rgba(192, 193, 255, 0.16)',
-                  'box-shadow': 'inset 0 1px 3px rgba(0, 0, 0, 0.4)',
+                  background: 'var(--bg-primary)',
+                  padding: '3px',
+                  'border-radius': 'var(--radius-md)',
+                  border: '1px solid var(--border)',
                 }}
               >
                 <button
@@ -1090,17 +1095,14 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                     'border-radius': '6px',
                     'font-size': '12px',
                     'font-weight': guideViewMode() === 'cards' ? '700' : '500',
-                    background: guideViewMode() === 'cards'
-                      ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)'
-                      : 'transparent',
-                    color: guideViewMode() === 'cards' ? '#ffffff' : '#94a3b8',
-                    border: guideViewMode() === 'cards' ? '1px solid rgba(192, 193, 255, 0.4)' : '1px solid transparent',
-                    'box-shadow': guideViewMode() === 'cards' ? '0 0 12px rgba(99, 102, 241, 0.4)' : 'none',
+                    background: guideViewMode() === 'cards' ? 'var(--accent)' : 'transparent',
+                    color: guideViewMode() === 'cards' ? '#ffffff' : 'var(--text-secondary)',
+                    border: '1px solid transparent',
                     cursor: 'pointer',
                     display: 'flex',
                     'align-items': 'center',
                     gap: '6px',
-                    transition: 'all 0.18s ease',
+                    transition: 'all var(--transition-normal)',
                   }}
                 >
                   <Grid size={14} />
@@ -1115,17 +1117,14 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                     'border-radius': '6px',
                     'font-size': '12px',
                     'font-weight': guideViewMode() === 'studio' ? '700' : '500',
-                    background: guideViewMode() === 'studio'
-                      ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)'
-                      : 'transparent',
-                    color: guideViewMode() === 'studio' ? '#ffffff' : '#94a3b8',
-                    border: guideViewMode() === 'studio' ? '1px solid rgba(192, 193, 255, 0.4)' : '1px solid transparent',
-                    'box-shadow': guideViewMode() === 'studio' ? '0 0 12px rgba(99, 102, 241, 0.4)' : 'none',
+                    background: guideViewMode() === 'studio' ? 'var(--accent)' : 'transparent',
+                    color: guideViewMode() === 'studio' ? '#ffffff' : 'var(--text-secondary)',
+                    border: '1px solid transparent',
                     cursor: 'pointer',
                     display: 'flex',
                     'align-items': 'center',
                     gap: '6px',
-                    transition: 'all 0.18s ease',
+                    transition: 'all var(--transition-normal)',
                   }}
                 >
                   <Columns size={14} />
@@ -1134,19 +1133,19 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
               </div>
 
               {/* PRAWA STRONA: JIT STATUS & CLOSE */}
-              <div style={{ display: 'flex', 'align-items': 'center', gap: '12px' }}>
+              <div style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}>
                 <div
                   style={{
                     display: 'flex',
                     'align-items': 'center',
                     gap: '6px',
                     'font-size': '11px',
-                    'font-family': 'monospace',
-                    color: isParsing() ? '#c0c1ff' : '#34d399',
-                    background: 'rgba(255, 255, 255, 0.04)',
+                    'font-family': 'var(--font-mono)',
+                    color: isParsing() ? 'var(--accent)' : 'var(--success)',
+                    background: 'var(--surface-subtle)',
                     padding: '4px 10px',
                     'border-radius': '6px',
-                    border: '1px solid rgba(255, 255, 255, 0.08)',
+                    border: '1px solid var(--border)',
                   }}
                 >
                   <span
@@ -1154,22 +1153,27 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                       width: '7px',
                       height: '7px',
                       'border-radius': '50%',
-                      background: isParsing() ? '#c0c1ff' : '#34d399',
+                      background: isParsing() ? 'var(--accent)' : 'var(--success)',
                       display: 'inline-block',
-                      'box-shadow': isParsing() ? '0 0 6px #c0c1ff' : '0 0 6px #34d399',
                     }}
                   />
-                  <span>{isParsing() ? 'Kompilowanie...' : 'JIT AST 0.08ms'}</span>
+                  <span>
+                    {isParsing()
+                      ? 'Kompilowanie...'
+                      : parseMs() !== null
+                      ? `JIT AST ${parseMs()!.toFixed(1)}ms`
+                      : 'JIT AST Ready'}
+                  </span>
                 </div>
 
                 <button
                   type="button"
                   class="modal-close-btn"
                   onClick={props.onClose}
-                  style={{ 'font-size': '16px', padding: '6px 10px', 'border-radius': '6px', background: 'rgba(255,255,255,0.05)' }}
                   title="Zamknij (Esc)"
+                  aria-label="Zamknij"
                 >
-                  ✕
+                  <X size={16} />
                 </button>
               </div>
             </div>
@@ -1186,8 +1190,8 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                     'justify-content': 'space-between',
                     gap: '16px',
                     padding: '12px 22px',
-                    background: '#0e0f18',
-                    'border-bottom': '1px solid rgba(192, 193, 255, 0.12)',
+                    background: 'var(--bg-primary)',
+                    'border-bottom': '1px solid var(--border-subtle)',
                     'flex-wrap': 'wrap',
                   }}
                 >
@@ -1203,14 +1207,12 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                             'border-radius': '6px',
                             'font-size': '11.5px',
                             'font-weight': activeCategory() === cat.id ? '700' : '500',
-                            background: activeCategory() === cat.id
-                              ? 'linear-gradient(135deg, rgba(99, 102, 241, 0.3) 0%, rgba(168, 85, 247, 0.3) 100%)'
-                              : 'rgba(255, 255, 255, 0.04)',
-                            color: activeCategory() === cat.id ? '#ffffff' : '#94a3b8',
-                            border: activeCategory() === cat.id ? '1px solid #c0c1ff' : '1px solid rgba(255, 255, 255, 0.07)',
+                            background: activeCategory() === cat.id ? 'var(--accent-subtle)' : 'var(--surface-subtle)',
+                            color: activeCategory() === cat.id ? 'var(--accent)' : 'var(--text-secondary)',
+                            border: activeCategory() === cat.id ? '1px solid var(--accent-border)' : '1px solid var(--border-subtle)',
                             cursor: 'pointer',
                             'white-space': 'nowrap',
-                            transition: 'all 0.15s ease',
+                            transition: 'all var(--transition-fast)',
                           }}
                         >
                           {cat.label}
@@ -1225,14 +1227,14 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                       display: 'flex',
                       'align-items': 'center',
                       gap: '8px',
-                      background: 'rgba(255, 255, 255, 0.04)',
-                      border: '1px solid rgba(192, 193, 255, 0.18)',
-                      'border-radius': '8px',
+                      background: 'var(--surface-input)',
+                      border: '1px solid var(--border)',
+                      'border-radius': 'var(--radius-md)',
                       padding: '5px 12px',
                       width: '280px',
                     }}
                   >
-                    <Search size={14} color="#94a3b8" />
+                    <Search size={14} style={{ color: 'var(--text-muted)' }} />
                     <input
                       type="text"
                       placeholder="Szukaj składni lub znacznika..."
@@ -1242,7 +1244,7 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                         background: 'transparent',
                         border: 'none',
                         outline: 'none',
-                        color: '#f1f0f5',
+                        color: 'var(--text-primary)',
                         'font-size': '12px',
                         width: '100%',
                       }}
@@ -1251,9 +1253,10 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                       <button
                         type="button"
                         onClick={() => setSearchQuery('')}
-                        style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', 'font-size': '11px' }}
+                        style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'inline-flex', 'align-items': 'center' }}
+                        aria-label="Wyczyść"
                       >
-                        ✕
+                        <X size={13} />
                       </button>
                     </Show>
                   </div>
@@ -1268,41 +1271,41 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                     display: 'grid',
                     'grid-template-columns': 'repeat(auto-fill, minmax(360px, 1fr))',
                     gap: '18px',
-                    background: 'radial-gradient(circle at 50% 0%, rgba(99, 102, 241, 0.04) 0%, transparent 70%)',
+                    background: 'var(--bg-primary)',
                   }}
                 >
                   <For each={filteredCards()}>
                     {(card) => (
                       <div
                         style={{
-                          background: 'linear-gradient(145deg, rgba(24, 25, 40, 0.85) 0%, rgba(13, 14, 24, 0.95) 100%)',
-                          border: '1px solid rgba(192, 193, 255, 0.16)',
-                          'border-radius': '12px',
+                          background: 'var(--bg-secondary)',
+                          border: '1px solid var(--border)',
+                          'border-radius': 'var(--radius-lg)',
                           padding: '16px 18px',
                           display: 'flex',
                           'flex-direction': 'column',
                           gap: '12px',
-                          'box-shadow': '0 8px 24px -6px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
-                          transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
+                          'box-shadow': 'var(--shadow-sm)',
+                          transition: 'all var(--transition-normal)',
                         }}
                       >
                         {/* Header: Title + Badge */}
                         <div style={{ display: 'flex', 'align-items': 'flex-start', 'justify-content': 'space-between', gap: '8px' }}>
                           <div>
-                            <div style={{ 'font-size': '14px', 'font-weight': '700', color: '#f1f0f5' }}>
+                            <div style={{ 'font-size': '14px', 'font-weight': '700', color: 'var(--text-primary)' }}>
                               {card.title}
                             </div>
                             <div
                               style={{
-                                'font-family': 'var(--font-mono, monospace)',
+                                'font-family': 'var(--font-mono)',
                                 'font-size': '11px',
-                                color: '#c0c1ff',
-                                'margin-top': '3px',
-                                background: 'rgba(99, 102, 241, 0.12)',
+                                color: 'var(--accent)',
+                                'margin-top': '4px',
+                                background: 'var(--accent-subtle)',
                                 padding: '2px 6px',
                                 'border-radius': '4px',
                                 display: 'inline-block',
-                                border: '1px solid rgba(192, 193, 255, 0.2)',
+                                border: '1px solid var(--accent-border)',
                               }}
                             >
                               {card.syntax}
@@ -1313,11 +1316,11 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                             style={{
                               'font-size': '10px',
                               'font-weight': '700',
-                              color: '#a5b4fc',
-                              background: 'rgba(99, 102, 241, 0.16)',
+                              color: 'var(--accent)',
+                              background: 'var(--accent-subtle)',
                               padding: '3px 8px',
                               'border-radius': '6px',
-                              'border': '1px solid rgba(192, 193, 255, 0.25)',
+                              border: '1px solid var(--accent-border)',
                               'white-space': 'nowrap',
                             }}
                           >
@@ -1326,20 +1329,20 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                         </div>
 
                         {/* Description */}
-                        <p style={{ 'font-size': '12.5px', color: '#94a3b8', margin: 0, 'line-height': '1.45' }}>
+                        <p style={{ 'font-size': '12.5px', color: 'var(--text-secondary)', margin: 0, 'line-height': '1.45' }}>
                           {card.description}
                         </p>
 
                         {/* Snippet Code Box */}
                         <div
                           style={{
-                            background: '#08080d',
-                            border: '1px solid rgba(144, 143, 160, 0.2)',
-                            'border-radius': '8px',
+                            background: 'var(--surface-input)',
+                            border: '1px solid var(--border)',
+                            'border-radius': 'var(--radius-md)',
                             padding: '10px 12px',
-                            'font-family': 'var(--font-mono, monospace)',
+                            'font-family': 'var(--font-mono)',
                             'font-size': '11.5px',
-                            color: '#e2e8f0',
+                            color: 'var(--text-primary)',
                             'white-space': 'pre',
                             'overflow-x': 'auto',
                             'max-height': '110px',
@@ -1353,64 +1356,29 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                         <div style={{ display: 'flex', 'align-items': 'center', 'justify-content': 'space-between', 'margin-top': 'auto', 'padding-top': '4px' }}>
                           <button
                             type="button"
+                            class="btn btn-secondary btn-sm"
+                            style={{ color: 'var(--accent)', 'border-color': 'var(--accent-border)', background: 'var(--accent-subtle)' }}
                             onClick={() => handleTryInStudio(card)}
-                            style={{
-                              padding: '5px 11px',
-                              'border-radius': '6px',
-                              background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.2) 0%, rgba(168, 85, 247, 0.2) 100%)',
-                              color: '#c0c1ff',
-                              border: '1px solid rgba(192, 193, 255, 0.35)',
-                              'font-size': '11.5px',
-                              'font-weight': '600',
-                              cursor: 'pointer',
-                              display: 'flex',
-                              'align-items': 'center',
-                              gap: '5px',
-                              transition: 'all 0.15s ease',
-                            }}
                           >
                             <ExternalLink size={12} />
-                            <span>Wypróbuj w Poligonie ↗</span>
+                            <span>Wypróbuj w Poligonie</span>
                           </button>
 
                           <div style={{ display: 'flex', gap: '6px' }}>
                             <button
                               type="button"
+                              class="btn btn-secondary btn-sm"
                               onClick={() => handleCopyCard(card)}
-                              style={{
-                                padding: '5px 10px',
-                                'border-radius': '6px',
-                                background: 'rgba(255, 255, 255, 0.05)',
-                                color: '#e2e8f0',
-                                border: '1px solid rgba(255, 255, 255, 0.1)',
-                                'font-size': '11.5px',
-                                cursor: 'pointer',
-                                display: 'flex',
-                                'align-items': 'center',
-                                gap: '4px',
-                              }}
                             >
-                              {copiedId() === card.id ? <Check size={12} color="#34d399" /> : <Copy size={12} />}
+                              {copiedId() === card.id ? <Check size={12} style={{ color: 'var(--success)' }} /> : <Copy size={12} />}
                               <span>{copiedId() === card.id ? 'Skopiowano' : 'Kopiuj'}</span>
                             </button>
 
                             <Show when={props.onInsertSnippet}>
                               <button
                                 type="button"
+                                class="btn btn-primary btn-sm"
                                 onClick={() => handleInsertCard(card)}
-                                style={{
-                                  padding: '5px 10px',
-                                  'border-radius': '6px',
-                                  background: 'rgba(99, 102, 241, 0.8)',
-                                  color: '#ffffff',
-                                  border: '1px solid #c0c1ff',
-                                  'font-size': '11.5px',
-                                  'font-weight': '600',
-                                  cursor: 'pointer',
-                                  display: 'flex',
-                                  'align-items': 'center',
-                                  gap: '4px',
-                                }}
                               >
                                 <Plus size={12} />
                                 <span>Wstaw</span>
@@ -1435,8 +1403,8 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                     'align-items': 'center',
                     gap: '8px',
                     padding: '8px 20px',
-                    background: '#0e0f18',
-                    'border-bottom': '1px solid rgba(192, 193, 255, 0.12)',
+                    background: 'var(--bg-secondary)',
+                    'border-bottom': '1px solid var(--border-subtle)',
                     'overflow-x': 'auto',
                   }}
                 >
@@ -1444,7 +1412,7 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                     style={{
                       'font-size': '10px',
                       'font-weight': '700',
-                      color: '#908fa0',
+                      color: 'var(--text-muted)',
                       'text-transform': 'uppercase',
                       'letter-spacing': '0.06em',
                       'margin-right': '4px',
@@ -1461,14 +1429,14 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                           padding: '5px 12px',
                           'border-radius': '6px',
                           'font-size': '11px',
-                          'font-family': 'var(--font-mono, monospace)',
+                          'font-family': 'var(--font-mono)',
                           'font-weight': activePresetId() === preset.id ? '700' : '500',
-                          background: activePresetId() === preset.id ? '#6366f1' : 'rgba(255, 255, 255, 0.05)',
-                          color: activePresetId() === preset.id ? '#ffffff' : '#c7c5d6',
-                          border: activePresetId() === preset.id ? '1px solid #c0c1ff' : '1px solid rgba(144, 143, 160, 0.2)',
+                          background: activePresetId() === preset.id ? 'var(--accent)' : 'var(--surface-subtle)',
+                          color: activePresetId() === preset.id ? '#ffffff' : 'var(--text-secondary)',
+                          border: activePresetId() === preset.id ? '1px solid var(--accent-border)' : '1px solid var(--border-subtle)',
                           cursor: 'pointer',
                           'white-space': 'nowrap',
-                          transition: 'all 0.15s ease',
+                          transition: 'all var(--transition-fast)',
                         }}
                         onClick={() => handleSelectPreset(preset)}
                       >
@@ -1492,8 +1460,8 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                     style={{
                       display: 'flex',
                       'flex-direction': 'column',
-                      background: '#09090d',
-                      'border-right': '1px solid rgba(192, 193, 255, 0.15)',
+                      background: 'var(--bg-primary)',
+                      'border-right': '1px solid var(--border)',
                       overflow: 'hidden',
                     }}
                   >
@@ -1504,19 +1472,19 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                         'align-items': 'center',
                         'justify-content': 'space-between',
                         padding: '8px 16px',
-                        background: '#13131a',
-                        'border-bottom': '1px solid rgba(144, 143, 160, 0.15)',
-                        'font-family': 'var(--font-mono, monospace)',
+                        background: 'var(--bg-secondary)',
+                        'border-bottom': '1px solid var(--border-subtle)',
+                        'font-family': 'var(--font-mono)',
                         'font-size': '11px',
-                        color: '#908fa0',
+                        color: 'var(--text-muted)',
                       }}
                     >
                       <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
-                        <span style={{ color: '#c0c1ff', display: 'inline-flex', 'align-items': 'center', gap: '5px' }}>
-                          <FileText size={13} color="#c0c1ff" />
+                        <span style={{ color: 'var(--accent)', display: 'inline-flex', 'align-items': 'center', gap: '5px' }}>
+                          <FileText size={13} />
                           <span>sandbox_playground.nvt</span>
                         </span>
-                        <span style={{ background: 'rgba(255,255,255,0.06)', padding: '2px 6px', 'border-radius': '4px' }}>
+                        <span style={{ background: 'var(--surface-subtle)', padding: '2px 6px', 'border-radius': '4px' }}>
                           UTF-8 • NVT Mode
                         </span>
                       </div>
@@ -1533,12 +1501,12 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                           width: '42px',
                           padding: '12px 6px',
                           'text-align': 'right',
-                          'font-family': 'var(--font-mono, monospace)',
+                          'font-family': 'var(--font-mono)',
                           'font-size': '11.5px',
                           'line-height': '22px',
-                          color: 'rgba(144, 143, 160, 0.45)',
-                          background: 'rgba(0, 0, 0, 0.3)',
-                          'border-right': '1px solid rgba(144, 143, 160, 0.15)',
+                          color: 'var(--text-muted)',
+                          background: 'var(--editor-gutter)',
+                          'border-right': '1px solid var(--border-subtle)',
                           'user-select': 'none',
                           'overflow-y': 'hidden',
                         }}
@@ -1556,8 +1524,8 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                         style={{
                           flex: 1,
                           background: 'transparent',
-                          color: '#e4e1e6',
-                          'font-family': 'JetBrains Mono, monospace',
+                          color: 'var(--text-primary)',
+                          'font-family': 'var(--font-mono)',
                           'font-size': '12.5px',
                           'line-height': '22px',
                           padding: '12px 16px',
@@ -1579,26 +1547,14 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                         'align-items': 'center',
                         'justify-content': 'space-between',
                         padding: '10px 16px',
-                        background: '#13131a',
-                        'border-top': '1px solid rgba(144, 143, 160, 0.15)',
+                        background: 'var(--bg-secondary)',
+                        'border-top': '1px solid var(--border-subtle)',
                       }}
                     >
                       <div style={{ display: 'flex', gap: '8px' }}>
                         <button
                           type="button"
-                          style={{
-                            padding: '6px 14px',
-                            'border-radius': '6px',
-                            background: 'linear-gradient(135deg, #6366f1 0%, #4338ca 100%)',
-                            color: '#ffffff',
-                            'font-weight': '600',
-                            'font-size': '11.5px',
-                            border: '1px solid rgba(192, 193, 255, 0.3)',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            'align-items': 'center',
-                            gap: '6px',
-                          }}
+                          class="btn btn-primary btn-sm"
                           onClick={() => parseNvt(playgroundText())}
                         >
                           <Sparkles size={13} />
@@ -1607,36 +1563,18 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
 
                         <button
                           type="button"
-                          style={{
-                            padding: '6px 12px',
-                            'border-radius': '6px',
-                            background: 'rgba(255, 255, 255, 0.05)',
-                            color: '#e4e1e6',
-                            'font-size': '11.5px',
-                            border: '1px solid rgba(144, 143, 160, 0.25)',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            'align-items': 'center',
-                            gap: '6px',
-                          }}
+                          class="btn btn-secondary btn-sm"
                           onClick={handleCopyStudioCode}
                         >
-                          {copiedStudio() ? <Check size={13} color="#34d399" /> : <Copy size={13} />}
+                          {copiedStudio() ? <Check size={13} style={{ color: 'var(--success)' }} /> : <Copy size={13} />}
                           <span>{copiedStudio() ? 'Skopiowano!' : 'Kopiuj'}</span>
                         </button>
 
                         <Show when={props.onInsertSnippet}>
                           <button
                             type="button"
-                            style={{
-                              padding: '6px 12px',
-                              'border-radius': '6px',
-                              background: 'rgba(99, 102, 241, 0.15)',
-                              color: '#c0c1ff',
-                              'font-size': '11.5px',
-                              border: '1px solid rgba(99, 102, 241, 0.35)',
-                              cursor: 'pointer',
-                            }}
+                            class="btn btn-secondary btn-sm"
+                            style={{ color: 'var(--accent)', 'border-color': 'var(--accent-border)', background: 'var(--accent-subtle)' }}
                             onClick={handleInsertStudio}
                           >
                             + Wstrzyknij do notatki
@@ -1644,7 +1582,7 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                         </Show>
                       </div>
 
-                      <div style={{ 'font-size': '11px', 'font-family': 'monospace', color: '#34d399' }}>
+                      <div style={{ 'font-size': '11px', 'font-family': 'var(--font-mono)', color: 'var(--success)' }}>
                         ● AST Check: Valid
                       </div>
                     </div>
@@ -1655,7 +1593,7 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                     style={{
                       display: 'flex',
                       'flex-direction': 'column',
-                      background: '#0b0b10',
+                      background: 'var(--bg-secondary)',
                       overflow: 'hidden',
                     }}
                   >
@@ -1666,20 +1604,20 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                         'align-items': 'center',
                         'justify-content': 'space-between',
                         padding: '8px 16px',
-                        background: '#13131a',
-                        'border-bottom': '1px solid rgba(144, 143, 160, 0.15)',
-                        'font-family': 'var(--font-mono, monospace)',
+                        background: 'var(--bg-secondary)',
+                        'border-bottom': '1px solid var(--border-subtle)',
+                        'font-family': 'var(--font-mono)',
                         'font-size': '11px',
                       }}
                     >
                       <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
-                        <span style={{ color: '#c0c1ff', 'font-weight': '600' }}>Podgląd na żywo (Live Canvas)</span>
-                        <span style={{ color: '#908fa0' }}>• HTML5 Native Rendering</span>
+                        <span style={{ color: 'var(--accent)', 'font-weight': '600' }}>Podgląd na żywo (Live Canvas)</span>
+                        <span style={{ color: 'var(--text-muted)' }}>• HTML5 Native Rendering</span>
                       </div>
 
-                      <div style={{ display: 'flex', 'align-items': 'center', gap: '10px', color: '#908fa0' }}>
-                        <span style={{ color: '#34d399', display: 'flex', 'align-items': 'center', gap: '4px' }}>
-                          <span style={{ width: '6px', height: '6px', 'border-radius': '50%', background: '#34d399' }} />
+                      <div style={{ display: 'flex', 'align-items': 'center', gap: '10px', color: 'var(--text-muted)' }}>
+                        <span style={{ color: 'var(--success)', display: 'flex', 'align-items': 'center', gap: '4px' }}>
+                          <span style={{ width: '6px', height: '6px', 'border-radius': '50%', background: 'var(--success)' }} />
                           Active Sync
                         </span>
                       </div>
@@ -1691,16 +1629,16 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                         flex: 1,
                         padding: '24px',
                         'overflow-y': 'auto',
-                        background: 'radial-gradient(circle at 50% 0%, rgba(99, 102, 241, 0.05) 0%, transparent 70%)',
+                        background: 'var(--bg-primary)',
                       }}
                     >
                       <div
                         style={{
-                          background: 'rgba(19, 19, 26, 0.94)',
-                          border: '1px solid rgba(192, 193, 255, 0.2)',
-                          'border-radius': '14px',
+                          background: 'var(--bg-secondary)',
+                          border: '1px solid var(--border)',
+                          'border-radius': 'var(--radius-lg)',
                           padding: '24px 28px',
-                          'box-shadow': '0 14px 40px rgba(0, 0, 0, 0.7), 0 0 30px rgba(99, 102, 241, 0.1)',
+                          'box-shadow': 'var(--shadow-md)',
                           'min-height': '100%',
                         }}
                       >
@@ -1715,7 +1653,7 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                             'flex-wrap': 'wrap',
                             'margin-bottom': '18px',
                             'padding-bottom': '12px',
-                            'border-bottom': '1px solid rgba(192, 193, 255, 0.15)',
+                            'border-bottom': '1px solid var(--border-subtle)',
                           }}
                         >
                           <span
@@ -1723,11 +1661,11 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                               display: 'inline-flex',
                               'align-items': 'center',
                               'font-size': '10px',
-                              'font-family': 'monospace',
+                              'font-family': 'var(--font-mono)',
                               'font-weight': '700',
-                              color: '#c0c1ff',
-                              background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.2) 0%, rgba(168, 85, 247, 0.2) 100%)',
-                              border: '1px solid rgba(192, 193, 255, 0.3)',
+                              color: 'var(--accent)',
+                              background: 'var(--accent-subtle)',
+                              border: '1px solid var(--accent-border)',
                               padding: '4px 10px',
                               'border-radius': '5px',
                               'letter-spacing': '0.06em',
@@ -1741,8 +1679,8 @@ export const NvtGuideModal: Component<NvtGuideModalProps> = (props) => {
                           <span
                             style={{
                               'font-size': '11px',
-                              'font-family': 'monospace',
-                              color: '#908fa0',
+                              'font-family': 'var(--font-mono)',
+                              color: 'var(--text-muted)',
                               'white-space': 'nowrap',
                               'flex-shrink': 0,
                             }}

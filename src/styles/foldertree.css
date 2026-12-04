@@ -2,38 +2,56 @@
    Drzewo Folderów Notatek (Hierarchical Folder Tree)
    ========================================================================== */
 
+.notes-dashboard-root {
+  display: flex;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background-color: var(--bg-primary);
+}
+
 .notes-tree-sidebar {
-  width: 290px;
-  border-right: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  width: 284px;
+  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  background-color: var(--bg-secondary, #121218);
+  background-color: var(--bg-secondary);
   flex-shrink: 0;
   user-select: none;
   box-sizing: border-box;
+  transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
+  overflow: hidden;
+}
+
+.notes-tree-sidebar.is-collapsed {
+  width: 0;
+  border-right-width: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .notes-tree-header {
-  padding: 14px 16px 10px 16px;
-  border-bottom: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  padding: 12px 14px 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   gap: 10px;
-  background: rgba(18, 18, 24, 0.95);
+  background: var(--surface-glass);
+  flex-shrink: 0;
 }
 
 .notes-tree-btn-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .notes-tree-add-btn {
   flex: 1;
   height: 32px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
-  border: 1px solid rgba(192, 193, 255, 0.35);
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-hover) 100%);
+  border: 1px solid var(--accent-border);
   color: #ffffff;
   font-size: 12px;
   font-weight: 600;
@@ -42,35 +60,38 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
-  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 0 2px 10px var(--accent-subtle);
+  transition: all var(--transition-normal);
+  white-space: nowrap;
 }
 
 .notes-tree-add-btn:hover {
-  filter: brightness(1.15);
+  filter: brightness(1.08);
   transform: translateY(-1px);
 }
 
 .notes-tree-folder-btn {
   height: 32px;
-  padding: 0 10px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #cbd5e1;
+  padding: 0 9px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  justify-content: center;
+  gap: 5px;
+  transition: all var(--transition-normal);
+  flex-shrink: 0;
 }
 
 .notes-tree-folder-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.2);
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  border-color: var(--accent-border);
 }
 
 .notes-tree-search-wrapper {
@@ -82,27 +103,50 @@
 .notes-tree-search-icon {
   position: absolute;
   left: 9px;
-  color: #64748b;
+  color: var(--text-muted);
   pointer-events: none;
 }
 
 .notes-tree-search-input {
   width: 100%;
   height: 30px;
-  background: #0d0d13;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--surface-input);
+  border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 0 10px 0 30px;
+  padding: 0 28px 0 30px;
   font-size: 12px;
-  color: #f1f5f9;
+  color: var(--text-primary);
   outline: none;
-  transition: all 0.18s ease;
+  transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
   box-sizing: border-box;
 }
 
+.notes-tree-search-input::placeholder {
+  color: var(--text-muted);
+}
+
 .notes-tree-search-input:focus {
-  border-color: #6366f1;
-  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 2px var(--accent-subtle);
+}
+
+.notes-tree-search-clear {
+  position: absolute;
+  right: 6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.notes-tree-search-clear:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
 }
 
 /* Tree Scroll Container */
@@ -114,24 +158,32 @@
   flex-direction: column;
 }
 
+.notes-tree-state-msg {
+  padding: 22px 16px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+  line-height: 1.5;
+}
+
 /* Folder Group */
 .tree-folder-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
+  padding: 7px 10px;
   margin: 1px 6px;
   border-radius: 6px;
   cursor: pointer;
-  color: #cbd5e1;
+  color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
-  transition: all 0.15s ease;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
 .tree-folder-header:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: #ffffff;
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .tree-folder-left {
@@ -148,39 +200,55 @@
   text-overflow: ellipsis;
 }
 
+.tree-folder-name.is-root {
+  color: var(--text-muted);
+}
+
 .tree-folder-badge {
   font-size: 10px;
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-weight: 700;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
   padding: 1px 6px;
   border-radius: 10px;
-  color: #94a3b8;
-  margin-left: 4px;
+  color: var(--text-muted);
+  margin-left: 2px;
+  flex-shrink: 0;
 }
 
 .tree-folder-actions {
-  display: none;
+  display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-fast);
+  flex-shrink: 0;
 }
 
-.tree-folder-header:hover .tree-folder-actions {
-  display: flex;
+.tree-folder-header:hover .tree-folder-actions,
+.tree-folder-header:focus-within .tree-folder-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .tree-folder-action-btn {
   background: transparent;
   border: none;
-  color: #94a3b8;
+  color: var(--text-muted);
   cursor: pointer;
-  padding: 2px 4px;
+  padding: 3px 4px;
   border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
 .tree-folder-action-btn:hover {
-  background: rgba(255, 255, 255, 0.15);
-  color: #ffffff;
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 /* Note Item inside Folder */
@@ -188,26 +256,27 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 7px 12px 7px 28px;
+  padding: 7px 10px 7px 25px;
   margin: 1px 6px;
   border-radius: 6px;
+  border-left: 3px solid transparent;
   cursor: pointer;
-  color: #94a3b8;
+  color: var(--text-secondary);
   font-size: 12px;
   position: relative;
-  transition: all 0.15s ease;
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .tree-note-item:hover {
-  background: rgba(255, 255, 255, 0.04);
-  color: #f1f5f9;
+  background: var(--surface-subtle);
+  color: var(--text-primary);
 }
 
 .tree-note-item.active {
-  background: rgba(99, 102, 241, 0.18);
-  color: #ffffff;
+  background: var(--accent-subtle);
+  color: var(--text-primary);
   font-weight: 600;
-  border-left: 3px solid #6366f1;
+  border-left: 3px solid var(--accent);
 }
 
 .tree-note-left {
@@ -225,52 +294,108 @@
 }
 
 .tree-note-actions {
-  display: none;
+  display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-fast);
+  flex-shrink: 0;
 }
 
-.tree-note-item:hover .tree-note-actions {
-  display: flex;
+.tree-note-item:hover .tree-note-actions,
+.tree-note-item:focus-within .tree-note-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .tree-note-action-btn {
   background: transparent;
   border: none;
-  color: #64748b;
+  color: var(--text-muted);
   cursor: pointer;
-  padding: 3px;
+  padding: 3px 4px;
   border-radius: 4px;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
 .tree-note-action-btn:hover {
-  background: rgba(239, 68, 68, 0.2);
-  color: #fca5a5;
+  background: var(--surface-hover);
+  color: var(--accent);
+}
+
+.tree-note-action-btn.is-danger:hover {
+  background: var(--error-bg);
+  color: var(--error);
 }
 
 /* New Folder Inline Form */
 .tree-new-folder-form {
-  padding: 8px 12px;
-  margin: 4px 6px;
-  background: #171722;
-  border: 1px solid rgba(99, 102, 241, 0.4);
-  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 2px 0;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-md);
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
 .tree-new-folder-input {
-  background: #0e0e14;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--surface-input);
+  border: 1px solid var(--border);
   border-radius: 5px;
-  padding: 4px 8px;
-  font-size: 11px;
-  color: #ffffff;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  color: var(--text-primary);
   outline: none;
+}
+
+.tree-new-folder-input:focus {
+  border-color: var(--border-focus);
+}
+
+/* Move Folder Popover */
+.notes-move-popover {
+  padding: 10px 14px;
+  background: var(--surface-elevated);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.notes-move-popover-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* Main Editor Container */
+.notes-main-pane {
+  flex: 1;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+  background-color: var(--bg-primary);
+  display: flex;
+  flex-direction: column;
+}
+
+.notes-empty-state {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
 }
 
 /* Drag and Drop w Drzewie Notatek */
@@ -284,16 +409,14 @@
 }
 
 .tree-folder-header.folder-drag-over {
-  background: rgba(99, 102, 241, 0.25) !important;
+  background: var(--accent-subtle) !important;
   border-radius: 6px;
-  outline: 2px dashed #6366f1;
-  box-shadow: 0 0 15px rgba(99, 102, 241, 0.4);
-  transform: scale(1.02);
-  transition: all 0.15s ease;
+  outline: 2px dashed var(--accent);
+  box-shadow: 0 0 12px var(--accent-subtle);
+  transition: all var(--transition-fast);
 }
 
 .tree-folder-header.folder-drag-over .tree-folder-name {
-  color: #a5b4fc !important;
+  color: var(--accent) !important;
   font-weight: 700;
 }
-

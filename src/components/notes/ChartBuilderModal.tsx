@@ -114,7 +114,6 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
         break;
 
       case 'circle_graph':
-        // Domyślnie live z kolumn projektu, chyba że użytkownik nadał tytuł
         break;
 
       case 'progress_bar':
@@ -154,28 +153,26 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
   return (
     <Show when={props.isOpen}>
       <div class="modal-overlay" onClick={props.onClose}>
-        <div class="modal-content" style="width: 620px; max-width: 95vw;" onClick={(e) => e.stopPropagation()}>
+        <div class="modal-content" style="width: min(620px, 95vw);" onClick={(e) => e.stopPropagation()}>
           {/* Nagłówek okna */}
           <div class="modal-header">
             <div style="display: flex; align-items: center; gap: 8px;">
-              <SlidersHorizontal size={18} color="#818cf8" />
+              <SlidersHorizontal size={18} style={{ color: 'var(--accent)' }} />
               <span class="modal-title">Kreator Wykresów NovumText (.nvt)</span>
             </div>
-            <button class="modal-close" onClick={props.onClose} title="Zamknij">
+            <button type="button" class="modal-close-btn" onClick={props.onClose} title="Zamknij (Esc)" aria-label="Zamknij">
               <X size={16} />
             </button>
           </div>
 
-          <div class="modal-body" style="display: flex; flex-direction: column; gap: 18px; max-height: 72vh; overflow-y: auto;">
+          <div class="modal-body" style="max-height: 72vh;">
             {/* Wybór typu wykresu */}
-            <div>
-              <label class="form-label" style="margin-bottom: 8px; display: block; font-weight: 600;">
-                Typ Wykresu:
-              </label>
+            <div class="form-group">
+              <label class="form-label">Typ Wykresu</label>
               <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px;">
                 <For each={CHART_TYPES}>
                   {(item) => {
-                    const isSelected = chartType() === item.id;
+                    const isSelected = () => chartType() === item.id;
                     return (
                       <button
                         type="button"
@@ -187,16 +184,16 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
                           'justify-content': 'center',
                           gap: '6px',
                           padding: '10px 6px',
-                          'border-radius': '8px',
-                          border: isSelected ? '2px solid var(--primary-color, #6366f1)' : '1px solid var(--border-color)',
-                          background: isSelected ? 'rgba(99, 102, 241, 0.15)' : 'var(--surface-color)',
-                          color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)',
+                          'border-radius': 'var(--radius-md)',
+                          border: isSelected() ? '2px solid var(--accent)' : '1px solid var(--border)',
+                          background: isSelected() ? 'var(--accent-subtle)' : 'var(--bg-secondary)',
+                          color: isSelected() ? 'var(--text-primary)' : 'var(--text-secondary)',
                           cursor: 'pointer',
-                          transition: 'all 0.15s ease',
+                          transition: 'all var(--transition-normal)',
                           'text-align': 'center',
                         }}
                       >
-                        <item.icon size={18} color={isSelected ? '#818cf8' : 'currentColor'} />
+                        <item.icon size={18} style={{ color: isSelected() ? 'var(--accent)' : 'currentColor' }} />
                         <span style="font-size: 11px; font-weight: 600; line-height: 1.2;">{item.label}</span>
                       </button>
                     );
@@ -206,14 +203,12 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
             </div>
 
             {/* Wybór motywu kolorystycznego */}
-            <div>
-              <label class="form-label" style="margin-bottom: 8px; display: block; font-weight: 600;">
-                Paleta Kolorystyczna (Theme):
-              </label>
-              <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+            <div class="form-group">
+              <label class="form-label">Paleta Kolorystyczna (Theme)</label>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                 <For each={THEME_PRESETS}>
                   {(p) => {
-                    const isSelected = theme() === p.id;
+                    const isSelected = () => theme() === p.id;
                     return (
                       <button
                         type="button"
@@ -223,11 +218,12 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
                           'align-items': 'center',
                           gap: '6px',
                           padding: '6px 12px',
-                          'border-radius': '20px',
-                          border: isSelected ? `2px solid ${p.color}` : '1px solid var(--border-color)',
-                          background: isSelected ? `${p.color}22` : 'var(--surface-color)',
+                          'border-radius': 'var(--radius-full)',
+                          border: isSelected() ? `2px solid ${p.color}` : '1px solid var(--border)',
+                          background: isSelected() ? `${p.color}22` : 'var(--bg-secondary)',
                           color: 'var(--text-primary)',
                           'font-size': '12px',
+                          'font-weight': isSelected() ? '600' : '500',
                           cursor: 'pointer',
                         }}
                       >
@@ -240,19 +236,16 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
               </div>
             </div>
 
-            {/* Konfiguracja powiązania ze sprintem (dla Burndown i Paska Postępu) */}
+            {/* Konfiguracja powiązania ze sprintem */}
             <Show when={chartType() === 'burndown' || chartType() === 'progress_bar'}>
-              <div>
-                <label class="form-label" style="margin-bottom: 6px; display: block; font-weight: 600;">
-                  Powiązany Sprint (Źródło danych SQLite):
-                </label>
+              <div class="form-group">
+                <label class="form-label">Powiązany Sprint (Źródło danych SQLite)</label>
                 <select
-                  class="form-input"
+                  class="form-select"
                   value={sprintSelection()}
                   onChange={(e) => setSprintSelection(e.currentTarget.value)}
-                  style="width: 100%; border-radius: var(--radius-md);"
                 >
-                  <option value="active">🌟 Aktywny Sprint (Live Binding)</option>
+                  <option value="active">Aktywny Sprint (Live Binding)</option>
                   <For each={sprints()}>
                     {(sp) => (
                       <option value={sp.name}>
@@ -264,28 +257,30 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
                     <option value="manual">Własne wartości ręczne</option>
                   </Show>
                 </select>
-                <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">
+                <span style="font-size: 11px; color: var(--text-muted);">
                   Wykres pobierze rzeczywiste zadania i ich daty ukończenia z bazy SQLite tego sprintu.
-                </div>
+                </span>
               </div>
             </Show>
 
             {/* Opcje szczegółowe Burndown */}
             <Show when={chartType() === 'burndown'}>
-              <div style="display: flex; gap: 20px; align-items: center;">
-                <label style="display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer;">
+              <div style="display: flex; gap: 20px; align-items: center; flex-wrap: wrap;">
+                <label style="display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); cursor: pointer;">
                   <input
                     type="checkbox"
                     checked={showIdeal()}
                     onChange={(e) => setShowIdeal(e.currentTarget.checked)}
+                    style={{ 'accent-color': 'var(--accent)' }}
                   />
                   <span>Linia idealnego tempa (przerywana)</span>
                 </label>
-                <label style="display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer;">
+                <label style="display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); cursor: pointer;">
                   <input
                     type="checkbox"
                     checked={showDots()}
                     onChange={(e) => setShowDots(e.currentTarget.checked)}
+                    style={{ 'accent-color': 'var(--accent)' }}
                   />
                   <span>Punkty dzienne na wykresie</span>
                 </label>
@@ -295,10 +290,8 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
             {/* Opcje szczegółowe Velocity */}
             <Show when={chartType() === 'velocity'}>
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-                <div>
-                  <label class="form-label" style="margin-bottom: 4px; display: block; font-size: 12px;">
-                    Cel sprintu (Target pkt):
-                  </label>
+                <div class="form-group">
+                  <label class="form-label">Cel sprintu (Target pkt)</label>
                   <input
                     type="number"
                     class="form-input"
@@ -306,10 +299,8 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
                     onInput={(e) => setVelocityTarget(Number(e.currentTarget.value) || 30)}
                   />
                 </div>
-                <div>
-                  <label class="form-label" style="margin-bottom: 4px; display: block; font-size: 12px;">
-                    Liczba ostatnich sprintów:
-                  </label>
+                <div class="form-group">
+                  <label class="form-label">Liczba ostatnich sprintów</label>
                   <input
                     type="number"
                     class="form-input"
@@ -322,12 +313,10 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
 
             {/* Opcje szczegółowe Bar Graph */}
             <Show when={chartType() === 'bar_graph'}>
-              <div>
-                <label class="form-label" style="margin-bottom: 4px; display: block; font-size: 12px;">
-                  Zakres dni wstecz:
-                </label>
+              <div class="form-group">
+                <label class="form-label">Zakres dni wstecz</label>
                 <select
-                  class="form-input"
+                  class="form-select"
                   value={barDays()}
                   onChange={(e) => setBarDays(Number(e.currentTarget.value))}
                 >
@@ -341,8 +330,8 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
             {/* Opcje szczegółowe Paska Postępu przy wartościach ręcznych */}
             <Show when={chartType() === 'progress_bar' && sprintSelection() === 'manual'}>
               <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;">
-                <div>
-                  <label class="form-label" style="margin-bottom: 4px; display: block; font-size: 12px;">Wartość:</label>
+                <div class="form-group">
+                  <label class="form-label">Wartość</label>
                   <input
                     type="number"
                     class="form-input"
@@ -350,8 +339,8 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
                     onInput={(e) => setProgressVal(Number(e.currentTarget.value) || 0)}
                   />
                 </div>
-                <div>
-                  <label class="form-label" style="margin-bottom: 4px; display: block; font-size: 12px;">Maksimum:</label>
+                <div class="form-group">
+                  <label class="form-label">Maksimum</label>
                   <input
                     type="number"
                     class="form-input"
@@ -359,8 +348,8 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
                     onInput={(e) => setProgressMax(Number(e.currentTarget.value) || 100)}
                   />
                 </div>
-                <div>
-                  <label class="form-label" style="margin-bottom: 4px; display: block; font-size: 12px;">Jednostka:</label>
+                <div class="form-group">
+                  <label class="form-label">Jednostka</label>
                   <input
                     type="text"
                     class="form-input"
@@ -373,10 +362,8 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
 
             {/* Opcjonalny tytuł i wysokość */}
             <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 12px;">
-              <div>
-                <label class="form-label" style="margin-bottom: 4px; display: block; font-size: 12px;">
-                  Własny tytuł wykresu (opcjonalnie):
-                </label>
+              <div class="form-group">
+                <label class="form-label">Własny tytuł wykresu (opcjonalnie)</label>
                 <input
                   type="text"
                   class="form-input"
@@ -385,12 +372,10 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
                   onInput={(e) => setTitle(e.currentTarget.value)}
                 />
               </div>
-              <div>
-                <label class="form-label" style="margin-bottom: 4px; display: block; font-size: 12px;">
-                  Wysokość (px):
-                </label>
+              <div class="form-group">
+                <label class="form-label">Wysokość (px)</label>
                 <select
-                  class="form-input"
+                  class="form-select"
                   value={height()}
                   onChange={(e) => setHeight(Number(e.currentTarget.value))}
                 >
@@ -403,23 +388,23 @@ export const ChartBuilderModal: Component<ChartBuilderModalProps> = (props) => {
             </div>
 
             {/* Podgląd kodu NovumText na żywo */}
-            <div style="background: rgba(0, 0, 0, 0.25); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px;">
-              <div style="font-size: 11px; font-weight: 600; color: var(--text-muted); margin-bottom: 6px; display: flex; align-items: center; gap: 4px;">
+            <div style="background: var(--surface-input); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px;">
+              <div style="font-size: 11px; font-weight: 600; color: var(--text-muted); margin-bottom: 6px; display: flex; align-items: center; gap: 6px;">
                 <Eye size={12} />
                 <span>Wygenerowany znacznik NovumText (.nvt):</span>
               </div>
-              <pre style="margin: 0; font-family: monospace; font-size: 12px; color: #a5b4fc; white-space: pre-wrap; word-break: break-all;">
+              <pre style="margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--accent); white-space: pre-wrap; word-break: break-all;">
                 {generatedSnippet().trim()}
               </pre>
             </div>
           </div>
 
           {/* Stopka okna */}
-          <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px;">
-            <button class="btn btn-secondary" onClick={props.onClose}>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" onClick={props.onClose}>
               Anuluj
             </button>
-            <button class="btn btn-primary" onClick={handleInsert} style="display: flex; align-items: center; gap: 6px;">
+            <button type="button" class="btn btn-primary" onClick={handleInsert}>
               <Check size={15} />
               <span>Wstaw Wykres</span>
             </button>

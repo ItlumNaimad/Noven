@@ -64,6 +64,7 @@ export interface NvtAutocompleteProps {
   triggerType: 'p' | 'wiki' | 'task' | 'slash' | 'event';
   targetNoteTitle?: string;
   onSelect: (item: AutocompleteItem) => void;
+  onHoverIndex?: (index: number) => void;
   onClose: () => void;
 }
 
@@ -85,20 +86,24 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
     <Show when={props.isOpen}>
       <div
         class="nvt-autocomplete-popup"
+        onMouseDown={(e) => {
+          // Zapobiega utracie fokusu z textarea przed wykonaniem onClick na pozycji
+          e.preventDefault();
+        }}
         style={{
           position: 'fixed',
           top: `${props.position.top}px`,
           left: `${props.position.left}px`,
           width: '380px',
+          'max-width': 'calc(100vw - 20px)',
           'max-height': '340px',
-          background: 'rgba(15, 15, 23, 0.96)',
+          background: 'var(--surface-glass-strong)',
           'backdrop-filter': 'blur(24px)',
           '-webkit-backdrop-filter': 'blur(24px)',
-          border: '1px solid rgba(99, 102, 241, 0.35)',
-          'box-shadow':
-            '0 20px 45px rgba(0, 0, 0, 0.7), 0 0 24px rgba(99, 102, 241, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
-          'border-radius': '10px',
-          'z-index': 1000,
+          border: '1px solid var(--accent-border)',
+          'box-shadow': 'var(--shadow-modal)',
+          'border-radius': 'var(--radius-lg)',
+          'z-index': 'var(--z-palette)',
           display: 'flex',
           'flex-direction': 'column',
           overflow: 'hidden',
@@ -109,29 +114,29 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
         <div
           style={{
             padding: '8px 12px',
-            background: 'rgba(24, 24, 36, 0.85)',
-            'border-bottom': '1px solid rgba(255, 255, 255, 0.08)',
+            background: 'var(--bg-secondary)',
+            'border-bottom': '1px solid var(--border-subtle)',
             display: 'flex',
             'align-items': 'center',
             'justify-content': 'space-between',
             gap: '8px',
           }}
         >
-          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
+          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'min-width': 0 }}>
             <Show when={props.mode === 'notes'}>
-              <FileText size={13} color="#38bdf8" />
+              <FileText size={13} style={{ color: 'var(--info)', 'flex-shrink': 0 }} />
             </Show>
             <Show when={props.mode === 'headings'}>
-              <Hash size={13} color="#a855f7" />
+              <Hash size={13} style={{ color: 'var(--accent)', 'flex-shrink': 0 }} />
             </Show>
             <Show when={props.mode === 'tasks'}>
-              <Atom size={13} color="#818cf8" />
+              <Atom size={13} style={{ color: 'var(--accent)', 'flex-shrink': 0 }} />
             </Show>
             <Show when={props.mode === 'slash'}>
-              <Sparkles size={13} color="#f59e0b" />
+              <Sparkles size={13} style={{ color: 'var(--warning)', 'flex-shrink': 0 }} />
             </Show>
             <Show when={props.mode === 'events'}>
-              <Calendar size={13} color="#38bdf8" />
+              <Calendar size={13} style={{ color: 'var(--info)', 'flex-shrink': 0 }} />
             </Show>
 
             <span
@@ -139,17 +144,16 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
                 'font-size': '11px',
                 'font-weight': 600,
                 color:
-                  props.mode === 'headings'
-                    ? '#c084fc'
-                    : props.mode === 'tasks'
-                    ? '#818cf8'
-                    : props.mode === 'slash'
-                    ? '#fbbf24'
-                    : props.mode === 'events'
-                    ? '#38bdf8'
-                    : '#7dd3fc',
+                  props.mode === 'slash'
+                    ? 'var(--warning)'
+                    : props.mode === 'notes' || props.mode === 'events'
+                    ? 'var(--info)'
+                    : 'var(--accent)',
                 'text-transform': 'uppercase',
                 'letter-spacing': '0.5px',
+                'white-space': 'nowrap',
+                overflow: 'hidden',
+                'text-overflow': 'ellipsis',
               }}
             >
               {props.mode === 'headings'
@@ -169,10 +173,13 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
           <span
             style={{
               'font-size': '10px',
-              color: 'rgba(255, 255, 255, 0.5)',
-              background: 'rgba(255, 255, 255, 0.06)',
+              color: 'var(--text-muted)',
+              background: 'var(--surface-subtle)',
+              border: '1px solid var(--border-subtle)',
               padding: '2px 6px',
-              'border-radius': '4px',
+              'border-radius': 'var(--radius-sm)',
+              'white-space': 'nowrap',
+              'flex-shrink': 0,
             }}
           >
             {props.mode === 'notes'
@@ -207,7 +214,7 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
                 style={{
                   padding: '20px 12px',
                   'text-align': 'center',
-                  color: 'var(--text-muted, #94a3b8)',
+                  color: 'var(--text-muted)',
                   'font-size': '12px',
                   display: 'flex',
                   'flex-direction': 'column',
@@ -215,7 +222,7 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
                   gap: '6px',
                 }}
               >
-                <Search size={16} color="#64748b" />
+                <Search size={16} style={{ color: 'var(--text-muted)' }} />
                 <span>Brak pasujących elementów</span>
               </div>
             }
@@ -226,6 +233,7 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
 
                 return (
                   <div
+                    onMouseEnter={() => props.onHoverIndex?.(idx())}
                     onClick={() => props.onSelect(item)}
                     style={{
                       display: 'flex',
@@ -234,12 +242,12 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
                       padding: '7px 10px',
                       'border-radius': '6px',
                       cursor: 'pointer',
-                      transition: 'all 0.12s ease',
+                      transition: 'background-color 0.1s ease, border-color 0.1s ease',
                       background: isSelected()
-                        ? 'rgba(99, 102, 241, 0.25)'
+                        ? 'var(--accent-subtle)'
                         : 'transparent',
                       border: isSelected()
-                        ? '1px solid rgba(99, 102, 241, 0.5)'
+                        ? '1px solid var(--accent-border)'
                         : '1px solid transparent',
                     }}
                   >
@@ -263,58 +271,58 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
                         }}
                       >
                         <Show when={item.iconType === 'note' || (!item.iconType && item.type === 'note')}>
-                          <FileText size={14} color="#38bdf8" />
+                          <FileText size={14} style={{ color: 'var(--info)' }} />
                         </Show>
                         <Show when={item.iconType === 'h1' || item.level === 1}>
-                          <Heading1 size={14} color="#ec4899" />
+                          <Heading1 size={14} style={{ color: 'var(--accent)' }} />
                         </Show>
                         <Show when={item.iconType === 'h2' || item.level === 2}>
-                          <Heading2 size={13} color="#a855f7" />
+                          <Heading2 size={13} style={{ color: 'var(--accent-hover)' }} />
                         </Show>
                         <Show when={item.iconType === 'h3' || (item.level || 0) >= 3}>
-                          <Heading3 size={12} color="#818cf8" />
+                          <Heading3 size={12} style={{ color: 'var(--text-secondary)' }} />
                         </Show>
                         <Show when={item.iconType === 'atom'}>
-                          <Atom size={14} color="#818cf8" />
+                          <Atom size={14} style={{ color: 'var(--accent)' }} />
                         </Show>
                         <Show when={item.iconType === 'column'}>
-                          <CheckSquare size={14} color="#38bdf8" />
+                          <CheckSquare size={14} style={{ color: 'var(--info)' }} />
                         </Show>
                         <Show when={item.iconType === 'priority'}>
-                          <AlertTriangle size={14} color="#f59e0b" />
+                          <AlertTriangle size={14} style={{ color: 'var(--warning)' }} />
                         </Show>
                         <Show when={item.iconType === 'sprint'}>
-                          <Flame size={14} color="#f59e0b" />
+                          <Flame size={14} style={{ color: 'var(--warning)' }} />
                         </Show>
                         <Show when={item.iconType === 'tip'}>
-                          <Lightbulb size={14} color="#38bdf8" />
+                          <Lightbulb size={14} style={{ color: 'var(--info)' }} />
                         </Show>
                         <Show when={item.iconType === 'info'}>
-                          <Info size={14} color="#818cf8" />
+                          <Info size={14} style={{ color: 'var(--accent)' }} />
                         </Show>
                         <Show when={item.iconType === 'warn'}>
-                          <AlertTriangle size={14} color="#f59e0b" />
+                          <AlertTriangle size={14} style={{ color: 'var(--warning)' }} />
                         </Show>
                         <Show when={item.iconType === 'error'}>
-                          <AlertCircle size={14} color="#f43f5e" />
+                          <AlertCircle size={14} style={{ color: 'var(--error)' }} />
                         </Show>
                         <Show when={item.iconType === 'table'}>
-                          <Table2 size={14} color="#10b981" />
+                          <Table2 size={14} style={{ color: 'var(--success)' }} />
                         </Show>
                         <Show when={item.iconType === 'chart'}>
-                          <TrendingDown size={14} color="#a855f7" />
+                          <TrendingDown size={14} style={{ color: 'var(--accent)' }} />
                         </Show>
                         <Show when={item.iconType === 'code'}>
-                          <Code size={14} color="#e2e8f0" />
+                          <Code size={14} style={{ color: 'var(--text-secondary)' }} />
                         </Show>
                         <Show when={item.iconType === 'image'}>
-                          <ImageIcon size={14} color="#38bdf8" />
+                          <ImageIcon size={14} style={{ color: 'var(--info)' }} />
                         </Show>
                         <Show when={item.iconType === 'box'}>
-                          <Package size={14} color="#c084fc" />
+                          <Package size={14} style={{ color: 'var(--accent)' }} />
                         </Show>
                         <Show when={item.iconType === 'calendar'}>
-                          <Calendar size={14} color="#38bdf8" />
+                          <Calendar size={14} style={{ color: 'var(--info)' }} />
                         </Show>
                       </div>
 
@@ -330,7 +338,7 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
                           style={{
                             'font-size': '12.5px',
                             'font-weight': isSelected() ? 600 : 500,
-                            color: isSelected() ? '#ffffff' : '#e2e8f0',
+                            color: 'var(--text-primary)',
                             'white-space': 'nowrap',
                             overflow: 'hidden',
                             'text-overflow': 'ellipsis',
@@ -343,7 +351,7 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
                           <span
                             style={{
                               'font-size': '10.5px',
-                              color: isSelected() ? '#cbd5e1' : '#94a3b8',
+                              color: isSelected() ? 'var(--text-secondary)' : 'var(--text-muted)',
                               'white-space': 'nowrap',
                               overflow: 'hidden',
                               'text-overflow': 'ellipsis',
@@ -362,15 +370,17 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
                           'flex-shrink': 0,
                           'font-size': '10px',
                           padding: '2px 6px',
-                          'border-radius': '4px',
+                          'border-radius': 'var(--radius-sm)',
                           background: item.badgeColor
-                            ? `rgba(${item.badgeColor}, 0.2)`
+                            ? `rgba(${item.badgeColor}, 0.18)`
                             : isSelected()
-                            ? 'rgba(99, 102, 241, 0.4)'
-                            : 'rgba(255, 255, 255, 0.07)',
-                          color: isSelected() ? '#e0e7ff' : '#94a3b8',
+                            ? 'var(--accent-subtle)'
+                            : 'var(--surface-subtle)',
+                          color: isSelected() ? 'var(--text-primary)' : 'var(--text-secondary)',
                           'margin-left': '8px',
-                          border: item.badgeColor ? `1px solid rgba(${item.badgeColor}, 0.4)` : 'none',
+                          border: item.badgeColor
+                            ? `1px solid rgba(${item.badgeColor}, 0.4)`
+                            : '1px solid var(--border-subtle)',
                         }}
                       >
                         {item.badge}
@@ -387,25 +397,25 @@ export const NvtAutocomplete: Component<NvtAutocompleteProps> = (props) => {
         <div
           style={{
             padding: '5px 10px',
-            background: 'rgba(10, 10, 16, 0.95)',
-            'border-top': '1px solid rgba(255, 255, 255, 0.06)',
+            background: 'var(--bg-secondary)',
+            'border-top': '1px solid var(--border-subtle)',
             display: 'flex',
             'align-items': 'center',
             'justify-content': 'space-between',
             'font-size': '10px',
-            color: 'var(--text-muted, #94a3b8)',
+            color: 'var(--text-muted)',
           }}
         >
           <div style={{ display: 'flex', gap: '8px' }}>
             <span>
-              <kbd style={{ padding: '1px 3px', background: 'rgba(255,255,255,0.08)', 'border-radius': '3px' }}>↑↓</kbd> Nawigacja
+              <kbd>↑↓</kbd> Nawigacja
             </span>
             <span>
-              <kbd style={{ padding: '1px 3px', background: 'rgba(255,255,255,0.08)', 'border-radius': '3px' }}>↵</kbd> lub <kbd style={{ padding: '1px 3px', background: 'rgba(255,255,255,0.08)', 'border-radius': '3px' }}>Tab</kbd> Wybierz
+              <kbd>↵</kbd> lub <kbd>Tab</kbd> Wybierz
             </span>
           </div>
           <span>
-            <kbd style={{ padding: '1px 3px', background: 'rgba(255,255,255,0.08)', 'border-radius': '3px' }}>Esc</kbd> Zamknij
+            <kbd>Esc</kbd> Zamknij
           </span>
         </div>
       </div>
