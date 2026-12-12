@@ -123,14 +123,14 @@ export const InAppTimerWidget: Component<{ sprintId?: string }> = () => {
               /* Zminimalizowana pigułka Pomodoro */
               <div
                 style={{
-                  background: 'var(--bg-secondary, #0f172a)',
-                  border: isPomodoroRunning() ? `1px solid ${modeColor()}` : '1px solid var(--border, #334155)',
+                  background: 'var(--surface-elevated, var(--bg-secondary))',
+                  border: isPomodoroRunning() ? `1px solid ${modeColor()}` : '1px solid var(--border-subtle)',
                   'border-radius': '24px',
                   padding: '6px 14px',
                   display: 'flex',
                   'align-items': 'center',
                   gap: '8px',
-                  'box-shadow': '0 8px 24px rgba(0, 0, 0, 0.5)',
+                  'box-shadow': 'var(--shadow-md, 0 8px 24px rgba(0, 0, 0, 0.35))',
                   cursor: 'grab',
                   'user-select': 'none',
                 }}
@@ -190,11 +190,11 @@ export const InAppTimerWidget: Component<{ sprintId?: string }> = () => {
             {/* Pełny Widget Pomodoro (przesuwalny wewnątrz okna Noven) */}
             <div
               style={{
-                background: 'var(--bg-secondary, #0f172a)',
-                border: '1px solid var(--border, #334155)',
+                background: 'var(--surface-elevated, var(--bg-secondary))',
+                border: '1px solid var(--border-subtle)',
                 'border-radius': '14px',
                 padding: '12px 14px',
-                'box-shadow': '0 16px 36px -4px rgba(0, 0, 0, 0.65), 0 0 1px rgba(255, 255, 255, 0.1)',
+                'box-shadow': 'var(--shadow-lg, 0 16px 36px -4px rgba(0, 0, 0, 0.45))',
                 width: '286px',
                 display: 'flex',
                 'flex-direction': 'column',
@@ -316,7 +316,7 @@ export const InAppTimerWidget: Component<{ sprintId?: string }> = () => {
                     cy="62"
                     r={ringRadius}
                     fill="none"
-                    stroke="rgba(255, 255, 255, 0.08)"
+                    stroke="var(--border-subtle)"
                     stroke-width="5"
                   />
                   {/* Active progress ring */}
@@ -350,9 +350,9 @@ export const InAppTimerWidget: Component<{ sprintId?: string }> = () => {
                       'font-family': 'var(--font-mono)',
                       'font-size': '26px',
                       'font-weight': 800,
-                      color: '#ffffff',
+                      color: 'var(--text-primary)',
                       'line-height': 1.1,
-                      'text-shadow': `0 0 14px ${modeColor()}66`,
+                      'text-shadow': `0 0 14px ${modeColor()}44`,
                     }}
                   >
                     {formatTime(pomodoroTimeLeft())}
@@ -408,12 +408,12 @@ export const InAppTimerWidget: Component<{ sprintId?: string }> = () => {
         <button
           style={{
             position: 'fixed',
-            bottom: '24px',
-            right: '24px',
+            bottom: '44px',
+            right: '20px',
             'z-index': 500,
-            background: isPomodoroRunning() ? 'var(--accent, #6366f1)' : 'var(--bg-tertiary, #1e293b)',
-            color: '#ffffff',
-            border: '1px solid var(--border, #334155)',
+            background: isPomodoroRunning() ? 'var(--accent, #6366f1)' : 'var(--surface-elevated, var(--bg-tertiary))',
+            color: isPomodoroRunning() ? '#ffffff' : 'var(--text-primary)',
+            border: '1px solid var(--border-subtle)',
             'border-radius': '20px',
             padding: '6px 14px',
             'font-size': '12px',
@@ -422,7 +422,7 @@ export const InAppTimerWidget: Component<{ sprintId?: string }> = () => {
             display: 'flex',
             'align-items': 'center',
             gap: '6px',
-            'box-shadow': '0 4px 14px rgba(0, 0, 0, 0.4)',
+            'box-shadow': 'var(--shadow-md, 0 4px 14px rgba(0, 0, 0, 0.25))',
           }}
           onClick={() => {
             setIsInAppTimerOpen(true);
