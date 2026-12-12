@@ -1575,16 +1575,22 @@
   margin-left: 4px;
 }
 
-/* Embedded Kanban Mock Preview */
+/* Embedded Live Kanban & Task List Widgets */
 .nvt-widget-kanban-embed {
   background: var(--bg-primary);
 }
 
 .nvt-kanban-embed-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
   gap: 10px;
   margin-top: 10px;
+}
+
+.nvt-widget-kanban-embed.is-compact .nvt-kanban-embed-grid {
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 7px;
+  margin-top: 8px;
 }
 
 .nvt-kanban-col-preview {
@@ -1592,45 +1598,328 @@
   border-radius: 8px;
   padding: 8px;
   border: 1px solid var(--border-subtle);
+  border-top: 2px solid var(--nvt-col-color, var(--accent));
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.nvt-widget-kanban-embed.is-compact .nvt-kanban-col-preview {
+  padding: 6px;
 }
 
 .nvt-col-header {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 6px;
   font-size: 11px;
   font-weight: 600;
-  color: var(--text-muted);
-  margin-bottom: 6px;
-  padding-bottom: 4px;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+  padding-bottom: 5px;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.nvt-col-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nvt-col-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--nvt-col-color, var(--accent));
+  flex-shrink: 0;
 }
 
 .nvt-col-badge {
   background: var(--bg-tertiary);
-  padding: 1px 5px;
-  border-radius: 4px;
+  color: var(--text-muted);
+  padding: 1px 6px;
+  border-radius: 9999px;
+  font-family: var(--font-mono);
   font-size: 10px;
+  flex-shrink: 0;
 }
 
-.nvt-atom-card-mock {
+.nvt-kanban-col-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nvt-widget-kanban-embed.is-compact .nvt-kanban-col-cards {
+  gap: 4px;
+}
+
+.nvt-kanban-card {
   background: var(--bg-secondary);
   border-radius: 6px;
-  padding: 6px 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--prio-none);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.nvt-kanban-card:hover {
+  border-color: var(--accent-border);
+  background: var(--bg-tertiary);
+}
+
+.nvt-widget-kanban-embed.is-compact .nvt-kanban-card {
+  padding: 5px 7px;
+  gap: 3px;
+}
+
+.nvt-kanban-card.nvt-prio-accent-critical { border-left-color: var(--prio-critical); }
+.nvt-kanban-card.nvt-prio-accent-high { border-left-color: var(--prio-high); }
+.nvt-kanban-card.nvt-prio-accent-medium { border-left-color: var(--prio-medium); }
+.nvt-kanban-card.nvt-prio-accent-low { border-left-color: var(--prio-low); }
+.nvt-kanban-card.nvt-prio-accent-none { border-left-color: var(--prio-none); }
+
+.nvt-kanban-card.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-subtle);
+}
+
+.nvt-kanban-card.is-done {
+  opacity: 0.65;
+}
+
+.nvt-kanban-card.is-done .nvt-kanban-card-title {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.nvt-kanban-card-title {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.nvt-widget-kanban-embed.is-compact .nvt-kanban-card-title {
   font-size: 11px;
-  color: var(--text-secondary);
-  margin-bottom: 5px;
+}
+
+.nvt-kanban-card-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.nvt-kanban-card-id,
+.nvt-task-row-id {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  background: var(--surface-subtle);
+  padding: 1px 5px;
+  border-radius: 4px;
   border: 1px solid var(--border-subtle);
 }
 
-.nvt-atom-card-mock.is-active {
-  border-color: var(--accent-border);
-  background: var(--accent-subtle);
-  color: var(--text-primary);
+.nvt-kanban-card-due {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-left: auto;
 }
 
-.nvt-atom-card-mock.is-done {
+.nvt-kanban-card-due.is-overdue {
+  color: var(--error);
+  font-weight: 600;
+}
+
+.nvt-kanban-col-empty {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
+  padding: 10px 4px;
+  font-style: italic;
+}
+
+.nvt-kanban-col-more {
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  text-align: center;
+  padding: 3px 0 1px;
+}
+
+/* Shared Priority Pills */
+.nvt-prio-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  letter-spacing: 0.2px;
+  border: 1px solid transparent;
+}
+
+.nvt-prio-pill.nvt-prio-critical {
+  color: var(--prio-critical);
+  background: color-mix(in srgb, var(--prio-critical) 15%, transparent);
+  border-color: color-mix(in srgb, var(--prio-critical) 35%, transparent);
+}
+
+.nvt-prio-pill.nvt-prio-high {
+  color: var(--prio-high);
+  background: color-mix(in srgb, var(--prio-high) 15%, transparent);
+  border-color: color-mix(in srgb, var(--prio-high) 35%, transparent);
+}
+
+.nvt-prio-pill.nvt-prio-medium {
+  color: var(--prio-medium);
+  background: color-mix(in srgb, var(--prio-medium) 15%, transparent);
+  border-color: color-mix(in srgb, var(--prio-medium) 35%, transparent);
+}
+
+.nvt-prio-pill.nvt-prio-low {
+  color: var(--prio-low);
+  background: color-mix(in srgb, var(--prio-low) 15%, transparent);
+  border-color: color-mix(in srgb, var(--prio-low) 35%, transparent);
+}
+
+.nvt-prio-pill.nvt-prio-none {
+  color: var(--prio-none);
+  background: var(--surface-subtle);
+  border-color: var(--border-subtle);
+}
+
+/* Live Task List Widget (task_list{}) */
+.nvt-task-list-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.nvt-task-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+  flex-wrap: wrap;
+}
+
+.nvt-task-row:hover {
+  background: var(--surface-hover);
+  border-color: var(--accent-border);
+}
+
+.nvt-task-row.is-overdue {
+  border-color: color-mix(in srgb, var(--error) 40%, transparent);
+  background: color-mix(in srgb, var(--error) 6%, var(--surface-subtle));
+}
+
+.nvt-task-row.is-done {
+  opacity: 0.68;
+}
+
+.nvt-task-check {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1.5px solid var(--border);
+  background: var(--bg-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #ffffff;
+}
+
+.nvt-task-check.is-checked {
+  background: var(--success);
+  border-color: var(--success);
+}
+
+.nvt-task-row-title {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.nvt-task-row.is-done .nvt-task-row-title {
   text-decoration: line-through;
-  opacity: 0.6;
+  color: var(--text-muted);
+}
+
+.nvt-task-row-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nvt-task-due {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+.nvt-task-due svg {
+  width: 11px !important;
+  height: 11px !important;
+  margin-right: 1px !important;
+}
+
+.nvt-task-due.is-overdue {
+  color: var(--error);
+  background: var(--error-bg);
+  border-color: color-mix(in srgb, var(--error) 40%, transparent);
+  font-weight: 600;
+}
+
+.nvt-task-col-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  border: 1px solid color-mix(in srgb, var(--nvt-col-color, var(--accent)) 35%, transparent);
+}
+
+.nvt-task-col-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--nvt-col-color, var(--accent));
+  flex-shrink: 0;
 }
 
 /* Point Link & Wikilinks */

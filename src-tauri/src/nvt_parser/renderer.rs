@@ -553,6 +553,9 @@ impl Renderer {
             "pin" => "<line x1=\"12\" y1=\"17\" x2=\"12\" y2=\"22\"/><path d=\"M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z\"/>",
             "calendar" => "<path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/>",
             "clock" => "<circle cx=\"12\" cy=\"12\" r=\"10\"/><polyline points=\"12 6 12 12 16 14\"/>",
+            "list-todo" | "task_list" => "<rect x=\"3\" y=\"5\" width=\"6\" height=\"6\" rx=\"1\"/><path d=\"m3 17 2 2 4-4\"/><path d=\"M13 6h8\"/><path d=\"M13 12h8\"/><path d=\"M13 18h8\"/>",
+            "kanban" | "columns-3" => "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M8 7v7\"/><path d=\"M12 7v4\"/><path d=\"M16 7v9\"/>",
+            "bar-chart" => "<line x1=\"18\" y1=\"20\" x2=\"18\" y2=\"10\"/><line x1=\"12\" y1=\"20\" x2=\"12\" y2=\"4\"/><line x1=\"6\" y1=\"20\" x2=\"6\" y2=\"14\"/>",
             _ => return html_escape(name),
         };
 
@@ -730,23 +733,23 @@ pub fn render_widget_with_db(
         "circle_graph" => render_circle_graph_with_db(&p_map, db, project_id),
         "burndown" => render_burndown_with_db(&p_map, db, project_id),
         "velocity" => render_velocity_with_db(&p_map, db, project_id),
-        "kanban" => render_kanban_preview(&p_map),
+        "kanban" => render_kanban_with_db(&p_map, db, project_id),
+        "task_list" => render_task_list_with_db(&p_map, db, project_id),
         "calendar" => render_calendar_widget_with_db(&p_map, db, project_id),
         _ => {
-            let widget_name = match widget_type {
-                "task_list" => "Lista zadań",
-                _ => "Live Widget",
-            };
+            let wt_esc = html_escape(widget_type);
+            let params_esc = html_escape(params);
             format!(
-                "<div class=\"nvt-widget\" data-widget=\"{widget_type}\" data-params=\"{params}\">\
+                "<div class=\"nvt-widget\" data-widget=\"{wt_esc}\" data-params=\"{params_esc}\">\
                     <div class=\"nvt-widget-header\">\
-                        <span class=\"nvt-widget-title\">📊 {widget_name}</span>\
-                        <span class=\"nvt-widget-params\">{params}</span>\
+                        <span class=\"nvt-widget-title\">{} Live Widget</span>\
+                        <span class=\"nvt-widget-params\">{params_esc}</span>\
                     </div>\
                     <div class=\"nvt-widget-placeholder\">\
                         <span>Aktywny binding do danych projektu</span>\
                     </div>\
-                </div>"
+                </div>",
+                Renderer::render_icon_svg("bar-chart")
             )
         }
     }
@@ -1372,20 +1375,633 @@ pub fn render_velocity_with_db(
     )
 }
 
-fn render_kanban_preview(params: &HashMap<String, String>) -> String {
-    let group = params.get("group").cloned().unwrap_or_else(|| "Wszystkie grupy".to_string());
+fn priority_meta(priority: &str) -> (&'static str, &'static str) {
+    match priority.trim().to_lowercase().as_str() {
+        "critical" => ("critical", "Krytyczny"),
+        "high" => ("high", "Wysoki"),
+        "medium" => ("medium", "Średni"),
+        "low" => ("low", "Niski"),
+        _ => ("none", "Brak"),
+    }
+}
+
+fn format_short_id(id: &str, short_id: Option<&str>) -> String {
+    if let Some(s) = short_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return s.to_string();
+    }
+    match id.char_indices().nth(4) {
+        Some((idx, _)) => id[..idx].to_lowercase(),
+        None => id.to_lowercase(),
+    }
+}
+
+fn resolve_widget_project_id<'a>(
+    params: &'a HashMap<String, String>,
+    project_id: Option<&'a str>,
+) -> Option<&'a str> {
+    match params.get("project").map(|s| s.trim()) {
+        Some("all") | Some("*") => None,
+        Some("current") | None => project_id.filter(|s| !s.trim().is_empty()),
+        Some(custom) if !custom.is_empty() => Some(custom),
+        _ => project_id.filter(|s| !s.trim().is_empty()),
+    }
+}
+
+fn pluralize_tasks_pl(count: usize) -> &'static str {
+    if count == 1 {
+        "zadanie"
+    } else {
+        let mod100 = count % 100;
+        let mod10 = count % 10;
+        if (2..=4).contains(&mod10) && !(12..=14).contains(&mod100) {
+            "zadania"
+        } else {
+            "zadań"
+        }
+    }
+}
+
+struct TaskListItem {
+    id: String,
+    short_id: String,
+    title: String,
+    priority: String,
+    due_date: Option<String>,
+    is_done: bool,
+    is_active: bool,
+    column_name: String,
+    column_color: String,
+}
+
+/// Renders a live SQLite-backed `task_list{...}` widget for the active project.
+pub fn render_task_list_with_db(
+    params: &HashMap<String, String>,
+    db: Option<&Database>,
+    project_id: Option<&str>,
+) -> String {
+    let filter = match params
+        .get("filter")
+        .map(|s| s.trim().to_lowercase())
+        .as_deref()
+    {
+        Some("completed") | Some("done") => "completed",
+        Some("overdue") => "overdue",
+        Some("all") => "all",
+        _ => "incomplete",
+    };
+
+    let prio_filter = params
+        .get("priority")
+        .map(|s| s.trim().to_lowercase())
+        .filter(|p| matches!(p.as_str(), "critical" | "high" | "medium" | "low" | "none"));
+
+    let group_filter = params
+        .get("group")
+        .map(|s| s.trim().to_string())
+        .filter(|g| !g.is_empty() && !g.eq_ignore_ascii_case("all") && !g.eq_ignore_ascii_case("wszystkie grupy"));
+
+    let limit: usize = params
+        .get("limit")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(10)
+        .clamp(1, 50);
+
+    let default_title = match filter {
+        "completed" => "Ukończone zadania",
+        "overdue" => "Zaległe zadania",
+        "all" => "Wszystkie zadania",
+        _ => "Lista zadań",
+    };
+    let title = params
+        .get("title")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| default_title.to_string());
+    let title_esc = html_escape(&title);
+
+    let filter_label = match filter {
+        "completed" => "ukończone",
+        "overdue" => "zaległe",
+        "all" => "wszystkie",
+        _ => "otwarte",
+    };
+
+    let today_str = chrono::Local::now()
+        .naive_local()
+        .date()
+        .format("%Y-%m-%d")
+        .to_string();
+
+    let Some(db_ref) = db else {
+        return format!(
+            "<div class=\"nvt-widget nvt-widget-task-list\" data-widget=\"task_list\" data-filter=\"{filter}\">\
+                <div class=\"nvt-widget-header\">\
+                    <span class=\"nvt-widget-title\">{} {title_esc}</span>\
+                    <span class=\"nvt-badge\">{filter_label} • limit {limit}</span>\
+                </div>\
+                <div class=\"nvt-widget-placeholder\">\
+                    <span>Podgląd listy zadań na żywo — połącz z bazą SQLite projektu, aby wyświetlić zadania.</span>\
+                </div>\
+            </div>",
+            Renderer::render_icon_svg("list-todo")
+        );
+    };
+
+    let proj_filter = resolve_widget_project_id(params, project_id);
+
+    let items: Vec<TaskListItem> = db_ref
+        .read(|conn| {
+            let mut sql = String::from(
+                "SELECT
+                    t.id,
+                    t.short_id,
+                    t.title,
+                    COALESCE(t.priority, 'none'),
+                    t.due_date,
+                    CASE WHEN (t.completed_at IS NOT NULL OR COALESCE(c.is_done, 0) = 1) THEN 1 ELSE 0 END AS is_done,
+                    COALESCE(t.is_active, 0),
+                    COALESCE(c.name, 'Brak kolumny'),
+                    COALESCE(c.color, '#6366f1')
+                 FROM tasks t
+                 LEFT JOIN kanban_columns c ON t.column_id = c.id
+                 WHERE 1 = 1",
+            );
+            let mut sql_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+
+            if let Some(pid) = proj_filter {
+                sql.push_str(" AND t.project_id = ?");
+                sql_params.push(Box::new(pid.to_string()));
+            }
+
+            match filter {
+                "incomplete" => {
+                    sql.push_str(" AND (t.completed_at IS NULL AND COALESCE(c.is_done, 0) = 0)");
+                }
+                "completed" => {
+                    sql.push_str(" AND (t.completed_at IS NOT NULL OR COALESCE(c.is_done, 0) = 1)");
+                }
+                "overdue" => {
+                    sql.push_str(
+                        " AND (t.completed_at IS NULL AND COALESCE(c.is_done, 0) = 0) \
+                          AND t.due_date IS NOT NULL AND trim(t.due_date) != '' \
+                          AND substr(t.due_date, 1, 10) < ?",
+                    );
+                    sql_params.push(Box::new(today_str.clone()));
+                }
+                _ => {}
+            }
+
+            if let Some(ref prio) = prio_filter {
+                sql.push_str(" AND LOWER(COALESCE(t.priority, 'none')) = ?");
+                sql_params.push(Box::new(prio.clone()));
+            }
+
+            if let Some(ref grp) = group_filter {
+                sql.push_str(
+                    " AND EXISTS (
+                        SELECT 1 FROM task_group_members tgm
+                        JOIN task_groups tg ON tg.id = tgm.group_id
+                        WHERE tgm.task_id = t.id AND (LOWER(tg.slug) = LOWER(?) OR LOWER(tg.name) = LOWER(?))
+                    )",
+                );
+                sql_params.push(Box::new(grp.clone()));
+                sql_params.push(Box::new(grp.clone()));
+            }
+
+            sql.push_str(
+                " ORDER BY is_done ASC,
+                    CASE LOWER(COALESCE(t.priority, 'none'))
+                        WHEN 'critical' THEN 0
+                        WHEN 'high' THEN 1
+                        WHEN 'medium' THEN 2
+                        WHEN 'low' THEN 3
+                        ELSE 4
+                    END ASC,
+                    CASE WHEN t.due_date IS NULL OR trim(t.due_date) = '' THEN 1 ELSE 0 END ASC,
+                    t.due_date ASC,
+                    t.sort_order ASC,
+                    t.created_at DESC
+                  LIMIT ?",
+            );
+            sql_params.push(Box::new(limit as i64));
+
+            let param_refs: Vec<&dyn rusqlite::ToSql> =
+                sql_params.iter().map(|p| p.as_ref()).collect();
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(param_refs.as_slice(), |row| {
+                let id: String = row.get(0)?;
+                let raw_short: Option<String> = row.get(1)?;
+                let short_id = format_short_id(&id, raw_short.as_deref());
+                Ok(TaskListItem {
+                    id,
+                    short_id,
+                    title: row.get(2)?,
+                    priority: row.get(3)?,
+                    due_date: row.get(4)?,
+                    is_done: row.get::<_, i32>(5)? == 1,
+                    is_active: row.get::<_, i32>(6)? == 1,
+                    column_name: row.get(7)?,
+                    column_color: row.get(8)?,
+                })
+            })?;
+
+            let mut out = Vec::new();
+            for item in rows {
+                out.push(item?);
+            }
+            Ok(out)
+        })
+        .unwrap_or_default();
+
+    let prio_badge = prio_filter
+        .as_deref()
+        .map(|p| format!(" • prio: {}", priority_meta(p).1))
+        .unwrap_or_default();
+
+    if items.is_empty() {
+        return format!(
+            "<div class=\"nvt-widget nvt-widget-task-list\" data-widget=\"task_list\" data-filter=\"{filter}\">\
+                <div class=\"nvt-widget-header\">\
+                    <span class=\"nvt-widget-title\">{} {title_esc}</span>\
+                    <span class=\"nvt-badge\">0 zadań • {filter_label}{prio_badge}</span>\
+                </div>\
+                <div class=\"nvt-widget-placeholder\">\
+                    <span>Brak zadań spełniających wybrane kryteria.</span>\
+                </div>\
+            </div>",
+            Renderer::render_icon_svg("list-todo")
+        );
+    }
+
+    let check_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"11\" height=\"11\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"20 6 9 17 4 12\"/></svg>";
+
+    let rows_html: String = items
+        .iter()
+        .map(|item| {
+            let id_esc = html_escape(&item.id);
+            let short_esc = html_escape(&item.short_id);
+            let item_title_esc = html_escape(&item.title);
+            let (prio_slug, prio_label) = priority_meta(&item.priority);
+            let col_name_esc = html_escape(&item.column_name);
+            let col_color_safe = resolve_nvt_color(&item.column_color);
+
+            let due_day = item
+                .due_date
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.get(..10).unwrap_or(s));
+            let is_overdue = !item.is_done && due_day.map(|d| d < today_str.as_str()).unwrap_or(false);
+
+            let mut row_classes = vec!["nvt-task-row"];
+            if item.is_done {
+                row_classes.push("is-done");
+            }
+            if item.is_active {
+                row_classes.push("is-active");
+            }
+            if is_overdue {
+                row_classes.push("is-overdue");
+            }
+
+            let check_cls = if item.is_done {
+                "nvt-task-check is-checked"
+            } else {
+                "nvt-task-check"
+            };
+            let check_inner = if item.is_done { check_svg } else { "" };
+
+            let due_html = if let Some(day) = due_day {
+                let day_esc = html_escape(day);
+                let overdue_cls = if is_overdue { " is-overdue" } else { "" };
+                let overdue_tag = if is_overdue { " • Zaległe" } else { "" };
+                format!(
+                    "<span class=\"nvt-task-due{overdue_cls}\" title=\"Termin: {day_esc}\">{}{day_esc}{overdue_tag}</span>",
+                    Renderer::render_icon_svg("clock")
+                )
+            } else {
+                String::new()
+            };
+
+            format!(
+                "<div class=\"{}\" data-task-id=\"{id_esc}\">\
+                    <span class=\"{check_cls}\" aria-hidden=\"true\">{check_inner}</span>\
+                    <span class=\"nvt-task-row-title\">{item_title_esc}</span>\
+                    <div class=\"nvt-task-row-meta\">\
+                        <span class=\"nvt-task-row-id\">#{short_esc}</span>\
+                        <span class=\"nvt-prio-pill nvt-prio-{prio_slug}\">{prio_label}</span>\
+                        {due_html}\
+                        <span class=\"nvt-task-col-badge\" style=\"--nvt-col-color: {col_color_safe};\"><span class=\"nvt-task-col-dot\"></span>{col_name_esc}</span>\
+                    </div>\
+                </div>",
+                row_classes.join(" ")
+            )
+        })
+        .collect();
+
+    let count = items.len();
+    let noun = pluralize_tasks_pl(count);
+
     format!(
-        "<div class=\"nvt-widget nvt-widget-chart nvt-widget-kanban-embed\" data-widget=\"kanban\">\
+        "<div class=\"nvt-widget nvt-widget-task-list\" data-widget=\"task_list\" data-filter=\"{filter}\">\
             <div class=\"nvt-widget-header\">\
-                <span class=\"nvt-widget-title\">📌 Tablica Kanban (Aktywny widok: {group})</span>\
-                <span class=\"nvt-badge\">Live sync</span>\
+                <span class=\"nvt-widget-title\">{} {title_esc}</span>\
+                <span class=\"nvt-badge\">{count} {noun} • {filter_label}{prio_badge}</span>\
             </div>\
-            <div class=\"nvt-kanban-embed-grid\">\
-                <div class=\"nvt-kanban-col-preview\"><div class=\"nvt-col-header\"><span>Do zrobienia</span><span class=\"nvt-col-badge\">3</span></div><div class=\"nvt-atom-card-mock\">Konfiguracja bazy SQLite</div><div class=\"nvt-atom-card-mock\">Parser składni NVT</div></div>\
-                <div class=\"nvt-kanban-col-preview\"><div class=\"nvt-col-header\"><span>W toku</span><span class=\"nvt-col-badge\">1</span></div><div class=\"nvt-atom-card-mock is-active\">Wizualizacja wykresów</div></div>\
-                <div class=\"nvt-kanban-col-preview\"><div class=\"nvt-col-header\"><span>Ukończone</span><span class=\"nvt-col-badge\">5</span></div><div class=\"nvt-atom-card-mock is-done\">Architektura atomów</div></div>\
+            <div class=\"nvt-task-list-rows\">{rows_html}</div>\
+        </div>",
+        Renderer::render_icon_svg("list-todo")
+    )
+}
+
+struct KanbanCardPreview {
+    id: String,
+    short_id: String,
+    column_id: String,
+    title: String,
+    priority: String,
+    due_date: Option<String>,
+    is_active: bool,
+    is_done: bool,
+}
+
+struct KanbanColumnPreview {
+    id: String,
+    name: String,
+    color: String,
+    is_done: bool,
+    total_count: usize,
+    cards: Vec<KanbanCardPreview>,
+}
+
+/// Renders a live SQLite-backed `kanban{...}` widget for the active project.
+pub fn render_kanban_with_db(
+    params: &HashMap<String, String>,
+    db: Option<&Database>,
+    project_id: Option<&str>,
+) -> String {
+    let limit: usize = params
+        .get("limit")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(5)
+        .clamp(1, 50);
+
+    let compact = params
+        .get("compact")
+        .map(|s| matches!(s.trim().to_lowercase().as_str(), "true" | "1" | "yes"))
+        .unwrap_or(false);
+
+    let group_filter = params
+        .get("group")
+        .map(|s| s.trim().to_string())
+        .filter(|g| !g.is_empty() && !g.eq_ignore_ascii_case("all") && !g.eq_ignore_ascii_case("wszystkie grupy"));
+
+    let default_title = if let Some(ref grp) = group_filter {
+        format!("Tablica Kanban • {grp}")
+    } else {
+        "Tablica Kanban".to_string()
+    };
+    let title = params
+        .get("title")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default_title);
+    let title_esc = html_escape(&title);
+
+    let compact_cls = if compact { " is-compact" } else { "" };
+    let compact_attr = if compact { "true" } else { "false" };
+
+    let proj_filter = resolve_widget_project_id(params, project_id);
+
+    let (Some(db_ref), Some(pid)) = (db, proj_filter) else {
+        let placeholder_msg = if db.is_none() {
+            "Podgląd tablicy Kanban na żywo — połącz z bazą SQLite projektu, aby wyświetlić kolumny i zadania."
+        } else {
+            "Wybierz kontekst projektu, aby wyświetlić tablicę Kanban."
+        };
+        return format!(
+            "<div class=\"nvt-widget nvt-widget-chart nvt-widget-kanban-embed{compact_cls}\" data-widget=\"kanban\" data-compact=\"{compact_attr}\">\
+                <div class=\"nvt-widget-header\">\
+                    <span class=\"nvt-widget-title\">{} {title_esc}</span>\
+                    <span class=\"nvt-badge\">Podgląd</span>\
+                </div>\
+                <div class=\"nvt-widget-placeholder\">\
+                    <span>{placeholder_msg}</span>\
+                </div>\
+            </div>",
+            Renderer::render_icon_svg("kanban")
+        );
+    };
+
+    let columns: Vec<KanbanColumnPreview> = db_ref
+        .read(|conn| {
+            let mut col_stmt = conn.prepare(
+                "SELECT id, name, COALESCE(color, '#6366f1'), COALESCE(is_done, 0)
+                 FROM kanban_columns
+                 WHERE project_id = ?1
+                 ORDER BY sort_order ASC, created_at ASC",
+            )?;
+            let col_rows = col_stmt.query_map(rusqlite::params![pid], |row| {
+                Ok(KanbanColumnPreview {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    color: row.get(2)?,
+                    is_done: row.get::<_, i32>(3)? == 1,
+                    total_count: 0,
+                    cards: Vec::new(),
+                })
+            })?;
+
+            let mut cols = Vec::new();
+            for col in col_rows {
+                cols.push(col?);
+            }
+            if cols.is_empty() {
+                return Ok(cols);
+            }
+
+            let mut task_sql = String::from(
+                "SELECT
+                    t.id,
+                    t.short_id,
+                    t.column_id,
+                    t.title,
+                    COALESCE(t.priority, 'none'),
+                    t.due_date,
+                    COALESCE(t.is_active, 0),
+                    CASE WHEN (t.completed_at IS NOT NULL OR COALESCE(c.is_done, 0) = 1) THEN 1 ELSE 0 END
+                 FROM tasks t
+                 LEFT JOIN kanban_columns c ON t.column_id = c.id
+                 WHERE t.project_id = ?",
+            );
+            let mut sql_params: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(pid.to_string())];
+
+            if let Some(ref grp) = group_filter {
+                task_sql.push_str(
+                    " AND EXISTS (
+                        SELECT 1 FROM task_group_members tgm
+                        JOIN task_groups tg ON tg.id = tgm.group_id
+                        WHERE tgm.task_id = t.id AND (LOWER(tg.slug) = LOWER(?) OR LOWER(tg.name) = LOWER(?))
+                    )",
+                );
+                sql_params.push(Box::new(grp.clone()));
+                sql_params.push(Box::new(grp.clone()));
+            }
+
+            task_sql.push_str(" ORDER BY t.sort_order ASC, t.created_at DESC");
+
+            let param_refs: Vec<&dyn rusqlite::ToSql> =
+                sql_params.iter().map(|p| p.as_ref()).collect();
+            let mut task_stmt = conn.prepare(&task_sql)?;
+            let task_rows = task_stmt.query_map(param_refs.as_slice(), |row| {
+                let id: String = row.get(0)?;
+                let raw_short: Option<String> = row.get(1)?;
+                let short_id = format_short_id(&id, raw_short.as_deref());
+                Ok(KanbanCardPreview {
+                    id,
+                    short_id,
+                    column_id: row.get(2)?,
+                    title: row.get(3)?,
+                    priority: row.get(4)?,
+                    due_date: row.get(5)?,
+                    is_active: row.get::<_, i32>(6)? == 1,
+                    is_done: row.get::<_, i32>(7)? == 1,
+                })
+            })?;
+
+            let mut by_col: HashMap<String, Vec<KanbanCardPreview>> = HashMap::new();
+            for t in task_rows {
+                let card = t?;
+                by_col.entry(card.column_id.clone()).or_default().push(card);
+            }
+
+            for col in &mut cols {
+                if let Some(mut list) = by_col.remove(&col.id) {
+                    col.total_count = list.len();
+                    list.truncate(limit);
+                    col.cards = list;
+                }
+            }
+
+            Ok(cols)
+        })
+        .unwrap_or_default();
+
+    if columns.is_empty() {
+        return format!(
+            "<div class=\"nvt-widget nvt-widget-chart nvt-widget-kanban-embed{compact_cls}\" data-widget=\"kanban\" data-compact=\"{compact_attr}\">\
+                <div class=\"nvt-widget-header\">\
+                    <span class=\"nvt-widget-title\">{} {title_esc}</span>\
+                    <span class=\"nvt-badge\">0 kolumn</span>\
+                </div>\
+                <div class=\"nvt-widget-placeholder\">\
+                    <span>Brak kolumn Kanban w tym projekcie.</span>\
+                </div>\
+            </div>",
+            Renderer::render_icon_svg("kanban")
+        );
+    }
+
+    let total_tasks: usize = columns.iter().map(|c| c.total_count).sum();
+    let total_noun = pluralize_tasks_pl(total_tasks);
+    let col_count = columns.len();
+    let today_str = chrono::Local::now()
+        .naive_local()
+        .date()
+        .format("%Y-%m-%d")
+        .to_string();
+
+    let cols_html: String = columns
+        .iter()
+        .map(|col| {
+            let col_name_esc = html_escape(&col.name);
+            let col_color_safe = resolve_nvt_color(&col.color);
+            let col_done_cls = if col.is_done { " is-done-col" } else { "" };
+
+            let cards_html = if col.cards.is_empty() {
+                "<div class=\"nvt-kanban-col-empty\">Brak zadań</div>".to_string()
+            } else {
+                col.cards
+                    .iter()
+                    .map(|card| {
+                        let card_id_esc = html_escape(&card.id);
+                        let card_short_esc = html_escape(&card.short_id);
+                        let card_title_esc = html_escape(&card.title);
+                        let (prio_slug, prio_label) = priority_meta(&card.priority);
+
+                        let mut card_classes = vec!["nvt-kanban-card".to_string()];
+                        card_classes.push(format!("nvt-prio-accent-{prio_slug}"));
+                        if card.is_active {
+                            card_classes.push("is-active".to_string());
+                        }
+                        if card.is_done || col.is_done {
+                            card_classes.push("is-done".to_string());
+                        }
+
+                        let due_html = if !compact {
+                            card.due_date
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(|s| s.get(..10).unwrap_or(s))
+                                .map(|day| {
+                                    let is_overdue = !(card.is_done || col.is_done)
+                                        && day < today_str.as_str();
+                                    let overdue_cls = if is_overdue { " is-overdue" } else { "" };
+                                    format!(
+                                        "<span class=\"nvt-kanban-card-due{overdue_cls}\">{}</span>",
+                                        html_escape(day)
+                                    )
+                                })
+                                .unwrap_or_default()
+                        } else {
+                            String::new()
+                        };
+
+                        format!(
+                            "<div class=\"{}\" data-task-id=\"{card_id_esc}\">\
+                                <div class=\"nvt-kanban-card-title\">{card_title_esc}</div>\
+                                <div class=\"nvt-kanban-card-meta\">\
+                                    <span class=\"nvt-kanban-card-id\">#{card_short_esc}</span>\
+                                    <span class=\"nvt-prio-pill nvt-prio-{prio_slug}\">{prio_label}</span>\
+                                    {due_html}\
+                                </div>\
+                            </div>",
+                            card_classes.join(" ")
+                        )
+                    })
+                    .collect::<String>()
+            };
+
+            let more_html = if col.total_count > col.cards.len() {
+                let extra = col.total_count - col.cards.len();
+                format!("<div class=\"nvt-kanban-col-more\">+{extra} więcej</div>")
+            } else {
+                String::new()
+            };
+
+            format!(
+                "<div class=\"nvt-kanban-col-preview{col_done_cls}\" style=\"--nvt-col-color: {col_color_safe};\">\
+                    <div class=\"nvt-col-header\">\
+                        <span class=\"nvt-col-title-wrap\"><span class=\"nvt-col-dot\"></span>{col_name_esc}</span>\
+                        <span class=\"nvt-col-badge\">{count}</span>\
+                    </div>\
+                    <div class=\"nvt-kanban-col-cards\">{cards_html}{more_html}</div>\
+                </div>",
+                count = col.total_count
+            )
+        })
+        .collect();
+
+    format!(
+        "<div class=\"nvt-widget nvt-widget-chart nvt-widget-kanban-embed{compact_cls}\" data-widget=\"kanban\" data-compact=\"{compact_attr}\">\
+            <div class=\"nvt-widget-header\">\
+                <span class=\"nvt-widget-title\">{} {title_esc}</span>\
+                <span class=\"nvt-badge\">{total_tasks} {total_noun} • {col_count} kol.</span>\
             </div>\
-        </div>"
+            <div class=\"nvt-kanban-embed-grid\">{cols_html}</div>\
+        </div>",
+        Renderer::render_icon_svg("kanban")
     )
 }
 
@@ -1966,6 +2582,148 @@ mod tests {
         assert!(html.contains("Sala A1"));
         assert!(html.contains("nvt-widget-calendar"));
         assert!(html.contains("@ev01"));
+    }
+
+    fn seed_widget_test_db() -> Database {
+        let db = Database::new_in_memory().unwrap();
+        db.write(|conn| {
+            conn.execute(
+                "INSERT INTO projects (id, name, color, created_at, updated_at)
+                 VALUES ('proj-nvt', 'Noven Test', '#6366f1', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO kanban_columns (id, project_id, name, color, sort_order, is_done, is_start, created_at)
+                 VALUES
+                    ('col-backlog', 'proj-nvt', 'Backlog', '#64748b', 0, 0, 1, '2026-10-01'),
+                    ('col-wip', 'proj-nvt', 'W toku', '#f59e0b', 1, 0, 0, '2026-10-01'),
+                    ('col-done', 'proj-nvt', 'Ukończone', '#22c55e', 2, 1, 0, '2026-10-01')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO tasks (id, short_id, project_id, column_id, title, priority, sort_order, created_at, updated_at, completed_at, due_date, is_active)
+                 VALUES
+                    ('task-1', 't101', 'proj-nvt', 'col-backlog', 'Naprawić <script>alert(1)</script>', 'critical', 0, '2026-10-01', '2026-10-01', NULL, '2020-01-15', 0),
+                    ('task-2', 't102', 'proj-nvt', 'col-wip', 'Dodać indeksy SQLite', 'high', 1, '2026-10-02', '2026-10-02', NULL, '2099-12-31', 1),
+                    ('task-3', 't103', 'proj-nvt', 'col-backlog', 'Sprawdzić logi MCP', 'medium', 2, '2026-10-03', '2026-10-03', NULL, NULL, 0),
+                    ('task-4', 't104', 'proj-nvt', 'col-backlog', 'Porządki CSS', 'low', 3, '2026-10-04', '2026-10-04', NULL, NULL, 0),
+                    ('task-5', 't105', 'proj-nvt', 'col-done', 'Zainicjować projekt', 'medium', 0, '2026-10-01', '2026-10-05', '2026-10-05T12:00:00Z', '2026-10-04', 0)",
+                [],
+            )?;
+            Ok(())
+        }).unwrap();
+        db
+    }
+
+    #[test]
+    fn test_task_list_widget_fallback_without_db() {
+        let mut lexer = super::super::lexer::Lexer::new("task_list{filter=incomplete, title=\"Moje zadania\"}");
+        let ast = super::super::parser::Parser::parse(lexer.tokenize());
+        let html = Renderer::render(&ast);
+
+        assert!(html.contains("nvt-widget-task-list"));
+        assert!(html.contains("Moje zadania"));
+        assert!(html.contains("lucide-nvt-icon"));
+        assert!(html.contains("nvt-widget-placeholder"));
+        assert!(!html.contains("📊"));
+    }
+
+    #[test]
+    fn test_task_list_widget_filters_and_html_with_db() {
+        let db = seed_widget_test_db();
+
+        // 1. Default filter=incomplete
+        let mut lexer = super::super::lexer::Lexer::new("task_list{}");
+        let ast = super::super::parser::Parser::parse(lexer.tokenize());
+        let html_inc = Renderer::render_with_db(&ast, Some(&db), Some("proj-nvt"));
+
+        assert!(html_inc.contains("nvt-widget-task-list"));
+        assert!(html_inc.contains("lucide-nvt-icon"));
+        assert!(html_inc.contains("#t101"));
+        assert!(html_inc.contains("#t102"));
+        assert!(!html_inc.contains("#t105"));
+        assert!(html_inc.contains("Naprawić &lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(!html_inc.contains("<script>alert(1)</script>"));
+        assert!(html_inc.contains("nvt-prio-critical"));
+        assert!(html_inc.contains("is-overdue"));
+        assert!(html_inc.contains("Backlog"));
+        assert!(html_inc.contains("W toku"));
+        assert!(html_inc.contains("nvt-task-check"));
+
+        // 2. filter=completed with custom title
+        let mut lexer_done = super::super::lexer::Lexer::new("task_list{filter=completed, title=\"Zamknięte\"}");
+        let ast_done = super::super::parser::Parser::parse(lexer_done.tokenize());
+        let html_done = Renderer::render_with_db(&ast_done, Some(&db), Some("proj-nvt"));
+
+        assert!(html_done.contains("Zamknięte"));
+        assert!(html_done.contains("#t105"));
+        assert!(html_done.contains("is-checked"));
+        assert!(!html_done.contains("#t101"));
+
+        // 3. filter=overdue
+        let mut lexer_ov = super::super::lexer::Lexer::new("task_list{filter=overdue}");
+        let ast_ov = super::super::parser::Parser::parse(lexer_ov.tokenize());
+        let html_ov = Renderer::render_with_db(&ast_ov, Some(&db), Some("proj-nvt"));
+
+        assert!(html_ov.contains("#t101"));
+        assert!(!html_ov.contains("#t102"));
+        assert!(!html_ov.contains("#t105"));
+
+        // 4. filter=all + priority=high + limit=1
+        let mut lexer_prio = super::super::lexer::Lexer::new("task_list{filter=all, priority=high, limit=1}");
+        let ast_prio = super::super::parser::Parser::parse(lexer_prio.tokenize());
+        let html_prio = Renderer::render_with_db(&ast_prio, Some(&db), Some("proj-nvt"));
+
+        assert!(html_prio.contains("#t102"));
+        assert!(!html_prio.contains("#t101"));
+        assert!(!html_prio.contains("#t103"));
+    }
+
+    #[test]
+    fn test_kanban_widget_fallback_without_db() {
+        let mut lexer = super::super::lexer::Lexer::new("kanban{title=\"Tablica Demo\"}");
+        let ast = super::super::parser::Parser::parse(lexer.tokenize());
+        let html = Renderer::render(&ast);
+
+        assert!(html.contains("nvt-widget-kanban-embed"));
+        assert!(html.contains("Tablica Demo"));
+        assert!(html.contains("lucide-nvt-icon"));
+        assert!(html.contains("nvt-widget-placeholder"));
+        assert!(!html.contains("📌"));
+        assert!(!html.contains("Konfiguracja bazy SQLite"));
+    }
+
+    #[test]
+    fn test_kanban_widget_with_db_columns_counts_and_compact() {
+        let db = seed_widget_test_db();
+
+        let mut lexer = super::super::lexer::Lexer::new("kanban{limit=2, compact=true, title=\"Sprint Board\"}");
+        let ast = super::super::parser::Parser::parse(lexer.tokenize());
+        let html = Renderer::render_with_db(&ast, Some(&db), Some("proj-nvt"));
+
+        assert!(html.contains("nvt-widget-kanban-embed is-compact"));
+        assert!(html.contains("data-compact=\"true\""));
+        assert!(html.contains("Sprint Board"));
+        assert!(html.contains("lucide-nvt-icon"));
+        assert!(!html.contains("📌"));
+
+        // Column ordering by sort_order
+        let pos_backlog = html.find("Backlog").expect("Backlog column missing");
+        let pos_wip = html.find("W toku").expect("W toku column missing");
+        let pos_done = html.find("Ukończone").expect("Ukończone column missing");
+        assert!(pos_backlog < pos_wip && pos_wip < pos_done);
+
+        // Backlog has 3 tasks total, limit=2 renders 2 + "+1 więcej"
+        assert!(html.contains("<span class=\"nvt-col-badge\">3</span>"));
+        assert!(html.contains("+1 więcej"));
+        assert!(html.contains("#t101"));
+        assert!(html.contains("#t102"));
+        assert!(html.contains("#t103"));
+        assert!(!html.contains("#t104")); // truncated by limit=2 in Backlog
+        assert!(html.contains("#t105"));
+        assert!(html.contains("nvt-prio-accent-critical"));
+        assert!(html.contains("nvt-kanban-card"));
+        assert!(html.contains("is-done"));
     }
 }
 
