@@ -62,6 +62,7 @@ const tests = [
         const sampleTools = [
           'noven_get_status',
           'noven_create_task',
+          'noven_list_tasks',
           'noven_schedule_task',
           'noven_complete_task',
           'noven_list_sprints',
@@ -73,12 +74,24 @@ const tests = [
           'noven_delete_event',
           'noven_list_events',
           'noven_import_ics',
+          'noven_list_notes',
+          'noven_patch_note',
+          'noven_search',
           'noven_vault_sync',
           'noven_git_status',
         ];
         const allPresent = sampleTools.every((t) => tools.some((tool) => tool.name === t));
-        if (allPresent) {
-          console.log('  ✅ [PASS] Wszystkie kluczowe narzędzia (zadania, planowanie, sprinty, kalendarz, kokpit, vault, git) są obecne w schemacie');
+        const listNotesSchema = tools.find((t) => t.name === 'noven_list_notes')?.inputSchema?.properties;
+        const listTasksSchema = tools.find((t) => t.name === 'noven_list_tasks')?.inputSchema?.properties;
+        const hasNewSchemas =
+          Boolean(listNotesSchema?.include_content) &&
+          Boolean(listTasksSchema?.priority) &&
+          Boolean(listTasksSchema?.status) &&
+          Boolean(listTasksSchema?.overdue) &&
+          Boolean(listTasksSchema?.search) &&
+          Boolean(listTasksSchema?.assignee_id);
+        if (allPresent && hasNewSchemas) {
+          console.log('  ✅ [PASS] Wszystkie kluczowe narzędzia (zadania, planowanie, sprinty, kalendarz, kokpit, notatki, wyszukiwanie, vault, git) są obecne w schemacie');
           return true;
         }
       }
@@ -110,10 +123,28 @@ const tests = [
     },
   },
   {
-    name: '4. Wywołanie narzędzia (tools/call: noven_get_status)',
+    name: '4. Odczyt zasobu składni NVT (resources/read: noven://nvt-syntax)',
     request: {
       jsonrpc: '2.0',
       id: 4,
+      method: 'resources/read',
+      params: { uri: 'noven://nvt-syntax' },
+    },
+    verify: (res) => {
+      const text = res.result?.contents?.[0]?.text || '';
+      if (text.includes('_{italic}') && !text.includes('/{italic}')) {
+        console.log('  ✅ [PASS] Zasób noven://nvt-syntax zawiera poprawną składnię _{italic}');
+        return true;
+      }
+      console.error('  ❌ [FAIL] Błąd składni NVT w zasobie noven://nvt-syntax:', text);
+      return false;
+    },
+  },
+  {
+    name: '5. Wywołanie narzędzia (tools/call: noven_get_status)',
+    request: {
+      jsonrpc: '2.0',
+      id: 5,
       method: 'tools/call',
       params: {
         name: 'noven_get_status',

@@ -102,7 +102,7 @@ async function callNovenApi(endpoint, options = {}) {
 
 const NVT_SYNTAX_GUIDE = `# NovumText (.nvt) — Szybka ściągawka dla agenta AI
 - Nagłówki: # H1, ## H2, ### H3, #### H4 z opcjonalną kotwicą @id{moj-slug}
-- Formatowanie inline: *{bold}, /{italic}, __{underline}, ~{strike}, c{cyan}[tekst], \`code\`
+- Formatowanie inline: *{bold}, _{italic}, __{underline}, ~{strike}, c{cyan}[tekst], \`code\`
 - Nowa linia wymuszona: \\n (sekwencja ukośnik + n generuje <br />)
 - Checkboxy lokalne: +[] otwarte, +[x] ukończone, +[/] w toku, +[~] anulowane
 - Zadania Kanban Live: +[] Tytuł @task{column="To Do", priority=high, est="2h"}
@@ -177,6 +177,11 @@ export async function handleToolCall(name, args = {}) {
         `/api/projects/${encodeURIComponent(args.project_id)}/tasks${buildQuery({
           column_id: args.column_id,
           sprint_id: args.sprint_id,
+          priority: args.priority,
+          status: args.status,
+          overdue: args.overdue !== undefined ? String(args.overdue) : undefined,
+          search: args.search,
+          assignee_id: args.assignee_id,
         })}`
       );
 
@@ -349,9 +354,26 @@ export async function handleToolCall(name, args = {}) {
     case 'noven_get_velocity':
       return await callNovenApi(`/api/projects/${encodeURIComponent(args.project_id)}/charts/velocity`);
 
+    // --- SEARCH ---
+    case 'noven_search':
+      return await callNovenApi(
+        `/api/search${buildQuery({
+          q: args.q,
+          project_id: args.project_id,
+          types: args.types,
+          limit: args.limit,
+        })}`
+      );
+
     // --- NOTES & GRAPH (.NVT) ---
-    case 'noven_list_notes':
-      return await callNovenApi(`/api/projects/${encodeURIComponent(args.project_id)}/notes`);
+    case 'noven_list_notes': {
+      const includeContent = args.include_content === true;
+      return await callNovenApi(
+        `/api/projects/${encodeURIComponent(args.project_id)}/notes${buildQuery({
+          include_content: includeContent ? 'true' : 'false',
+        })}`
+      );
+    }
 
     case 'noven_get_note':
       return await callNovenApi(
@@ -378,6 +400,25 @@ export async function handleToolCall(name, args = {}) {
             title: args.title,
             content: args.content,
             folder: args.folder,
+            source: 'mcp',
+          }),
+        }
+      );
+
+    case 'noven_patch_note':
+      return await callNovenApi(
+        `/api/projects/${encodeURIComponent(args.project_id)}/notes/${encodeURIComponent(args.note_id)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            mode: args.mode,
+            content: args.content,
+            heading: args.heading,
+            position: args.position,
+            target: args.target,
+            replacement: args.replacement,
+            replace_all: args.replace_all,
+            expected_content_hash: args.expected_content_hash,
             source: 'mcp',
           }),
         }

@@ -11,6 +11,7 @@ use crate::api_server::routes::AppState;
 use crate::db::models::{Priority, Task};
 use crate::events::Source;
 use crate::services::TaskService;
+use std::collections::HashSet;
 use std::str::FromStr;
 
 pub fn router() -> Router<AppState> {
@@ -26,6 +27,29 @@ pub fn router() -> Router<AppState> {
 pub struct TaskListQuery {
     pub column_id: Option<String>,
     pub sprint_id: Option<String>,
+    pub priority: Option<String>,
+    pub status: Option<String>,
+    pub overdue: Option<String>,
+    pub search: Option<String>,
+    pub assignee_id: Option<String>,
+}
+
+fn is_task_done(task: &Task, done_col_ids: &HashSet<String>) -> bool {
+    task.completed_at.is_some() || done_col_ids.contains(&task.column_id)
+}
+
+fn is_task_overdue(task: &Task, done_col_ids: &HashSet<String>, today: &str) -> bool {
+    if is_task_done(task, done_col_ids) {
+        return false;
+    }
+    task.due_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .is_some_and(|d| {
+            let day = d.get(..10).unwrap_or(d);
+            day < today
+        })
 }
 
 async fn list_tasks(
@@ -35,11 +59,88 @@ async fn list_tasks(
 ) -> Result<impl IntoResponse, ApiError> {
     let mut tasks = TaskService::list_tasks(&state.db, &pid)?;
 
-    if let Some(col) = query.column_id {
+    if let Some(col) = query.column_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         tasks.retain(|t| t.column_id == col);
     }
-    if let Some(sp) = query.sprint_id {
-        tasks.retain(|t| t.sprint_id.as_deref() == Some(&sp));
+    if let Some(sp) = query.sprint_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        tasks.retain(|t| t.sprint_id.as_deref() == Some(sp));
+    }
+    if let Some(prio) = query.priority.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let allowed: Vec<String> = prio
+            .split(',')
+            .map(|p| p.trim().to_ascii_lowercase())
+            .filter(|p| !p.is_empty())
+            .collect();
+        tasks.retain(|t| allowed.iter().any(|p| p == t.priority.as_str()));
+    }
+
+    let status_filter = query.status.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let overdue_filter = query.overdue.as_deref().map(str::trim).filter(|s| !s.is_empty());
+
+    if status_filter.is_some() || overdue_filter.is_some() {
+        let done_col_ids: HashSet<String> = state.db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM kanban_columns WHERE project_id = ?1 AND is_done = 1",
+            )?;
+            let rows = stmt.query_map([&pid], |r| r.get::<_, String>(0))?;
+            let mut set = HashSet::new();
+            for r in rows {
+                set.insert(r?);
+            }
+            Ok(set)
+        })?;
+
+        if let Some(status) = status_filter {
+            match status.to_ascii_lowercase().as_str() {
+                "done" => tasks.retain(|t| is_task_done(t, &done_col_ids)),
+                "open" => tasks.retain(|t| !is_task_done(t, &done_col_ids)),
+                _ => {
+                    return Err(ApiError::BadRequest(
+                        "Nieprawidłowy parametr status (dozwolone: open, done)".to_string(),
+                    ));
+                }
+            }
+        }
+
+        if let Some(overdue) = overdue_filter {
+            let today = chrono::Local::now()
+                .naive_local()
+                .date()
+                .format("%Y-%m-%d")
+                .to_string();
+            match overdue.to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" => {
+                    tasks.retain(|t| is_task_overdue(t, &done_col_ids, &today));
+                }
+                "false" | "0" | "no" => {
+                    tasks.retain(|t| !is_task_overdue(t, &done_col_ids, &today));
+                }
+                _ => {
+                    return Err(ApiError::BadRequest(
+                        "Nieprawidłowy parametr overdue (dozwolone: true, false)".to_string(),
+                    ));
+                }
+            }
+        }
+    }
+
+    if let Some(search) = query.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let q = search.to_lowercase();
+        tasks.retain(|t| {
+            t.title.to_lowercase().contains(&q)
+                || t.description.to_lowercase().contains(&q)
+                || t.short_id
+                    .as_deref()
+                    .is_some_and(|sid| sid.to_lowercase().contains(&q))
+        });
+    }
+
+    if let Some(aid) = query.assignee_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if aid.eq_ignore_ascii_case("unassigned") || aid.eq_ignore_ascii_case("none") {
+            tasks.retain(|t| t.assignee_id.is_none());
+        } else {
+            tasks.retain(|t| t.assignee_id.as_deref() == Some(aid));
+        }
     }
 
     Ok(Json(tasks))
@@ -292,4 +393,234 @@ async fn complete_task_handler(
     let updated = crate::db::tasks::quick_complete_task(&state.db, &existing.id)?;
     state.event_bus.publish(crate::events::DomainEvent::TaskUpdated(updated.clone()), Source::Mcp);
     Ok(Json(updated))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api_server::routes::create_router;
+    use crate::db::connection::Database;
+    use crate::events::EventBus;
+    use tokio::net::TcpListener;
+
+    async fn spawn_test_api(token: &str) -> (u16, Database) {
+        let db = Database::new_in_memory().unwrap();
+        let state = AppState {
+            db: db.clone(),
+            token: token.to_string(),
+            app_handle: None,
+            event_bus: EventBus::new(64),
+        };
+        let app = create_router(state);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (port, db)
+    }
+
+    #[tokio::test]
+    async fn test_list_tasks_extended_filters() {
+        let token = "tasks_filter_tok";
+        let (port, db) = spawn_test_api(token).await;
+        let base = format!("http://127.0.0.1:{port}");
+        let client = reqwest::Client::new();
+
+        let proj: serde_json::Value = client
+            .post(format!("{base}/api/projects"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "name": "Task Filter Proj" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let pid = proj["id"].as_str().unwrap().to_string();
+
+        let cols: Vec<serde_json::Value> = client
+            .get(format!("{base}/api/projects/{pid}/columns"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let done_col_id = cols.iter().find(|c| c["is_done"] == true).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        {
+            let conn = db.writer.lock().unwrap();
+            conn.execute(
+                "INSERT INTO team_members (id, name, role, created_at) VALUES ('tm-alice', 'Alice', 'Dev', '2026-01-01')",
+                [],
+            )
+            .unwrap();
+        }
+
+        // Task 1: open, high, overdue, assigned to tm-alice
+        let t1: serde_json::Value = client
+            .post(format!("{base}/api/projects/{pid}/tasks"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({
+                "title": "Naprawić Krytyczny Błąd Żółć",
+                "description": "Pilne zadanie po terminie",
+                "priority": "high",
+                "due_date": "2020-01-10"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let t1_id = t1["id"].as_str().unwrap().to_string();
+        let t1_short = t1["short_id"].as_str().unwrap().to_string();
+        client
+            .put(format!("{base}/api/projects/{pid}/tasks/{t1_id}"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "assignee_id": "tm-alice" }))
+            .send()
+            .await
+            .unwrap();
+
+        // Task 2: done, high, past due_date (should NOT be overdue because done)
+        let t2: serde_json::Value = client
+            .post(format!("{base}/api/projects/{pid}/tasks"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({
+                "title": "Ukończone zadanie",
+                "priority": "high",
+                "due_date": "2020-01-05"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let t2_id = t2["id"].as_str().unwrap().to_string();
+        client
+            .post(format!("{base}/api/projects/{pid}/tasks/{t2_id}/move"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "target_column_id": done_col_id }))
+            .send()
+            .await
+            .unwrap();
+
+        // Task 3: open, low, future due_date
+        client
+            .post(format!("{base}/api/projects/{pid}/tasks"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({
+                "title": "Przyszłe zadanie",
+                "priority": "low",
+                "due_date": "2099-12-31"
+            }))
+            .send()
+            .await
+            .unwrap();
+
+        // Filter priority=high
+        let high_tasks: Vec<serde_json::Value> = client
+            .get(format!("{base}/api/projects/{pid}/tasks?priority=high"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(high_tasks.len(), 2);
+
+        // Filter status=open & status=done
+        let open_tasks: Vec<serde_json::Value> = client
+            .get(format!("{base}/api/projects/{pid}/tasks?status=open"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(open_tasks.len(), 2);
+
+        let done_tasks: Vec<serde_json::Value> = client
+            .get(format!("{base}/api/projects/{pid}/tasks?status=done"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(done_tasks.len(), 1);
+        assert_eq!(done_tasks[0]["id"], t2_id);
+
+        // Filter overdue=true (only open task with due_date < today)
+        let overdue_tasks: Vec<serde_json::Value> = client
+            .get(format!("{base}/api/projects/{pid}/tasks?overdue=true"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(overdue_tasks.len(), 1);
+        assert_eq!(overdue_tasks[0]["id"], t1_id);
+
+        // Filter search (case-insensitive Unicode + short_id)
+        let search_unicode: Vec<serde_json::Value> = client
+            .get(format!("{base}/api/projects/{pid}/tasks?search=żółć"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(search_unicode.len(), 1);
+        assert_eq!(search_unicode[0]["id"], t1_id);
+
+        let search_short: Vec<serde_json::Value> = client
+            .get(format!("{base}/api/projects/{pid}/tasks?search={t1_short}"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(search_short.len(), 1);
+        assert_eq!(search_short[0]["id"], t1_id);
+
+        // Filter assignee_id
+        let assigned: Vec<serde_json::Value> = client
+            .get(format!("{base}/api/projects/{pid}/tasks?assignee_id=tm-alice"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(assigned.len(), 1);
+        assert_eq!(assigned[0]["id"], t1_id);
+
+        let unassigned: Vec<serde_json::Value> = client
+            .get(format!("{base}/api/projects/{pid}/tasks?assignee_id=unassigned"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(unassigned.len(), 2);
+    }
 }

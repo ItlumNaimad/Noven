@@ -7,6 +7,7 @@ pub mod locks;
 pub mod git;
 pub mod graph;
 pub mod calendar;
+pub mod search;
 
 use axum::{
     extract::State,
@@ -63,6 +64,8 @@ pub fn create_router(state: AppState) -> Router {
         .merge(git::router())
         // Calendar, Events & Daily Cockpit
         .merge(calendar::router())
+        // Unified Search
+        .merge(search::router())
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), require_auth));
 
     // 2. Trasy publiczne (Health check) + WebSocket
