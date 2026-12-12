@@ -29,7 +29,16 @@ Wszystkie istotne zmiany w projekcie **Noven** są dokumentowane tutaj według k
 - **Kaskada CSS & Integracja GitHub:** usunięto nadpisywanie `forms.css` przez `modal.css`, naprawiono przycisk **Zmień token** i wyłączanie auto-logowania `gh` CLI w `GitHubProjectModal`, a także wydzielono `mcp-server/schema.js` naprawiając import w Vitest/Vite 8.
 
 ### Podgląd wizualny (Screenshoty)
-> Miejsce na zrzuty ekranu przed publikacją wydania: [`docs/screenshots/v0.9.2/`](docs/screenshots/v0.9.2/README.md).
+Pełna galeria zrzutów ekranu (`1440×900`, bez danych wrażliwych) znajduje się w [`docs/screenshots/v0.9.2/`](docs/screenshots/v0.9.2/README.md):
+
+- **Adaptacyjny Plan Tygodniowy z rozwijaniem godzin (15 min) i czytelnymi zadaniami dnia:**  
+  ![Plan Tygodniowy Noven v0.9.2-beta.1](docs/screenshots/v0.9.2/01-weekly-planner-hour-zoom.png)
+- **Nowoczesny Graf Wiedzy z Inspektorem Węzła i podświetlaniem 1-hop:**  
+  ![Graf Wiedzy Noven v0.9.2-beta.1](docs/screenshots/v0.9.2/02-graph-modern-inspector.png)
+- **Edytor Notatek `.nvt` z pogrupowanym paskiem narzędzi, podglądem na żywo i Backlinkami:**  
+  ![Edytor Notatek Noven v0.9.2-beta.1](docs/screenshots/v0.9.2/03-notes-editor-zen-backlinks.png)
+- **Tablica Kanban w ujednoliconym motywie `Noven Light`:**  
+  ![Kanban Noven Light v0.9.2-beta.1](docs/screenshots/v0.9.2/06-kanban-light-theme.png)
 
 ---
 
