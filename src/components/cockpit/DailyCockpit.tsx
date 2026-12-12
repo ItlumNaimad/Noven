@@ -1,4 +1,4 @@
-import { type Component, createSignal, createEffect, onMount, Show, Switch, Match, For } from 'solid-js';
+import { type Component, createSignal, createEffect, onMount, onCleanup, Show, Switch, Match, For } from 'solid-js';
 import {
   Sun,
   CalendarDays,
@@ -32,6 +32,7 @@ import {
   splitDateTime,
 } from '../../utils/calendarLayout';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import type { DailyCockpitData, CalendarEvent, DaySchedule } from '../../types/cockpit';
 import type { Task, KanbanColumn } from '../../types/kanban';
 import '../../styles/cockpit.css';
@@ -139,6 +140,55 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
 
   onMount(() => {
     fetchCockpit();
+
+    let disposed = false;
+    let refreshTimer: number | undefined;
+    const unlisteners: Array<() => void> = [];
+
+    const scheduleRefresh = () => {
+      if (disposed) return;
+      if (refreshTimer !== undefined) {
+        window.clearTimeout(refreshTimer);
+      }
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = undefined;
+        if (!disposed) {
+          fetchCockpit();
+        }
+      }, 250);
+    };
+
+    const syncEvents = [
+      'task-created',
+      'task-updated',
+      'task-moved',
+      'task-deleted',
+      'calendar-updated',
+    ] as const;
+
+    for (const eventName of syncEvents) {
+      listen(eventName, () => {
+        scheduleRefresh();
+      })
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+          } else {
+            unlisteners.push(unlisten);
+          }
+        })
+        .catch(() => {});
+    }
+
+    onCleanup(() => {
+      disposed = true;
+      if (refreshTimer !== undefined) {
+        window.clearTimeout(refreshTimer);
+      }
+      for (const unlisten of unlisteners) {
+        unlisten();
+      }
+    });
   });
 
   const openInspectTask = async (task: Task) => {

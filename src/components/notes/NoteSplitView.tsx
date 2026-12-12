@@ -144,6 +144,7 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
   const [saving, setSaving] = createSignal(false);
   const [successMsg, setSuccessMsg] = createSignal(false);
   const [saveError, setSaveError] = createSignal<string | null>(null);
+  const [externalUpdatePending, setExternalUpdatePending] = createSignal(false);
   const [isUploadingImage, setIsUploadingImage] = createSignal(false);
 
   // Modale i panele
@@ -529,9 +530,34 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
     }
   };
 
-  // Rejestracja listenerów globalnych (task-moved, kliknięcie poza menu, Ctrl+F/H, Esc Zen)
+  const reloadNoteFromBackend = async () => {
+    const id = props.noteId;
+    if (!id) return;
+    try {
+      const remoteNote: any = await invoke('get_note', { noteId: id });
+      if (props.noteId !== id || !remoteNote) return;
+      const remoteTitle = remoteNote.title || '';
+      const remoteContent = remoteNote.content || '';
+      setTitle(remoteTitle);
+      setContent(remoteContent);
+      setLastSavedTitle(remoteTitle);
+      setLastSavedContent(remoteContent);
+      setExternalUpdatePending(false);
+      undoStack.reset(remoteContent, 0, 0);
+      syncUndoSignals();
+      setNvtRefreshNonce((n) => n + 1);
+    } catch (err) {
+      console.error('Failed to reload externally updated note:', err);
+      toastStore.error('Nie udało się przeładować najnowszej wersji notatki');
+    }
+  };
+
+  // Rejestracja listenerów globalnych (task-moved, note-updated, kliknięcie poza menu, Ctrl+F/H, Esc Zen)
   onMount(() => {
+    let disposed = false;
     let unlistenMoved: (() => void) | undefined;
+    let unlistenNoteUpdated: (() => void) | undefined;
+
     listen('task-moved', (event: any) => {
       const movedTask: any = event.payload;
       if (movedTask && movedTask.project_id === props.projectId) {
@@ -541,10 +567,51 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
       }
     })
       .then((u) => {
-        unlistenMoved = u;
+        if (disposed) u();
+        else unlistenMoved = u;
       })
       .catch((err) => {
         console.error('Failed to attach task-moved listener in NoteSplitView:', err);
+      });
+
+    listen<any>('note-updated', async (event) => {
+      if (disposed || saving() || loading()) return;
+      const payload = event.payload;
+      const updatedId = typeof payload === 'string' ? payload : payload?.id;
+      if (!updatedId || updatedId !== props.noteId) return;
+
+      try {
+        const remoteNote: any = await invoke('get_note', { noteId: updatedId });
+        if (disposed || props.noteId !== updatedId || !remoteNote) return;
+        const remoteTitle = remoteNote.title || '';
+        const remoteContent = remoteNote.content || '';
+
+        if (remoteContent === content() && remoteTitle === title()) {
+          return;
+        }
+
+        if (!hasUnsavedChanges()) {
+          setTitle(remoteTitle);
+          setContent(remoteContent);
+          setLastSavedTitle(remoteTitle);
+          setLastSavedContent(remoteContent);
+          setExternalUpdatePending(false);
+          undoStack.reset(remoteContent, 0, 0);
+          syncUndoSignals();
+          setNvtRefreshNonce((n) => n + 1);
+        } else {
+          setExternalUpdatePending(true);
+        }
+      } catch (err) {
+        console.warn('Failed to sync externally updated note:', err);
+      }
+    })
+      .then((u) => {
+        if (disposed) u();
+        else unlistenNoteUpdated = u;
+      })
+      .catch((err) => {
+        console.error('Failed to attach note-updated listener in NoteSplitView:', err);
       });
 
     const handleDocMouseDown = (e: MouseEvent) => {
@@ -600,7 +667,9 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
     window.addEventListener('keydown', handleWindowKeyDown);
 
     onCleanup(() => {
+      disposed = true;
       unlistenMoved?.();
+      unlistenNoteUpdated?.();
       document.removeEventListener('mousedown', handleDocMouseDown);
       window.removeEventListener('keydown', handleWindowKeyDown);
     });
@@ -724,6 +793,7 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
     setLoading(true);
     setSuccessMsg(false);
     setSaveError(null);
+    setExternalUpdatePending(false);
     setIsAutocompleteOpen(false);
 
     try {
@@ -2591,6 +2661,47 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
         onHoverIndex={(idx) => setAutocompleteIndex(idx)}
         onClose={() => setIsAutocompleteOpen(false)}
       />
+
+      {/* Baner zewnętrznej aktualizacji (np. AI/MCP) przy niezapisanych zmianach */}
+      <Show when={externalUpdatePending()}>
+        <div
+          role="status"
+          style={{
+            display: 'flex',
+            'align-items': 'center',
+            'justify-content': 'space-between',
+            gap: '12px',
+            padding: '8px 14px',
+            'background-color': 'rgba(245, 158, 11, 0.12)',
+            'border-bottom': '1px solid rgba(245, 158, 11, 0.35)',
+            'font-size': '12px',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
+            <AlertTriangle size={14} style={{ color: 'var(--warning)', 'flex-shrink': 0 }} />
+            <span>Notatka została zaktualizowana zewnętrznie (np. przez AI/MCP).</span>
+          </div>
+          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-shrink': 0 }}>
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              style={{ 'font-size': '11px', padding: '3px 10px' }}
+              onClick={reloadNoteFromBackend}
+            >
+              Przeładuj najnowszą wersję
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              style={{ 'font-size': '11px', padding: '3px 8px' }}
+              onClick={() => setExternalUpdatePending(false)}
+            >
+              Zignoruj
+            </button>
+          </div>
+        </div>
+      </Show>
 
       {/* 3. Edytor i Podgląd */}
       <div class="split-container" ref={containerRef}>

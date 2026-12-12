@@ -10,7 +10,7 @@ use crate::api_server::error::ApiError;
 use crate::api_server::routes::AppState;
 use crate::db::calendar;
 use crate::db::models::CalendarEvent;
-use crate::events::NovenEvent;
+use crate::events::{DomainEvent, Source};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -138,11 +138,15 @@ async fn create_event(
     };
 
     let created = calendar::create_calendar_event(&state.db, ev)?;
-    state.emit_event(NovenEvent::new(
-        "calendar.created",
-        serde_json::to_value(&created).unwrap_or_default(),
-        payload.source.as_deref().unwrap_or("mcp"),
-    ));
+    let source: Source = payload
+        .source
+        .as_deref()
+        .unwrap_or("mcp")
+        .parse()
+        .unwrap_or(Source::Mcp);
+    state
+        .event_bus
+        .publish(DomainEvent::CalendarCreated(created.clone()), source);
     Ok((StatusCode::CREATED, Json(created)))
 }
 
@@ -205,11 +209,15 @@ async fn update_event(
     let updated = calendar::get_calendar_event(&state.db, &id)?
         .ok_or_else(|| ApiError::Internal("Nie udało się odczytać zaktualizowanego wydarzenia".to_string()))?;
 
-    state.emit_event(NovenEvent::new(
-        "calendar.updated",
-        serde_json::to_value(&updated).unwrap_or_default(),
-        payload.source.as_deref().unwrap_or("mcp"),
-    ));
+    let source: Source = payload
+        .source
+        .as_deref()
+        .unwrap_or("mcp")
+        .parse()
+        .unwrap_or(Source::Mcp);
+    state
+        .event_bus
+        .publish(DomainEvent::CalendarUpdated(updated.clone()), source);
     Ok(Json(updated))
 }
 
@@ -221,11 +229,13 @@ async fn delete_event(
         .ok_or_else(|| ApiError::NotFound(format!("Nie znaleziono wydarzenia: {}", eid)))?;
 
     calendar::delete_calendar_event(&state.db, &existing.id)?;
-    state.emit_event(NovenEvent::new(
-        "calendar.deleted",
-        serde_json::json!({ "id": existing.id, "short_id": existing.short_id }),
-        "mcp",
-    ));
+    state.event_bus.publish(
+        DomainEvent::CalendarDeleted {
+            id: existing.id.clone(),
+            short_id: existing.short_id.clone(),
+        },
+        Source::Mcp,
+    );
     Ok(Json(serde_json::json!({ "success": true, "id": existing.id })))
 }
 
@@ -245,11 +255,19 @@ async fn import_ics_handler(
         &payload.ics_content,
         payload.project_id.as_deref().filter(|s| !s.trim().is_empty()),
     )?;
-    state.emit_event(NovenEvent::new(
-        "calendar.imported",
-        serde_json::json!({ "imported_count": count, "project_id": payload.project_id }),
-        payload.source.as_deref().unwrap_or("mcp"),
-    ));
+    let source: Source = payload
+        .source
+        .as_deref()
+        .unwrap_or("mcp")
+        .parse()
+        .unwrap_or(Source::Mcp);
+    state.event_bus.publish(
+        DomainEvent::CalendarImported {
+            imported_count: count,
+            project_id: payload.project_id.clone(),
+        },
+        source,
+    );
     Ok(Json(serde_json::json!({ "success": true, "imported_count": count })))
 }
 

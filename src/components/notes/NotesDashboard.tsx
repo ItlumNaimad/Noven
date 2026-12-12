@@ -123,20 +123,50 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
   });
 
   onMount(() => {
+    let disposed = false;
+    let refreshTimer: number | undefined;
     let unlistenCreated: (() => void) | undefined;
     let unlistenUpdated: (() => void) | undefined;
 
+    const scheduleRefresh = () => {
+      if (disposed) return;
+      if (refreshTimer !== undefined) {
+        window.clearTimeout(refreshTimer);
+      }
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = undefined;
+        if (!disposed) {
+          loadNotes(true);
+        }
+      }, 250);
+    };
+
     listen<any>('note-created', (e) => {
       if (e.payload?.project_id === props.projectId) {
-        loadNotes(true);
+        scheduleRefresh();
       }
-    }).then((u) => { unlistenCreated = u; }).catch(() => {});
+    })
+      .then((u) => {
+        if (disposed) u();
+        else unlistenCreated = u;
+      })
+      .catch(() => {});
 
     listen<any>('note-updated', (e) => {
-      if (!e.payload?.project_id || e.payload?.project_id === props.projectId) {
-        loadNotes(true);
+      const payload = e.payload;
+      if (
+        typeof payload === 'string' ||
+        !payload?.project_id ||
+        payload?.project_id === props.projectId
+      ) {
+        scheduleRefresh();
       }
-    }).then((u) => { unlistenUpdated = u; }).catch(() => {});
+    })
+      .then((u) => {
+        if (disposed) u();
+        else unlistenUpdated = u;
+      })
+      .catch(() => {});
 
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
@@ -147,6 +177,10 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
     window.addEventListener('keydown', handleGlobalKeyDown);
 
     onCleanup(() => {
+      disposed = true;
+      if (refreshTimer !== undefined) {
+        window.clearTimeout(refreshTimer);
+      }
       unlistenCreated?.();
       unlistenUpdated?.();
       window.removeEventListener('keydown', handleGlobalKeyDown);

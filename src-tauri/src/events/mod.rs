@@ -6,7 +6,7 @@ use tauri::Emitter;
 use tokio::sync::broadcast;
 
 pub use crate::api_server::ws::NovenEvent;
-use crate::db::models::{Note, Project, Sprint, Task};
+use crate::db::models::{CalendarEvent, Note, Project, Sprint, Task};
 
 /// Identyfikacja źródła pochodzenia zmiany w systemie zgodnie ze specyfikacją AGENTS.md (P4)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +98,20 @@ pub enum DomainEvent {
     ProjectDeleted { id: String },
     #[serde(rename = "vault.changed")]
     VaultChanged { project_id: String },
+    #[serde(rename = "calendar.created")]
+    CalendarCreated(CalendarEvent),
+    #[serde(rename = "calendar.updated")]
+    CalendarUpdated(CalendarEvent),
+    #[serde(rename = "calendar.deleted")]
+    CalendarDeleted {
+        id: String,
+        short_id: Option<String>,
+    },
+    #[serde(rename = "calendar.imported")]
+    CalendarImported {
+        imported_count: usize,
+        project_id: Option<String>,
+    },
 }
 
 impl DomainEvent {
@@ -117,6 +131,10 @@ impl DomainEvent {
             DomainEvent::ProjectUpdated(_) => "project.updated",
             DomainEvent::ProjectDeleted { .. } => "project.deleted",
             DomainEvent::VaultChanged { .. } => "vault.changed",
+            DomainEvent::CalendarCreated(_) => "calendar.created",
+            DomainEvent::CalendarUpdated(_) => "calendar.updated",
+            DomainEvent::CalendarDeleted { .. } => "calendar.deleted",
+            DomainEvent::CalendarImported { .. } => "calendar.imported",
         }
     }
 
@@ -150,6 +168,18 @@ impl DomainEvent {
             }
             DomainEvent::VaultChanged { project_id } => {
                 serde_json::json!({ "project_id": project_id })
+            }
+            DomainEvent::CalendarCreated(ev) | DomainEvent::CalendarUpdated(ev) => {
+                serde_json::to_value(ev).unwrap_or(serde_json::Value::Null)
+            }
+            DomainEvent::CalendarDeleted { id, short_id } => {
+                serde_json::json!({ "id": id, "short_id": short_id })
+            }
+            DomainEvent::CalendarImported {
+                imported_count,
+                project_id,
+            } => {
+                serde_json::json!({ "imported_count": imported_count, "project_id": project_id })
             }
         }
     }
@@ -211,7 +241,14 @@ impl EventBus {
                         let _ = handle.emit("task-updated", &payload);
                     }
                     "task.deleted" => {
+                        let _ = handle.emit("task-deleted", &payload);
                         let _ = handle.emit("task-updated", &payload);
+                    }
+                    "calendar.created"
+                    | "calendar.updated"
+                    | "calendar.deleted"
+                    | "calendar.imported" => {
+                        let _ = handle.emit("calendar-updated", &payload);
                     }
                     "note.created" | "note.updated" | "note.deleted" => {
                         if let Some(nid) = payload.get("id").and_then(|v| v.as_str()) {
@@ -258,6 +295,40 @@ mod tests {
         assert_eq!(
             received.payload.get("project_id").and_then(|v| v.as_str()),
             Some("test-proj-123")
+        );
+    }
+
+    #[test]
+    fn test_calendar_events_broadcast() {
+        let bus = EventBus::new(10);
+        let mut rx = bus.subscribe();
+
+        bus.publish(
+            DomainEvent::CalendarDeleted {
+                id: "ev-1".to_string(),
+                short_id: Some("E-1".to_string()),
+            },
+            Source::Mcp,
+        );
+
+        let received = rx.try_recv().expect("CalendarDeleted should broadcast");
+        assert_eq!(received.event_type, "calendar.deleted");
+        assert_eq!(received.source, "mcp");
+        assert_eq!(received.payload.get("id").and_then(|v| v.as_str()), Some("ev-1"));
+
+        bus.publish(
+            DomainEvent::CalendarImported {
+                imported_count: 3,
+                project_id: Some("proj-9".to_string()),
+            },
+            Source::Mcp,
+        );
+
+        let received_imp = rx.try_recv().expect("CalendarImported should broadcast");
+        assert_eq!(received_imp.event_type, "calendar.imported");
+        assert_eq!(
+            received_imp.payload.get("imported_count").and_then(|v| v.as_u64()),
+            Some(3)
         );
     }
 }
