@@ -1,9 +1,10 @@
 import { type Component, createSignal, createEffect, For, Show } from 'solid-js';
-import { RefreshCw, Check, Key, AlertTriangle, KanbanSquare, Milestone, Clock, Terminal, LogOut, X } from 'lucide-solid';
+import { RefreshCw, Check, Key, AlertTriangle, KanbanSquare, Milestone, Clock, Terminal, LogOut, X, Copy } from 'lucide-solid';
 import { githubStore } from '../../stores/githubStore';
 import { githubService } from '../../services/githubService';
 import { toastStore } from '../../services/toastStore';
 import { confirmAction } from '../../stores/confirmStore';
+import { formatProjectsV2Warning } from '../../utils/githubErrorHint';
 import { Modal } from '../common/Modal';
 import type { KanbanColumn } from '../../types/kanban';
 import type {
@@ -29,9 +30,11 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
   const [patInput, setPatInput] = createSignal('');
   const [isEditingToken, setIsEditingToken] = createSignal(false);
   const [isVerifyingAuth, setIsVerifyingAuth] = createSignal(false);
+  const [isRefreshingLists, setIsRefreshingLists] = createSignal(false);
   const [repos, setRepos] = createSignal<GitHubRepoInfo[]>([]);
   const [projectsV2, setProjectsV2] = createSignal<GitHubProjectV2Info[]>([]);
   const [projectsV2Error, setProjectsV2Error] = createSignal<string | null>(null);
+  let patInputEl: HTMLInputElement | undefined;
   const [manualRepoMode, setManualRepoMode] = createSignal(false);
   const [v2StatusField, setV2StatusField] = createSignal<GitHubProjectV2StatusField | null>(null);
 
@@ -115,23 +118,28 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
 
   const loadAccountLists = async () => {
     setProjectsV2Error(null);
-    const [reposRes, pv2Res] = await Promise.allSettled([
-      githubService.listRepos(),
-      githubService.listProjectsV2(),
-    ]);
+    setIsRefreshingLists(true);
+    try {
+      const [reposRes, pv2Res] = await Promise.allSettled([
+        githubService.listRepos(),
+        githubService.listProjectsV2(),
+      ]);
 
-    if (reposRes.status === 'fulfilled') {
-      setRepos(reposRes.value);
-    } else {
-      console.warn('Could not load repos:', reposRes.reason);
-    }
+      if (reposRes.status === 'fulfilled') {
+        setRepos(reposRes.value);
+      } else {
+        console.warn('Could not load repos:', reposRes.reason);
+      }
 
-    if (pv2Res.status === 'fulfilled') {
-      setProjectsV2(pv2Res.value);
-    } else {
-      console.warn('Could not load Projects v2:', pv2Res.reason);
-      setProjectsV2([]);
-      setProjectsV2Error(String(pv2Res.reason || 'Nie udało się pobrać tablic Projects v2'));
+      if (pv2Res.status === 'fulfilled') {
+        setProjectsV2(pv2Res.value);
+      } else {
+        console.warn('Could not load Projects v2:', pv2Res.reason);
+        setProjectsV2([]);
+        setProjectsV2Error(String(pv2Res.reason || 'Nie udało się pobrać tablic Projects v2'));
+      }
+    } finally {
+      setIsRefreshingLists(false);
     }
   };
 
@@ -174,7 +182,23 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
   const openTokenEditor = () => {
     setPatInput('');
     setIsEditingToken(true);
+    queueMicrotask(() => {
+      patInputEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      patInputEl?.focus();
+    });
   };
+
+  const handleCopyCommand = async (cmd: string) => {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      toastStore.success('Skopiowano komendę do schowka');
+    } catch {
+      toastStore.info(`Wpisz w terminalu: ${cmd}`);
+    }
+  };
+
+  const projectsV2Warning = () =>
+    formatProjectsV2Warning(projectsV2Error(), githubStore.authStatus()?.auth_method);
 
   const handleSavePat = async () => {
     const trimmed = patInput().trim();
@@ -396,6 +420,7 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
               </p>
               <div style={{ display: 'flex', gap: '8px', 'flex-wrap': 'wrap' }}>
                 <input
+                  ref={(el) => { patInputEl = el; }}
                   type="password"
                   class="form-input"
                   style={{ flex: 1, 'min-width': '220px' }}
@@ -465,9 +490,10 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
                 type="button"
                 class="btn btn-secondary btn-sm"
                 onClick={loadAccountLists}
+                disabled={isRefreshingLists()}
                 title="Odśwież listę repozytoriów i tablic Projects v2"
               >
-                <RefreshCw size={12} /> Odśwież listy
+                <RefreshCw size={12} class={isRefreshingLists() ? 'spin' : ''} /> Odśwież listy
               </button>
               <button
                 type="button"
@@ -604,30 +630,50 @@ export const GitHubProjectModal: Component<GitHubProjectModalProps> = (props) =>
           </div>
         </div>
 
-        <Show when={projectsV2Error()}>
-          <div
-            style={{
-              'margin-top': '10px',
-              padding: '8px 10px',
-              'border-radius': '8px',
-              background: 'rgba(245, 158, 11, 0.1)',
-              border: '1px solid rgba(245, 158, 11, 0.35)',
-              color: '#fcd34d',
-              'font-size': '11.5px',
-              'line-height': '1.45',
-            }}
-          >
-            <strong>Projects v2 niedostępne:</strong> {projectsV2Error()}
-            <div style={{ 'margin-top': '8px', display: 'flex', gap: '8px', 'flex-wrap': 'wrap' }}>
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                onClick={openTokenEditor}
-              >
-                <Key size={12} /> Podaj własny Token PAT
-              </button>
+        <Show when={projectsV2Warning()}>
+          {(warning) => (
+            <div class="gh-warning-banner" role="alert">
+              <div class="gh-warning-header">
+                <AlertTriangle size={14} class="gh-warning-icon" />
+                <span>{warning().title}</span>
+              </div>
+              <div class="gh-warning-text">{warning().actionSummary}</div>
+              <Show when={warning().cliCommand}>
+                {(cmd) => (
+                  <div class="gh-warning-cmd-row">
+                    <code class="gh-inline-cmd">{cmd()}</code>
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      onClick={() => handleCopyCommand(cmd())}
+                      title="Skopiuj komendę do schowka"
+                    >
+                      <Copy size={12} /> Kopiuj
+                    </button>
+                  </div>
+                )}
+              </Show>
+              <div class="gh-warning-actions">
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  onClick={loadAccountLists}
+                  disabled={isRefreshingLists()}
+                >
+                  <RefreshCw size={12} class={isRefreshingLists() ? 'spin' : ''} />
+                  {isRefreshingLists() ? 'Odświeżanie...' : 'Odśwież listy'}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  onClick={openTokenEditor}
+                >
+                  <Key size={12} />
+                  {githubStore.authStatus()?.auth_method === 'pat' ? 'Zmień Token PAT' : 'Podaj własny Token PAT'}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </Show>
 
         <label class="gh-toggle-row" style={{ 'margin-top': '10px' }}>

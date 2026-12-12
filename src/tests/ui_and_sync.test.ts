@@ -179,3 +179,38 @@ describe('Sprint Store (Project Switch Race Safety)', () => {
     expect(activeSprint()).toBeNull();
   });
 });
+
+import { formatProjectsV2Warning } from '../utils/githubErrorHint';
+
+describe('GitHub Projects v2 Warning Formatter', () => {
+  it('condenses verbose GitHub scope errors into clear CLI guidance', () => {
+    const raw =
+      "Brak uprawnienia (scope 'project') do odczytu GitHub Projects v2: Your token has not been granted the required scopes to execute this query. The 'id' field requires ['read:project']...";
+    const info = formatProjectsV2Warning(raw, 'cli');
+
+    expect(info?.isScopeError).toBe(true);
+    expect(info?.cliCommand).toBe('gh auth refresh -s project');
+    expect(info?.actionSummary).not.toContain("The 'id' field");
+    expect(info?.actionSummary).toContain('GitHub CLI');
+  });
+
+  it('tailors instructions when authenticated via PAT', () => {
+    const info = formatProjectsV2Warning(
+      "Brak uprawnienia „project” w aktywnym tokenie GitHub.",
+      'pat'
+    );
+
+    expect(info?.isScopeError).toBe(true);
+    expect(info?.cliCommand).toBeUndefined();
+    expect(info?.actionSummary).toContain('Token PAT');
+    expect(info?.actionSummary).toContain('Projects: Read & write');
+  });
+
+  it('simplifies generic GraphQL errors concisely', () => {
+    const info = formatProjectsV2Warning('GitHub GraphQL błąd: API rate limit exceeded', 'cli');
+
+    expect(info?.isScopeError).toBe(false);
+    expect(info?.title).toBe('Nie udało się pobrać tablic Projects v2');
+    expect(info?.actionSummary).toBe('API rate limit exceeded');
+  });
+});
