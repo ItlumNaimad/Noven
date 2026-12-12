@@ -21,6 +21,7 @@ export const KanbanBoard: Component<{
   projectName?: string;
   cardSize?: 'compact' | 'normal' | 'detailed';
   showDescription?: boolean;
+  onOpenNote?: (noteId: string) => void;
 }> = (props) => {
   const [columns, setColumns] = createSignal<KanbanColumn[]>([]);
   const [tasks, setTasks] = createSignal<Task[]>([]);
@@ -253,6 +254,7 @@ export const KanbanBoard: Component<{
               onTaskClick={(task) => setEditingTask(task)}
               onUpdateTaskPriority={handleUpdateTaskPriority}
               onDeleteTask={handleDeleteTask}
+              onOpenNote={props.onOpenNote}
             />
           )}
         </For>
@@ -265,6 +267,7 @@ export const KanbanBoard: Component<{
           task={editingTask()!} 
           onClose={() => setEditingTask(null)}
           onSave={handleUpdateTask}
+          onOpenNote={props.onOpenNote}
         />
       )}
 

@@ -15,6 +15,7 @@ interface KanbanColumnProps {
   onTaskClick: (task: Task) => void;
   onUpdateTaskPriority?: (task: Task, priority: any) => void;
   onDeleteTask?: (taskId: string) => void;
+  onOpenNote?: (noteId: string) => void;
 }
 
 export const KanbanColumnView: Component<KanbanColumnProps> = (props) => {
@@ -116,6 +117,7 @@ export const KanbanColumnView: Component<KanbanColumnProps> = (props) => {
                 onDropOnCard={handleDrop}
                 onUpdatePriority={(p) => props.onUpdateTaskPriority?.(task, p)}
                 onDelete={() => props.onDeleteTask?.(task.id)}
+                onOpenNote={props.onOpenNote}
               />
             )}
           </For>

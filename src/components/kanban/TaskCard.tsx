@@ -1,10 +1,73 @@
 import { type Component, createSignal, For, Show, onMount, onCleanup } from 'solid-js';
-import { AlertCircle, Clock, Trash2, Copy, Calendar, Check } from 'lucide-solid';
+import { AlertCircle, Clock, Trash2, Copy, Calendar, Check, Bot, Sparkles, FileText } from 'lucide-solid';
 import type { Task, Priority } from '../../types/kanban';
 import { toastStore } from '../../services/toastStore';
 import { getTeamMember, getInitials } from '../../stores/teamStore';
 import { startDraggingTask, endDraggingTask } from '../../stores/kanbanDragStore';
 import { GitHubBadge } from '../github/GitHubBadge';
+
+export interface SourceBadgeMeta {
+  label: string;
+  tooltip: string;
+  kind: 'ai' | 'novus' | 'nvt';
+}
+
+export function getSourceBadgeMeta(source?: string | null): SourceBadgeMeta | null {
+  if (!source) return null;
+  const normalized = source.trim().toLowerCase();
+  if (!normalized || normalized === 'ui') return null;
+
+  switch (normalized) {
+    case 'mcp':
+      return {
+        label: 'AI · MCP',
+        tooltip: 'Utworzone lub zmodyfikowane przez agenta AI (MCP)',
+        kind: 'ai',
+      };
+    case 'novus':
+      return {
+        label: 'Novus',
+        tooltip: 'Wygenerowane przez asystenta Novus AI',
+        kind: 'novus',
+      };
+    case 'antigravity':
+      return {
+        label: 'AI · Antigravity',
+        tooltip: 'Utworzone przez agenta Antigravity CLI',
+        kind: 'ai',
+      };
+    case 'freebuff':
+      return {
+        label: 'AI · Freebuff',
+        tooltip: 'Utworzone przez agenta Freebuff CLI',
+        kind: 'ai',
+      };
+    case 'kimi':
+      return {
+        label: 'AI · Kimi',
+        tooltip: 'Utworzone przez agenta Kimi CLI',
+        kind: 'ai',
+      };
+    case 'qodex':
+      return {
+        label: 'AI · Qodex',
+        tooltip: 'Utworzone przez agenta Qodex CLI',
+        kind: 'ai',
+      };
+    case 'nvt_editor':
+      return {
+        label: 'NVT',
+        tooltip: 'Utworzone z dokumentu NovumText (.nvt)',
+        kind: 'nvt',
+      };
+    default:
+      return {
+        label: `AI · ${source}`,
+        tooltip: `Źródło utworzenia: ${source}`,
+        kind: 'ai',
+      };
+  }
+}
 
 interface TaskCardProps {
   task: Task;
@@ -15,6 +78,7 @@ interface TaskCardProps {
   onDropOnCard?: (e: DragEvent) => void;
   onUpdatePriority?: (priority: Priority) => void;
   onDelete?: () => void;
+  onOpenNote?: (noteId: string) => void;
 }
 
 export const TaskCard: Component<TaskCardProps> = (props) => {
@@ -28,6 +92,7 @@ export const TaskCard: Component<TaskCardProps> = (props) => {
   };
 
   const member = () => getTeamMember(props.task.assignee_id);
+  const sourceMeta = () => getSourceBadgeMeta(props.task.source);
 
   const isOverdue = () => {
     if (!props.task.due_date || props.task.completed_at) return false;
@@ -144,7 +209,7 @@ export const TaskCard: Component<TaskCardProps> = (props) => {
         onClick={handleClick}
       >
         <div class="task-card-header">
-          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
+          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-wrap': 'wrap', 'min-width': 0 }}>
             <span
               class="task-short-id"
               title="Kliknij, aby skopiować ID zadania do schowka (@task{...})"
@@ -153,6 +218,53 @@ export const TaskCard: Component<TaskCardProps> = (props) => {
               #{shortId()}
             </span>
             <GitHubBadge taskId={props.task.id} />
+            <Show when={sourceMeta()}>
+              {(meta) => (
+                <span
+                  class={`task-source-badge task-source-badge--${meta().kind}`}
+                  title={meta().tooltip}
+                >
+                  <Show
+                    when={meta().kind === 'novus'}
+                    fallback={
+                      <Show when={meta().kind === 'nvt'} fallback={<Bot size={11} />}>
+                        <FileText size={11} />
+                      </Show>
+                    }
+                  >
+                    <Sparkles size={11} />
+                  </Show>
+                  <span>{meta().label}</span>
+                </span>
+              )}
+            </Show>
+            <Show when={props.task.nvt_source_id}>
+              {(noteId) => (
+                <Show
+                  when={props.onOpenNote}
+                  fallback={
+                    <span
+                      class="task-note-link-btn"
+                      title="Powiązane z notatką źródłową NVT"
+                    >
+                      <FileText size={11} />
+                    </span>
+                  }
+                >
+                  <button
+                    type="button"
+                    class="task-note-link-btn"
+                    title="Otwórz źródłową notatkę NVT"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      props.onOpenNote?.(noteId());
+                    }}
+                  >
+                    <FileText size={11} />
+                  </button>
+                </Show>
+              )}
+            </Show>
           </div>
           <Show when={member()}>
             {(m) => (

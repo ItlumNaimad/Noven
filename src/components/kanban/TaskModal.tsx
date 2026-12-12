@@ -1,15 +1,84 @@
-import { type Component, createSignal, onMount, onCleanup, For } from 'solid-js';
+import { type Component, createSignal, createMemo, onMount, onCleanup, For, Show } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
+import { Bot, Sparkles, FileText, ExternalLink, Copy, Eye, Pencil, Check, X } from 'lucide-solid';
 import type { Task, Priority } from '../../types/kanban';
 import { toastStore } from '../../services/toastStore';
 import { teamMembers, loadTeamMembers } from '../../stores/teamStore';
 import { sprints, loadSprints } from '../../stores/sprintStore';
+import { getSourceBadgeMeta } from './TaskCard';
 import '../../styles/modal.css';
+import '../../styles/kanban.css';
 
 interface TaskModalProps {
   task: Task;
   onClose: () => void;
   onSave: (task: Task) => void;
+  onOpenNote?: (noteId: string) => void;
+}
+
+type ParsedDescLine =
+  | { kind: 'checklist'; lineIndex: number; checked: boolean; text: string }
+  | { kind: 'heading'; lineIndex: number; level: 1 | 2 | 3; text: string }
+  | { kind: 'bullet'; lineIndex: number; text: string }
+  | { kind: 'empty'; lineIndex: number }
+  | { kind: 'text'; lineIndex: number; text: string };
+
+const CHECKLIST_LINE_RE = /^(\s*)(?:([-*])\s+\[([ xX])\]|\+\[([ xX]?)\])\s+(.*)$/;
+const HEADING_LINE_RE = /^(#{1,3})\s+(.*)$/;
+const BULLET_LINE_RE = /^\s*[-*]\s+(.*)$/;
+const INLINE_TOKEN_RE = /(`[^`]+`|\*\*[^*]+\*\*|@(?:task|note|event)\{[^}]+\})/g;
+
+function parseDescriptionLines(raw: string): ParsedDescLine[] {
+  if (!raw) return [];
+  return raw.split(/\r?\n/).map((line, lineIndex) => {
+    const checklistMatch = line.match(CHECKLIST_LINE_RE);
+    if (checklistMatch) {
+      const isChecked = (checklistMatch[3] ?? checklistMatch[4] ?? '').toLowerCase() === 'x';
+      return {
+        kind: 'checklist',
+        lineIndex,
+        checked: isChecked,
+        text: checklistMatch[5],
+      };
+    }
+    const headingMatch = line.match(HEADING_LINE_RE);
+    if (headingMatch) {
+      return {
+        kind: 'heading',
+        lineIndex,
+        level: headingMatch[1].length as 1 | 2 | 3,
+        text: headingMatch[2],
+      };
+    }
+    if (line.trim() === '') {
+      return { kind: 'empty', lineIndex };
+    }
+    const bulletMatch = line.match(BULLET_LINE_RE);
+    if (bulletMatch) {
+      return { kind: 'bullet', lineIndex, text: bulletMatch[1] };
+    }
+    return { kind: 'text', lineIndex, text: line };
+  });
+}
+
+function toggleChecklistInText(raw: string, targetLineIndex: number): string {
+  const lines = raw.split(/\r?\n/);
+  const line = lines[targetLineIndex];
+  if (line === undefined) return raw;
+  const match = line.match(CHECKLIST_LINE_RE);
+  if (!match) return raw;
+
+  const indent = match[1];
+  const bullet = match[2];
+  const text = match[5];
+  if (bullet !== undefined) {
+    const wasChecked = match[3].toLowerCase() === 'x';
+    lines[targetLineIndex] = `${indent}${bullet} [${wasChecked ? ' ' : 'x'}] ${text}`;
+  } else {
+    const wasChecked = (match[4] ?? '').toLowerCase() === 'x';
+    lines[targetLineIndex] = `${indent}+[${wasChecked ? '' : 'x'}] ${text}`;
+  }
+  return lines.join('\n');
 }
 
 export const TaskModal: Component<TaskModalProps> = (props) => {
@@ -23,6 +92,54 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
   const [actualHours, setActualHours] = createSignal<number | null>(props.task.actual_hours ?? null);
   const [isGeneratingAi, setIsGeneratingAi] = createSignal(false);
   const [isSaving, setIsSaving] = createSignal(false);
+  const [descMode, setDescMode] = createSignal<'preview' | 'edit'>(
+    (props.task.description || '').trim().length > 0 ? 'preview' : 'edit'
+  );
+
+  const sourceMeta = () => getSourceBadgeMeta(props.task.source);
+  const parsedLines = createMemo(() => parseDescriptionLines(description()));
+  const checklistStats = createMemo(() => {
+    let total = 0;
+    let done = 0;
+    for (const item of parsedLines()) {
+      if (item.kind === 'checklist') {
+        total++;
+        if (item.checked) done++;
+      }
+    }
+    return { total, done };
+  });
+
+  const handleToggleChecklist = (lineIndex: number) => {
+    setDescription((prev) => toggleChecklistInText(prev, lineIndex));
+  };
+
+  const handleOpenSourceNote = () => {
+    const noteId = props.task.nvt_source_id;
+    if (!noteId) return;
+    props.onOpenNote?.(noteId);
+    props.onClose();
+  };
+
+  const renderInlineContent = (text: string) => {
+    const parts = text.split(INLINE_TOKEN_RE).filter((p) => p.length > 0);
+    return (
+      <For each={parts}>
+        {(part) => {
+          if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
+            return <code class="task-preview-code">{part.slice(1, -1)}</code>;
+          }
+          if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
+            return <strong>{part.slice(2, -2)}</strong>;
+          }
+          if (/^@(?:task|note|event)\{[^}]+\}$/.test(part)) {
+            return <span class="task-preview-nvt-ref">{part}</span>;
+          }
+          return <>{part}</>;
+        }}
+      </For>
+    );
+  };
 
   onMount(() => {
     loadTeamMembers();
@@ -109,22 +226,64 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
     <div class="modal-overlay" onClick={props.onClose}>
       <div class="modal-content" onClick={(e) => e.stopPropagation()}>
         <div class="modal-header">
-          <div style="display: flex; align-items: center; gap: 10px;">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
             <h2 class="modal-title" style="margin: 0;">Szczegóły Zadania</h2>
-            <button 
-              type="button" 
-              class="task-short-id" 
+            <button
+              type="button"
+              class="task-short-id"
               style="font-size: 12px; padding: 3px 8px;"
               title="Kliknij, aby skopiować znacznik @task do wklejenia w notatce NVT"
               onClick={handleCopyTag}
             >
-              #{shortId()} 📋 Kopiuj znacznik NVT
+              <Copy size={12} />
+              <span>#{shortId()} Kopiuj znacznik NVT</span>
             </button>
+            <Show when={sourceMeta()}>
+              {(meta) => (
+                <span
+                  class={`task-source-badge task-source-badge--${meta().kind}`}
+                  title={meta().tooltip}
+                >
+                  <Show
+                    when={meta().kind === 'novus'}
+                    fallback={
+                      <Show when={meta().kind === 'nvt'} fallback={<Bot size={11} />}>
+                        <FileText size={11} />
+                      </Show>
+                    }
+                  >
+                    <Sparkles size={11} />
+                  </Show>
+                  <span>{meta().label}</span>
+                </span>
+              )}
+            </Show>
           </div>
-          <button class="modal-close" onClick={props.onClose}>&times;</button>
+          <button type="button" class="modal-close" onClick={props.onClose} title="Zamknij">
+            <X size={18} />
+          </button>
         </div>
-        
+
         <div class="modal-body">
+          <Show when={props.task.nvt_source_id}>
+            <div class="task-modal-source-bar">
+              <span class="task-modal-source-info">
+                <FileText size={13} />
+                <span>Zadanie powiązane z dokumentem NovumText (.nvt)</span>
+              </span>
+              <button
+                type="button"
+                class="btn btn-secondary task-modal-open-note-btn"
+                onClick={handleOpenSourceNote}
+                disabled={!props.onOpenNote}
+                title="Przejdź do źródłowej notatki w widoku Notatek"
+              >
+                <ExternalLink size={12} />
+                <span>Otwórz źródłową notatkę</span>
+              </button>
+            </div>
+          </Show>
+
           <div class="form-group">
             <label>Tytuł</label>
             <input 
@@ -136,26 +295,136 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
           </div>
           
           <div class="form-group">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-              <label style="margin-bottom: 0;">Opis</label>
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <label style="margin-bottom: 0;">Opis</label>
+                <div class="task-desc-mode-toggle" role="tablist" aria-label="Tryb opisu">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={descMode() === 'preview'}
+                    classList={{
+                      'task-desc-mode-btn': true,
+                      'is-active': descMode() === 'preview',
+                    }}
+                    onClick={() => setDescMode('preview')}
+                  >
+                    <Eye size={12} />
+                    <span>Podgląd</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={descMode() === 'edit'}
+                    classList={{
+                      'task-desc-mode-btn': true,
+                      'is-active': descMode() === 'edit',
+                    }}
+                    onClick={() => setDescMode('edit')}
+                  >
+                    <Pencil size={12} />
+                    <span>Edycja</span>
+                  </button>
+                </div>
+                <Show when={checklistStats().total > 0}>
+                  <span
+                    class="task-checklist-progress"
+                    title="Postęp listy zadań w opisie"
+                  >
+                    {checklistStats().done}/{checklistStats().total}
+                  </span>
+                </Show>
+              </div>
               <button
                 type="button"
                 class="btn btn-secondary"
-                style="padding: 3px 8px; font-size: 12px; display: inline-flex; align-items: center; gap: 4px;"
+                style="padding: 3px 8px; font-size: 12px; display: inline-flex; align-items: center; gap: 5px;"
                 disabled={isGeneratingAi()}
                 onClick={handleGenerateSubtasks}
               >
-                <span>🤖</span>
+                <Bot size={13} />
                 <span>{isGeneratingAi() ? 'Generowanie...' : 'Rozbij na podzadania (AI)'}</span>
               </button>
             </div>
-            <textarea 
-              class="form-control" 
-              rows={5}
-              value={description()} 
-              onInput={(e) => setDescription(e.currentTarget.value)}
-              placeholder="Dodaj szczegółowy opis..."
-            />
+            <Show
+              when={descMode() === 'preview'}
+              fallback={
+                <textarea
+                  class="form-control"
+                  rows={5}
+                  value={description()}
+                  onInput={(e) => setDescription(e.currentTarget.value)}
+                  placeholder="Dodaj szczegółowy opis..."
+                />
+              }
+            >
+              <div class="task-desc-preview">
+                <Show
+                  when={description().trim().length > 0}
+                  fallback={
+                    <div
+                      class="task-desc-preview-empty"
+                      onClick={() => setDescMode('edit')}
+                    >
+                      Brak opisu. Kliknij, aby dodać treść w trybie edycji.
+                    </div>
+                  }
+                >
+                  <For each={parsedLines()}>
+                    {(line) => {
+                      if (line.kind === 'checklist') {
+                        return (
+                          <label
+                            classList={{
+                              'task-preview-checklist-item': true,
+                              'is-checked': line.checked,
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              class="task-preview-checkbox-input"
+                              checked={line.checked}
+                              onChange={() => handleToggleChecklist(line.lineIndex)}
+                            />
+                            <span class="task-preview-checkbox-box">
+                              <Show when={line.checked}>
+                                <Check size={11} strokeWidth={3} />
+                              </Show>
+                            </span>
+                            <span class="task-preview-checklist-text">
+                              {renderInlineContent(line.text)}
+                            </span>
+                          </label>
+                        );
+                      }
+                      if (line.kind === 'heading') {
+                        return (
+                          <div class={`task-preview-heading task-preview-heading--h${line.level}`}>
+                            {renderInlineContent(line.text)}
+                          </div>
+                        );
+                      }
+                      if (line.kind === 'bullet') {
+                        return (
+                          <div class="task-preview-bullet">
+                            <span class="task-preview-bullet-dot">•</span>
+                            <span>{renderInlineContent(line.text)}</span>
+                          </div>
+                        );
+                      }
+                      if (line.kind === 'empty') {
+                        return <div class="task-preview-spacer" />;
+                      }
+                      return (
+                        <div class="task-preview-line">
+                          {renderInlineContent(line.text)}
+                        </div>
+                      );
+                    }}
+                  </For>
+                </Show>
+              </div>
+            </Show>
           </div>
           
           <div style="display: flex; gap: 16px;">
@@ -215,7 +484,7 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
                 <For each={sprints()}>
                   {(s) => (
                     <option value={s.id}>
-                      {s.name} {s.is_active ? '🔥 (Aktywny)' : ''}
+                      {s.name} {s.is_active ? '(Aktywny)' : ''}
                     </option>
                   )}
                 </For>

@@ -469,6 +469,10 @@ export const AppShell: Component = () => {
                         projectName={activeProject()?.name}
                         cardSize={kanbanSettings().card_size}
                         showDescription={kanbanSettings().show_description}
+                        onOpenNote={(noteId) => {
+                          setSelectedNoteId(noteId);
+                          setActiveTab('notes');
+                        }}
                       />
                     )}
                   </For>
@@ -629,6 +633,15 @@ export const AppShell: Component = () => {
             task={task()}
             onClose={() => setInspectedTask(null)}
             onSave={handleSaveInspectedTask}
+            onOpenNote={(noteId) => {
+              const targetProjectId = task().project_id;
+              if (targetProjectId && targetProjectId !== activeProjectId()) {
+                selectProject(targetProjectId);
+              }
+              setSelectedNoteId(noteId);
+              setActiveTab('notes');
+              setInspectedTask(null);
+            }}
           />
         )}
       </Show>
