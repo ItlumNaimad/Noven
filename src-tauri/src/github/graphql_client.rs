@@ -95,13 +95,45 @@ impl GitHubGraphQLClient {
         ))
     }
 
+    /// Zamienia surowe (często wielokrotnie powtórzone) błędy GraphQL na zwięzły komunikat dla użytkownika
+    pub(crate) fn format_graphql_errors(errors: &[String]) -> String {
+        let mut unique: Vec<String> = Vec::new();
+        for err in errors {
+            let trimmed = err.trim();
+            if !trimmed.is_empty() && !unique.iter().any(|existing| existing == trimmed) {
+                unique.push(trimmed.to_string());
+            }
+        }
+
+        if unique.is_empty() {
+            return "Nieznany błąd API GitHub GraphQL.".to_string();
+        }
+
+        let joined_lower = unique.join(" ").to_lowercase();
+        let is_scope_issue = joined_lower.contains("scope")
+            || joined_lower.contains("resource not accessible");
+        let mentions_project = joined_lower.contains("read:project")
+            || joined_lower.contains("project");
+
+        if is_scope_issue && mentions_project {
+            return "Brak uprawnienia „project” w aktywnym tokenie GitHub. Odśwież sesję przez „gh auth refresh -s project” lub użyj Tokena PAT z dostępem do Projects.".to_string();
+        }
+
+        if is_scope_issue {
+            return "Aktywny token GitHub nie ma wymaganych uprawnień (scopes) dla tej operacji.".to_string();
+        }
+
+        let mut summary = unique.into_iter().take(2).collect::<Vec<_>>().join("; ");
+        if summary.chars().count() > 240 {
+            summary = summary.chars().take(237).collect::<String>() + "...";
+        }
+        format!("GitHub GraphQL: {}", summary)
+    }
+
     async fn execute(&self, query: &str, variables: serde_json::Value) -> Result<serde_json::Value, String> {
         let (data, error_msgs) = self.execute_raw(query, variables).await?;
-        if !error_msgs.is_empty() && data.is_null() {
-            return Err(format!("GitHub GraphQL błąd: {}", error_msgs.join("; ")));
-        }
         if !error_msgs.is_empty() {
-            return Err(format!("GitHub GraphQL błąd: {}", error_msgs.join("; ")));
+            return Err(Self::format_graphql_errors(&error_msgs));
         }
         Ok(data)
     }
@@ -155,14 +187,7 @@ impl GitHubGraphQLClient {
             .is_some();
 
         if !has_viewer_nodes && !viewer_errors.is_empty() {
-            let joined = viewer_errors.join("; ");
-            if joined.to_lowercase().contains("scope") || joined.to_lowercase().contains("resource not accessible") {
-                return Err(format!(
-                    "Brak uprawnienia (scope 'project') do odczytu GitHub Projects v2: {}. Uruchom 'gh auth refresh -s project' lub dodaj uprawnienie 'project' / 'Projects: Read & write' w tokenie PAT.",
-                    joined
-                ));
-            }
-            return Err(format!("GitHub GraphQL błąd: {}", joined));
+            return Err(Self::format_graphql_errors(&viewer_errors));
         }
 
         if let Some(viewer) = viewer_data.get("viewer") {
@@ -425,5 +450,38 @@ impl GitHubGraphQLClient {
         .await?;
 
         Ok(item_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GitHubGraphQLClient;
+
+    #[test]
+    fn format_graphql_errors_collapses_repetitive_project_scope_messages() {
+        let raw_errors = vec![
+            "Your token has not been granted the required scopes to execute this query. The 'id' field requires one of the following scopes: ['read:project'], but your token has only been granted the: ['gist', 'read:org', 'repo', 'workflow'] scopes. Please modify your token's scopes at: https://github.com/settings/tokens.".to_string(),
+            "Your token has not been granted the required scopes to execute this query. The 'number' field requires one of the following scopes: ['read:project'], but your token has only been granted the: ['gist', 'read:org', 'repo', 'workflow'] scopes. Please modify your token's scopes at: https://github.com/settings/tokens.".to_string(),
+            "Your token has not been granted the required scopes to execute this query. The 'title' field requires one of the following scopes: ['read:project'], but your token has only been granted the: ['gist', 'read:org', 'repo', 'workflow'] scopes. Please modify your token's scopes at: https://github.com/settings/tokens.".to_string(),
+            "Your token has not been granted the required scopes to execute this query. The 'url' field requires one of the following scopes: ['read:project'], but your token has only been granted the: ['gist', 'read:org', 'repo', 'workflow'] scopes. Please modify your token's scopes at: https://github.com/settings/tokens.".to_string(),
+        ];
+
+        let formatted = GitHubGraphQLClient::format_graphql_errors(&raw_errors);
+        assert!(formatted.contains("Brak uprawnienia"));
+        assert!(formatted.contains("gh auth refresh -s project"));
+        assert!(!formatted.contains("The 'id' field requires"));
+        assert!(!formatted.contains("Please modify your token's scopes"));
+    }
+
+    #[test]
+    fn format_graphql_errors_deduplicates_other_errors() {
+        let raw_errors = vec![
+            "API rate limit exceeded".to_string(),
+            "API rate limit exceeded".to_string(),
+            "Could not resolve to a node".to_string(),
+        ];
+
+        let formatted = GitHubGraphQLClient::format_graphql_errors(&raw_errors);
+        assert_eq!(formatted, "GitHub GraphQL: API rate limit exceeded; Could not resolve to a node");
     }
 }
