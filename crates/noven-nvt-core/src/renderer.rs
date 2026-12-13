@@ -1,45 +1,49 @@
 use super::ast::AstNode;
-use crate::db::connection::Database;
+use super::live_data::{CalendarEventData, NvtLiveDataProvider, TaskListQuery};
 use std::collections::HashMap;
 
 pub struct Renderer;
 
 impl Renderer {
     pub fn render(node: &AstNode) -> String {
-        Self::render_with_db(node, None, None)
+        Self::render_with_provider(node, None, None)
     }
 
-    pub fn render_with_db(node: &AstNode, db: Option<&Database>, project_id: Option<&str>) -> String {
+    pub fn render_with_provider(
+        node: &AstNode,
+        provider: Option<&dyn NvtLiveDataProvider>,
+        project_id: Option<&str>,
+    ) -> String {
         match node {
             AstNode::Document(nodes) => {
-                nodes.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<Vec<String>>().join("\n")
+                nodes.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<Vec<String>>().join("\n")
             }
             AstNode::Heading { level, slug, custom_id: _, content } => {
-                let inner_html = content.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<String>();
+                let inner_html = content.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<String>();
                 format!("<h{level} id=\"heading-{slug}\" class=\"nvt-heading\">{inner_html}</h{level}>")
             }
             AstNode::Paragraph(inline_nodes) => {
-                let inner_html = inline_nodes.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<String>();
+                let inner_html = inline_nodes.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<String>();
                 format!("<p>{inner_html}</p>")
             }
             AstNode::List(items) => {
-                let items_html = items.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<Vec<String>>().join("\n");
+                let items_html = items.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<Vec<String>>().join("\n");
                 format!("<ul class=\"nvt-list\">\n{items_html}\n</ul>")
             }
             AstNode::ListItem(inline_nodes) => {
-                let inner_html = inline_nodes.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<String>();
+                let inner_html = inline_nodes.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<String>();
                 format!("<li>{inner_html}</li>")
             }
             AstNode::EnumList(items) => {
-                let items_html = items.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<Vec<String>>().join("\n");
+                let items_html = items.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<Vec<String>>().join("\n");
                 format!("<ol class=\"nvt-enum-list\">\n{items_html}\n</ol>")
             }
             AstNode::EnumItem(num, inline_nodes) => {
-                let inner_html = inline_nodes.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<String>();
+                let inner_html = inline_nodes.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<String>();
                 format!("<li value=\"{num}\">{inner_html}</li>")
             }
             AstNode::Checkbox { indent, state, content, task_id, is_live_task } => {
-                let inner_html = content.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<String>();
+                let inner_html = content.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<String>();
                 let state_clean = state.trim();
                 let is_checked = state_clean == "x";
                 let is_cancelled = state_clean == "/";
@@ -175,7 +179,7 @@ impl Renderer {
                 };
                 let mut inner = String::new();
                 for child in content {
-                    inner.push_str(&Self::render_with_db(child, db, project_id));
+                    inner.push_str(&Self::render_with_provider(child, provider, project_id));
                 }
                 format!("<div class=\"nvt-align {}\" style=\"text-align: {};\">{}</div>", align_class, css_align, inner)
             }
@@ -251,7 +255,7 @@ impl Renderer {
                             span_attrs.push_str(&format!(" rowspan=\"{}\"", cell.rowspan));
                         }
 
-                        let cell_html = cell.content.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<String>();
+                        let cell_html = cell.content.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<String>();
                         html.push_str(&format!("    <{tag}{span_attrs}>{cell_html}</{tag}>\n"));
                     }
                     html.push_str("  </tr>\n");
@@ -406,7 +410,7 @@ impl Renderer {
                     String::new()
                 };
 
-                let body_html = content.iter().map(|n| Self::render_with_db(n, db, project_id)).collect::<String>();
+                let body_html = content.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<String>();
 
                 if is_collapsible {
                     let is_open = callout_opts.collapsed != Some(true);
@@ -427,10 +431,10 @@ impl Renderer {
                 }
             }
             AstNode::LiveWidget { widget_type, params } => {
-                render_widget_with_db(widget_type, params, db, project_id)
+                render_widget_with_provider(widget_type, params, provider, project_id)
             }
             AstNode::LiveEvent(raw) => {
-                render_live_event(raw, db)
+                render_live_event(raw, provider)
             }
             AstNode::PointLink(raw) => {
                 let (target_raw, display_raw) = if let Some((t, d)) = raw.split_once('|') {
@@ -488,24 +492,24 @@ impl Renderer {
                 "<br />".to_string()
             }
             AstNode::Bold(nodes) => {
-                format!("<strong>{}</strong>", render_inlines_with_db(nodes, db, project_id))
+                format!("<strong>{}</strong>", render_inlines_with_provider(nodes, provider, project_id))
             }
             AstNode::Italic(nodes) => {
-                format!("<em>{}</em>", render_inlines_with_db(nodes, db, project_id))
+                format!("<em>{}</em>", render_inlines_with_provider(nodes, provider, project_id))
             }
             AstNode::Strikethrough(nodes) => {
-                format!("<del>{}</del>", render_inlines_with_db(nodes, db, project_id))
+                format!("<del>{}</del>", render_inlines_with_provider(nodes, provider, project_id))
             }
             AstNode::Underline(nodes) => {
-                format!("<u>{}</u>", render_inlines_with_db(nodes, db, project_id))
+                format!("<u>{}</u>", render_inlines_with_provider(nodes, provider, project_id))
             }
             AstNode::SizePlus(level, nodes) => {
                 let size_class = format!("nvt-size-plus-{level}");
-                format!("<span class=\"{size_class}\">{}</span>", render_inlines_with_db(nodes, db, project_id))
+                format!("<span class=\"{size_class}\">{}</span>", render_inlines_with_provider(nodes, provider, project_id))
             }
             AstNode::SizeMinus(level, nodes) => {
                 let size_class = format!("nvt-size-minus-{level}");
-                format!("<span class=\"{size_class}\">{}</span>", render_inlines_with_db(nodes, db, project_id))
+                format!("<span class=\"{size_class}\">{}</span>", render_inlines_with_provider(nodes, provider, project_id))
             }
             AstNode::InlineCode(code) => {
                 format!("<code>{}</code>", html_escape(code))
@@ -515,7 +519,7 @@ impl Renderer {
                 let color_class = resolve_nvt_color_class(color);
                 format!(
                     "<span class=\"nvt-colored-text {color_class}\" data-nvt-color=\"{resolved}\" style=\"color: {resolved};\">{}</span>",
-                    render_inlines_with_db(content, db, project_id)
+                    render_inlines_with_provider(content, provider, project_id)
                 )
             }
             AstNode::FontBase(size) => {
@@ -571,8 +575,12 @@ fn render_inlines(nodes: &[AstNode]) -> String {
     Renderer::render(nodes.iter().next().unwrap_or(&AstNode::Text(String::new())))
 }
 
-fn render_inlines_with_db(nodes: &[AstNode], db: Option<&Database>, project_id: Option<&str>) -> String {
-    nodes.iter().map(|n| Renderer::render_with_db(n, db, project_id)).collect::<String>()
+fn render_inlines_with_provider(
+    nodes: &[AstNode],
+    provider: Option<&dyn NvtLiveDataProvider>,
+    project_id: Option<&str>,
+) -> String {
+    nodes.iter().map(|n| Renderer::render_with_provider(n, provider, project_id)).collect::<String>()
 }
 
 pub fn html_escape(text: &str) -> String {
@@ -716,26 +724,26 @@ pub fn resolve_chart_theme(theme_name: Option<&str>, color_override: Option<&str
 }
 
 pub fn render_widget(widget_type: &str, params: &str) -> String {
-    render_widget_with_db(widget_type, params, None, None)
+    render_widget_with_provider(widget_type, params, None, None)
 }
 
-pub fn render_widget_with_db(
+pub fn render_widget_with_provider(
     widget_type: &str,
     params: &str,
-    db: Option<&Database>,
+    provider: Option<&dyn NvtLiveDataProvider>,
     project_id: Option<&str>,
 ) -> String {
     let p_map = parse_widget_params(params);
     match widget_type {
         "image" | "img" => render_image(&p_map, params),
-        "progress_bar" => render_progress_bar_with_db(&p_map, db, project_id),
-        "bar_graph" => render_bar_graph_with_db(&p_map, db, project_id),
-        "circle_graph" => render_circle_graph_with_db(&p_map, db, project_id),
-        "burndown" => render_burndown_with_db(&p_map, db, project_id),
-        "velocity" => render_velocity_with_db(&p_map, db, project_id),
-        "kanban" => render_kanban_with_db(&p_map, db, project_id),
-        "task_list" => render_task_list_with_db(&p_map, db, project_id),
-        "calendar" => render_calendar_widget_with_db(&p_map, db, project_id),
+        "progress_bar" => render_progress_bar_with_provider(&p_map, provider, project_id),
+        "bar_graph" => render_bar_graph_with_provider(&p_map, provider, project_id),
+        "circle_graph" => render_circle_graph_with_provider(&p_map, provider, project_id),
+        "burndown" => render_burndown_with_provider(&p_map, provider, project_id),
+        "velocity" => render_velocity_with_provider(&p_map, provider, project_id),
+        "kanban" => render_kanban_with_provider(&p_map, provider, project_id),
+        "task_list" => render_task_list_with_provider(&p_map, provider, project_id),
+        "calendar" => render_calendar_widget_with_provider(&p_map, provider, project_id),
         _ => {
             let wt_esc = html_escape(widget_type);
             let params_esc = html_escape(params);
@@ -756,12 +764,12 @@ pub fn render_widget_with_db(
 }
 
 pub fn render_progress_bar(params: &HashMap<String, String>) -> String {
-    render_progress_bar_with_db(params, None, None)
+    render_progress_bar_with_provider(params, None, None)
 }
 
-pub fn render_progress_bar_with_db(
+pub fn render_progress_bar_with_provider(
     params: &HashMap<String, String>,
-    db: Option<&Database>,
+    provider: Option<&dyn NvtLiveDataProvider>,
     project_id: Option<&str>,
 ) -> String {
     let mut label = params.get("label").or_else(|| params.get("title")).cloned().unwrap_or_else(|| "Postęp atomów".to_string());
@@ -774,39 +782,14 @@ pub fn render_progress_bar_with_db(
     let mut unit = params.get("unit").cloned().unwrap_or_else(|| "%".to_string());
 
     if value_opt.is_none() {
-        if let (Some(db_ref), Some(pid)) = (db, project_id) {
-            let sprint_param = params.get("sprint");
-            if let Some(sp) = sprint_param {
-                let conn = db_ref.writer.lock().ok();
-                if let Some(c) = conn {
-                    let sprint_row: Option<(String, String)> = if sp.eq_ignore_ascii_case("active") {
-                        c.query_row(
-                            "SELECT id, name FROM sprints WHERE project_id = ?1 AND is_active = 1 LIMIT 1",
-                            rusqlite::params![pid],
-                            |r| Ok((r.get(0)?, r.get(1)?)),
-                        ).ok()
-                    } else {
-                        c.query_row(
-                            "SELECT id, name FROM sprints WHERE project_id = ?1 AND (id = ?2 OR name = ?2) LIMIT 1",
-                            rusqlite::params![pid, sp],
-                            |r| Ok((r.get(0)?, r.get(1)?)),
-                        ).ok()
-                    };
-
-                    if let Some((s_id, s_name)) = sprint_row {
-                        label = format!("Postęp sprintu: {s_name}");
-                        unit = "atomów".to_string();
-                        let counts: Option<(i64, i64)> = c.query_row(
-                            "SELECT COUNT(id), SUM(CASE WHEN completed_at IS NOT NULL THEN 1 ELSE 0 END) FROM tasks WHERE sprint_id = ?1",
-                            rusqlite::params![s_id],
-                            |r| Ok((r.get(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0))),
-                        ).ok();
-                        if let Some((tot, comp)) = counts {
-                            if tot > 0 {
-                                value_opt = Some(comp as f64);
-                                max_opt = Some(tot as f64);
-                            }
-                        }
+        if let (Some(prov), Some(pid)) = (provider, project_id) {
+            if let Some(sp) = params.get("sprint") {
+                if let Some(data) = prov.get_sprint_progress(pid, sp) {
+                    label = format!("Postęp sprintu: {}", data.sprint_name);
+                    unit = "atomów".to_string();
+                    if data.total_tasks > 0 {
+                        value_opt = Some(data.completed_tasks as f64);
+                        max_opt = Some(data.total_tasks as f64);
                     }
                 }
             }
@@ -845,12 +828,12 @@ pub fn render_progress_bar_with_db(
 }
 
 pub fn render_bar_graph(params: &HashMap<String, String>) -> String {
-    render_bar_graph_with_db(params, None, None)
+    render_bar_graph_with_provider(params, None, None)
 }
 
-pub fn render_bar_graph_with_db(
+pub fn render_bar_graph_with_provider(
     params: &HashMap<String, String>,
-    db: Option<&Database>,
+    provider: Option<&dyn NvtLiveDataProvider>,
     project_id: Option<&str>,
 ) -> String {
     let title = params.get("title").cloned().unwrap_or_else(|| "Dzienny dowóz atomów".to_string());
@@ -871,20 +854,19 @@ pub fn render_bar_graph_with_db(
     }
 
     if values.is_empty() {
-        if let (Some(db_ref), Some(pid)) = (db, project_id) {
+        if let (Some(prov), Some(pid)) = (provider, project_id) {
             let days: i32 = params.get("days").and_then(|v| v.parse().ok()).unwrap_or(7);
             let group = params.get("group").map(|s| s.as_str());
-            if let Ok(stats) = crate::db::stats::get_daily_completed(db_ref, pid, days, group) {
-                if !stats.is_empty() {
-                    values = stats.iter().map(|s| s.completed as f64).collect();
-                    labels = stats.iter().map(|s| {
-                        if s.date.len() >= 10 {
-                            s.date[5..10].to_string()
-                        } else {
-                            s.date.clone()
-                        }
-                    }).collect();
-                }
+            let stats = prov.get_daily_completed(pid, days, group);
+            if !stats.is_empty() {
+                values = stats.iter().map(|s| s.completed as f64).collect();
+                labels = stats.iter().map(|s| {
+                    if s.date.len() >= 10 {
+                        s.date[5..10].to_string()
+                    } else {
+                        s.date.clone()
+                    }
+                }).collect();
             }
         }
     }
@@ -973,12 +955,12 @@ pub fn render_bar_graph_with_db(
 }
 
 pub fn render_circle_graph(params: &HashMap<String, String>) -> String {
-    render_circle_graph_with_db(params, None, None)
+    render_circle_graph_with_provider(params, None, None)
 }
 
-pub fn render_circle_graph_with_db(
+pub fn render_circle_graph_with_provider(
     params: &HashMap<String, String>,
-    db: Option<&Database>,
+    provider: Option<&dyn NvtLiveDataProvider>,
     project_id: Option<&str>,
 ) -> String {
     let title = params.get("title").cloned().unwrap_or_else(|| "Status atomów".to_string());
@@ -987,26 +969,25 @@ pub fn render_circle_graph_with_db(
     let mut todo_opt: Option<f64> = params.get("todo").and_then(|v| v.parse().ok());
 
     if done_opt.is_none() && in_prog_opt.is_none() && todo_opt.is_none() {
-        if let (Some(db_ref), Some(pid)) = (db, project_id) {
-            if let Ok(cols) = crate::db::stats::get_column_distribution(db_ref, pid) {
-                let mut d = 0.0;
-                let mut p = 0.0;
-                let mut t = 0.0;
-                for c in &cols {
-                    let name_lower = c.column_name.to_lowercase();
-                    if name_lower.contains("done") || name_lower.contains("ukończon") || name_lower.contains("zamknięt") {
-                        d += c.count as f64;
-                    } else if name_lower.contains("progress") || name_lower.contains("w toku") || name_lower.contains("trwa") || name_lower.contains("active") {
-                        p += c.count as f64;
-                    } else {
-                        t += c.count as f64;
-                    }
+        if let (Some(prov), Some(pid)) = (provider, project_id) {
+            let cols = prov.get_column_distribution(pid);
+            let mut d = 0.0;
+            let mut p = 0.0;
+            let mut t = 0.0;
+            for c in &cols {
+                let name_lower = c.column_name.to_lowercase();
+                if name_lower.contains("done") || name_lower.contains("ukończon") || name_lower.contains("zamknięt") {
+                    d += c.count as f64;
+                } else if name_lower.contains("progress") || name_lower.contains("w toku") || name_lower.contains("trwa") || name_lower.contains("active") {
+                    p += c.count as f64;
+                } else {
+                    t += c.count as f64;
                 }
-                if d + p + t > 0.0 {
-                    done_opt = Some(d);
-                    in_prog_opt = Some(p);
-                    todo_opt = Some(t);
-                }
+            }
+            if d + p + t > 0.0 {
+                done_opt = Some(d);
+                in_prog_opt = Some(p);
+                todo_opt = Some(t);
             }
         }
     }
@@ -1082,12 +1063,12 @@ pub fn render_circle_graph_with_db(
 }
 
 pub fn render_burndown(params: &HashMap<String, String>) -> String {
-    render_burndown_with_db(params, None, None)
+    render_burndown_with_provider(params, None, None)
 }
 
-pub fn render_burndown_with_db(
+pub fn render_burndown_with_provider(
     params: &HashMap<String, String>,
-    db: Option<&Database>,
+    provider: Option<&dyn NvtLiveDataProvider>,
     project_id: Option<&str>,
 ) -> String {
     let sprint_param = params.get("sprint").map(|s| s.as_str());
@@ -1109,37 +1090,18 @@ pub fn render_burndown_with_db(
     }
 
     if values.is_empty() {
-        if let (Some(db_ref), Some(pid)) = (db, project_id) {
-            let target_sprint_id = if let Some(sp) = sprint_param {
-                if sp.eq_ignore_ascii_case("active") {
-                    None
-                } else {
-                    let conn = db_ref.writer.lock().ok();
-                    if let Some(c) = conn {
-                        c.query_row(
-                            "SELECT id, name FROM sprints WHERE project_id = ?1 AND (id = ?2 OR name = ?2) LIMIT 1",
-                            rusqlite::params![pid, sp],
-                            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-                        ).ok().map(|(id, name)| {
-                            sprint_name = name;
-                            id
-                        })
-                    } else {
-                        None
-                    }
+        if let (Some(prov), Some(pid)) = (provider, project_id) {
+            if let Some(series) = prov.get_burndown(pid, sprint_param) {
+                if let Some(name) = series.sprint_name {
+                    sprint_name = name;
                 }
-            } else {
-                None
-            };
-
-            if let Ok(points) = crate::db::stats::get_burndown_data(db_ref, pid, target_sprint_id.as_deref()) {
-                if !points.is_empty() {
-                    values = points.iter().map(|p| p.remaining as f64).collect();
+                if !series.points.is_empty() {
+                    values = series.points.iter().map(|p| p.remaining as f64).collect();
                     if total <= 0.0 {
-                        total = points.first().map(|p| p.remaining as f64).unwrap_or(30.0).max(1.0);
+                        total = series.points.first().map(|p| p.remaining as f64).unwrap_or(30.0).max(1.0);
                     }
                     if days == 0 {
-                        days = points.len();
+                        days = series.points.len();
                     }
                 }
             }
@@ -1254,12 +1216,12 @@ pub fn render_burndown_with_db(
 }
 
 pub fn render_velocity(params: &HashMap<String, String>) -> String {
-    render_velocity_with_db(params, None, None)
+    render_velocity_with_provider(params, None, None)
 }
 
-pub fn render_velocity_with_db(
+pub fn render_velocity_with_provider(
     params: &HashMap<String, String>,
-    db: Option<&Database>,
+    provider: Option<&dyn NvtLiveDataProvider>,
     project_id: Option<&str>,
 ) -> String {
     let theme = resolve_chart_theme(
@@ -1279,12 +1241,11 @@ pub fn render_velocity_with_db(
     }
 
     if values.is_empty() {
-        if let (Some(db_ref), Some(pid)) = (db, project_id) {
-            if let Ok(stats) = crate::db::stats::get_velocity_data(db_ref, pid, limit) {
-                if !stats.is_empty() {
-                    values = stats.iter().map(|s| s.velocity).collect();
-                    labels = stats.iter().map(|s| s.sprint_name.clone()).collect();
-                }
+        if let (Some(prov), Some(pid)) = (provider, project_id) {
+            let stats = prov.get_velocity(pid, limit);
+            if !stats.is_empty() {
+                values = stats.iter().map(|s| s.velocity).collect();
+                labels = stats.iter().map(|s| s.sprint_name.clone()).collect();
             }
         }
     }
@@ -1385,7 +1346,7 @@ fn priority_meta(priority: &str) -> (&'static str, &'static str) {
     }
 }
 
-fn format_short_id(id: &str, short_id: Option<&str>) -> String {
+pub fn format_short_id(id: &str, short_id: Option<&str>) -> String {
     if let Some(s) = short_id.map(str::trim).filter(|s| !s.is_empty()) {
         return s.to_string();
     }
@@ -1421,22 +1382,10 @@ fn pluralize_tasks_pl(count: usize) -> &'static str {
     }
 }
 
-struct TaskListItem {
-    id: String,
-    short_id: String,
-    title: String,
-    priority: String,
-    due_date: Option<String>,
-    is_done: bool,
-    is_active: bool,
-    column_name: String,
-    column_color: String,
-}
-
-/// Renders a live SQLite-backed `task_list{...}` widget for the active project.
-pub fn render_task_list_with_db(
+/// Renders a live `task_list{...}` widget via `NvtLiveDataProvider`.
+pub fn render_task_list_with_provider(
     params: &HashMap<String, String>,
-    db: Option<&Database>,
+    provider: Option<&dyn NvtLiveDataProvider>,
     project_id: Option<&str>,
 ) -> String {
     let filter = match params
@@ -1492,7 +1441,7 @@ pub fn render_task_list_with_db(
         .format("%Y-%m-%d")
         .to_string();
 
-    let Some(db_ref) = db else {
+    let Some(prov) = provider else {
         return format!(
             "<div class=\"nvt-widget nvt-widget-task-list\" data-widget=\"task_list\" data-filter=\"{filter}\">\
                 <div class=\"nvt-widget-header\">\
@@ -1509,109 +1458,14 @@ pub fn render_task_list_with_db(
 
     let proj_filter = resolve_widget_project_id(params, project_id);
 
-    let items: Vec<TaskListItem> = db_ref
-        .read(|conn| {
-            let mut sql = String::from(
-                "SELECT
-                    t.id,
-                    t.short_id,
-                    t.title,
-                    COALESCE(t.priority, 'none'),
-                    t.due_date,
-                    CASE WHEN (t.completed_at IS NOT NULL OR COALESCE(c.is_done, 0) = 1) THEN 1 ELSE 0 END AS is_done,
-                    COALESCE(t.is_active, 0),
-                    COALESCE(c.name, 'Brak kolumny'),
-                    COALESCE(c.color, '#6366f1')
-                 FROM tasks t
-                 LEFT JOIN kanban_columns c ON t.column_id = c.id
-                 WHERE 1 = 1",
-            );
-            let mut sql_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-
-            if let Some(pid) = proj_filter {
-                sql.push_str(" AND t.project_id = ?");
-                sql_params.push(Box::new(pid.to_string()));
-            }
-
-            match filter {
-                "incomplete" => {
-                    sql.push_str(" AND (t.completed_at IS NULL AND COALESCE(c.is_done, 0) = 0)");
-                }
-                "completed" => {
-                    sql.push_str(" AND (t.completed_at IS NOT NULL OR COALESCE(c.is_done, 0) = 1)");
-                }
-                "overdue" => {
-                    sql.push_str(
-                        " AND (t.completed_at IS NULL AND COALESCE(c.is_done, 0) = 0) \
-                          AND t.due_date IS NOT NULL AND trim(t.due_date) != '' \
-                          AND substr(t.due_date, 1, 10) < ?",
-                    );
-                    sql_params.push(Box::new(today_str.clone()));
-                }
-                _ => {}
-            }
-
-            if let Some(ref prio) = prio_filter {
-                sql.push_str(" AND LOWER(COALESCE(t.priority, 'none')) = ?");
-                sql_params.push(Box::new(prio.clone()));
-            }
-
-            if let Some(ref grp) = group_filter {
-                sql.push_str(
-                    " AND EXISTS (
-                        SELECT 1 FROM task_group_members tgm
-                        JOIN task_groups tg ON tg.id = tgm.group_id
-                        WHERE tgm.task_id = t.id AND (LOWER(tg.slug) = LOWER(?) OR LOWER(tg.name) = LOWER(?))
-                    )",
-                );
-                sql_params.push(Box::new(grp.clone()));
-                sql_params.push(Box::new(grp.clone()));
-            }
-
-            sql.push_str(
-                " ORDER BY is_done ASC,
-                    CASE LOWER(COALESCE(t.priority, 'none'))
-                        WHEN 'critical' THEN 0
-                        WHEN 'high' THEN 1
-                        WHEN 'medium' THEN 2
-                        WHEN 'low' THEN 3
-                        ELSE 4
-                    END ASC,
-                    CASE WHEN t.due_date IS NULL OR trim(t.due_date) = '' THEN 1 ELSE 0 END ASC,
-                    t.due_date ASC,
-                    t.sort_order ASC,
-                    t.created_at DESC
-                  LIMIT ?",
-            );
-            sql_params.push(Box::new(limit as i64));
-
-            let param_refs: Vec<&dyn rusqlite::ToSql> =
-                sql_params.iter().map(|p| p.as_ref()).collect();
-            let mut stmt = conn.prepare(&sql)?;
-            let rows = stmt.query_map(param_refs.as_slice(), |row| {
-                let id: String = row.get(0)?;
-                let raw_short: Option<String> = row.get(1)?;
-                let short_id = format_short_id(&id, raw_short.as_deref());
-                Ok(TaskListItem {
-                    id,
-                    short_id,
-                    title: row.get(2)?,
-                    priority: row.get(3)?,
-                    due_date: row.get(4)?,
-                    is_done: row.get::<_, i32>(5)? == 1,
-                    is_active: row.get::<_, i32>(6)? == 1,
-                    column_name: row.get(7)?,
-                    column_color: row.get(8)?,
-                })
-            })?;
-
-            let mut out = Vec::new();
-            for item in rows {
-                out.push(item?);
-            }
-            Ok(out)
-        })
-        .unwrap_or_default();
+    let items = prov.query_task_list(&TaskListQuery {
+        project_id: proj_filter,
+        filter,
+        priority: prio_filter.as_deref(),
+        group: group_filter.as_deref(),
+        today: &today_str,
+        limit,
+    });
 
     let prio_badge = prio_filter
         .as_deref()
@@ -1714,30 +1568,10 @@ pub fn render_task_list_with_db(
     )
 }
 
-struct KanbanCardPreview {
-    id: String,
-    short_id: String,
-    column_id: String,
-    title: String,
-    priority: String,
-    due_date: Option<String>,
-    is_active: bool,
-    is_done: bool,
-}
-
-struct KanbanColumnPreview {
-    id: String,
-    name: String,
-    color: String,
-    is_done: bool,
-    total_count: usize,
-    cards: Vec<KanbanCardPreview>,
-}
-
-/// Renders a live SQLite-backed `kanban{...}` widget for the active project.
-pub fn render_kanban_with_db(
+/// Renders a live `kanban{...}` widget via `NvtLiveDataProvider`.
+pub fn render_kanban_with_provider(
     params: &HashMap<String, String>,
-    db: Option<&Database>,
+    provider: Option<&dyn NvtLiveDataProvider>,
     project_id: Option<&str>,
 ) -> String {
     let limit: usize = params
@@ -1773,8 +1607,8 @@ pub fn render_kanban_with_db(
 
     let proj_filter = resolve_widget_project_id(params, project_id);
 
-    let (Some(db_ref), Some(pid)) = (db, proj_filter) else {
-        let placeholder_msg = if db.is_none() {
+    let (Some(prov), Some(pid)) = (provider, proj_filter) else {
+        let placeholder_msg = if provider.is_none() {
             "Podgląd tablicy Kanban na żywo — połącz z bazą SQLite projektu, aby wyświetlić kolumny i zadania."
         } else {
             "Wybierz kontekst projektu, aby wyświetlić tablicę Kanban."
@@ -1793,99 +1627,7 @@ pub fn render_kanban_with_db(
         );
     };
 
-    let columns: Vec<KanbanColumnPreview> = db_ref
-        .read(|conn| {
-            let mut col_stmt = conn.prepare(
-                "SELECT id, name, COALESCE(color, '#6366f1'), COALESCE(is_done, 0)
-                 FROM kanban_columns
-                 WHERE project_id = ?1
-                 ORDER BY sort_order ASC, created_at ASC",
-            )?;
-            let col_rows = col_stmt.query_map(rusqlite::params![pid], |row| {
-                Ok(KanbanColumnPreview {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    color: row.get(2)?,
-                    is_done: row.get::<_, i32>(3)? == 1,
-                    total_count: 0,
-                    cards: Vec::new(),
-                })
-            })?;
-
-            let mut cols = Vec::new();
-            for col in col_rows {
-                cols.push(col?);
-            }
-            if cols.is_empty() {
-                return Ok(cols);
-            }
-
-            let mut task_sql = String::from(
-                "SELECT
-                    t.id,
-                    t.short_id,
-                    t.column_id,
-                    t.title,
-                    COALESCE(t.priority, 'none'),
-                    t.due_date,
-                    COALESCE(t.is_active, 0),
-                    CASE WHEN (t.completed_at IS NOT NULL OR COALESCE(c.is_done, 0) = 1) THEN 1 ELSE 0 END
-                 FROM tasks t
-                 LEFT JOIN kanban_columns c ON t.column_id = c.id
-                 WHERE t.project_id = ?",
-            );
-            let mut sql_params: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(pid.to_string())];
-
-            if let Some(ref grp) = group_filter {
-                task_sql.push_str(
-                    " AND EXISTS (
-                        SELECT 1 FROM task_group_members tgm
-                        JOIN task_groups tg ON tg.id = tgm.group_id
-                        WHERE tgm.task_id = t.id AND (LOWER(tg.slug) = LOWER(?) OR LOWER(tg.name) = LOWER(?))
-                    )",
-                );
-                sql_params.push(Box::new(grp.clone()));
-                sql_params.push(Box::new(grp.clone()));
-            }
-
-            task_sql.push_str(" ORDER BY t.sort_order ASC, t.created_at DESC");
-
-            let param_refs: Vec<&dyn rusqlite::ToSql> =
-                sql_params.iter().map(|p| p.as_ref()).collect();
-            let mut task_stmt = conn.prepare(&task_sql)?;
-            let task_rows = task_stmt.query_map(param_refs.as_slice(), |row| {
-                let id: String = row.get(0)?;
-                let raw_short: Option<String> = row.get(1)?;
-                let short_id = format_short_id(&id, raw_short.as_deref());
-                Ok(KanbanCardPreview {
-                    id,
-                    short_id,
-                    column_id: row.get(2)?,
-                    title: row.get(3)?,
-                    priority: row.get(4)?,
-                    due_date: row.get(5)?,
-                    is_active: row.get::<_, i32>(6)? == 1,
-                    is_done: row.get::<_, i32>(7)? == 1,
-                })
-            })?;
-
-            let mut by_col: HashMap<String, Vec<KanbanCardPreview>> = HashMap::new();
-            for t in task_rows {
-                let card = t?;
-                by_col.entry(card.column_id.clone()).or_default().push(card);
-            }
-
-            for col in &mut cols {
-                if let Some(mut list) = by_col.remove(&col.id) {
-                    col.total_count = list.len();
-                    list.truncate(limit);
-                    col.cards = list;
-                }
-            }
-
-            Ok(cols)
-        })
-        .unwrap_or_default();
+    let columns = prov.query_kanban_board(pid, group_filter.as_deref(), limit);
 
     if columns.is_empty() {
         return format!(
@@ -2246,7 +1988,7 @@ fn split_event_date_time(raw: &str) -> (&str, Option<&str>) {
     }
 }
 
-fn format_event_when(ev: &crate::db::models::CalendarEvent) -> String {
+fn format_event_when(ev: &CalendarEventData) -> String {
     let (s_day, s_time) = split_event_date_time(&ev.event_date);
     let end_raw = ev.end_date.as_deref().filter(|s| !s.trim().is_empty());
     match (ev.all_day, end_raw) {
@@ -2279,7 +2021,7 @@ fn format_event_when(ev: &crate::db::models::CalendarEvent) -> String {
     }
 }
 
-fn render_live_event(raw: &str, db: Option<&Database>) -> String {
+fn render_live_event(raw: &str, provider: Option<&dyn NvtLiveDataProvider>) -> String {
     let (query_raw, custom_alias) = if let Some((q, a)) = raw.split_once('|') {
         (q.trim(), Some(a.trim()))
     } else {
@@ -2294,8 +2036,8 @@ fn render_live_event(raw: &str, db: Option<&Database>) -> String {
         .unwrap_or(query_raw)
         .trim();
 
-    if let Some(db_ref) = db {
-        if let Ok(Some(ev)) = crate::db::calendar::get_calendar_event(db_ref, lookup_query) {
+    if let Some(prov) = provider {
+        if let Some(ev) = prov.get_calendar_event(lookup_query) {
             let title_display = custom_alias
                 .filter(|a| !a.is_empty())
                 .unwrap_or(&ev.title);
@@ -2346,9 +2088,9 @@ fn render_live_event(raw: &str, db: Option<&Database>) -> String {
     )
 }
 
-pub fn render_calendar_widget_with_db(
+pub fn render_calendar_widget_with_provider(
     params: &HashMap<String, String>,
-    db: Option<&Database>,
+    provider: Option<&dyn NvtLiveDataProvider>,
     project_id: Option<&str>,
 ) -> String {
     let title = params
@@ -2384,9 +2126,8 @@ pub fn render_calendar_widget_with_db(
         Some(custom) => Some(custom),
     };
 
-    let events = if let Some(db_ref) = db {
-        crate::db::calendar::list_calendar_events(db_ref, Some(&start_day), Some(&end_day), proj_filter)
-            .unwrap_or_default()
+    let events = if let Some(prov) = provider {
+        prov.list_calendar_events(&start_day, &end_day, proj_filter)
     } else {
         Vec::new()
     };
@@ -2553,69 +2294,6 @@ mod tests {
     }
 
     #[test]
-    fn test_live_event_and_calendar_widget_with_db() {
-        let db = Database::new_in_memory().unwrap();
-        let created = crate::db::calendar::create_calendar_event(&db, crate::db::models::CalendarEvent {
-            id: "ev-nvt-001".to_string(),
-            short_id: Some("ev01".to_string()),
-            project_id: None,
-            title: "Obrona Projektu".to_string(),
-            description: "Prezentacja końcowa".to_string(),
-            event_date: "2026-11-15T10:00".to_string(),
-            end_date: Some("2026-11-15T11:30".to_string()),
-            event_type: "exam".to_string(),
-            color: "#fbbf24".to_string(),
-            all_day: false,
-            location: "Sala A1".to_string(),
-            created_at: String::new(),
-            updated_at: String::new(),
-        }).unwrap();
-
-        let src = format!("Spotkanie: @event{{{}}} oraz całość:\ncalendar{{from=\"2026-11-01\", to=\"2026-11-30\", project=\"all\"}}", created.short_id.unwrap());
-        let mut lexer = super::super::lexer::Lexer::new(&src);
-        let ast = super::super::parser::Parser::parse(lexer.tokenize());
-        let html = Renderer::render_with_db(&ast, Some(&db), None);
-
-        assert!(html.contains("nvt-event-chip"));
-        assert!(html.contains("Obrona Projektu"));
-        assert!(html.contains("10:00–11:30"));
-        assert!(html.contains("Sala A1"));
-        assert!(html.contains("nvt-widget-calendar"));
-        assert!(html.contains("@ev01"));
-    }
-
-    fn seed_widget_test_db() -> Database {
-        let db = Database::new_in_memory().unwrap();
-        db.write(|conn| {
-            conn.execute(
-                "INSERT INTO projects (id, name, color, created_at, updated_at)
-                 VALUES ('proj-nvt', 'Noven Test', '#6366f1', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')",
-                [],
-            )?;
-            conn.execute(
-                "INSERT INTO kanban_columns (id, project_id, name, color, sort_order, is_done, is_start, created_at)
-                 VALUES
-                    ('col-backlog', 'proj-nvt', 'Backlog', '#64748b', 0, 0, 1, '2026-10-01'),
-                    ('col-wip', 'proj-nvt', 'W toku', '#f59e0b', 1, 0, 0, '2026-10-01'),
-                    ('col-done', 'proj-nvt', 'Ukończone', '#22c55e', 2, 1, 0, '2026-10-01')",
-                [],
-            )?;
-            conn.execute(
-                "INSERT INTO tasks (id, short_id, project_id, column_id, title, priority, sort_order, created_at, updated_at, completed_at, due_date, is_active)
-                 VALUES
-                    ('task-1', 't101', 'proj-nvt', 'col-backlog', 'Naprawić <script>alert(1)</script>', 'critical', 0, '2026-10-01', '2026-10-01', NULL, '2020-01-15', 0),
-                    ('task-2', 't102', 'proj-nvt', 'col-wip', 'Dodać indeksy SQLite', 'high', 1, '2026-10-02', '2026-10-02', NULL, '2099-12-31', 1),
-                    ('task-3', 't103', 'proj-nvt', 'col-backlog', 'Sprawdzić logi MCP', 'medium', 2, '2026-10-03', '2026-10-03', NULL, NULL, 0),
-                    ('task-4', 't104', 'proj-nvt', 'col-backlog', 'Porządki CSS', 'low', 3, '2026-10-04', '2026-10-04', NULL, NULL, 0),
-                    ('task-5', 't105', 'proj-nvt', 'col-done', 'Zainicjować projekt', 'medium', 0, '2026-10-01', '2026-10-05', '2026-10-05T12:00:00Z', '2026-10-04', 0)",
-                [],
-            )?;
-            Ok(())
-        }).unwrap();
-        db
-    }
-
-    #[test]
     fn test_task_list_widget_fallback_without_db() {
         let mut lexer = super::super::lexer::Lexer::new("task_list{filter=incomplete, title=\"Moje zadania\"}");
         let ast = super::super::parser::Parser::parse(lexer.tokenize());
@@ -2626,57 +2304,6 @@ mod tests {
         assert!(html.contains("lucide-nvt-icon"));
         assert!(html.contains("nvt-widget-placeholder"));
         assert!(!html.contains("📊"));
-    }
-
-    #[test]
-    fn test_task_list_widget_filters_and_html_with_db() {
-        let db = seed_widget_test_db();
-
-        // 1. Default filter=incomplete
-        let mut lexer = super::super::lexer::Lexer::new("task_list{}");
-        let ast = super::super::parser::Parser::parse(lexer.tokenize());
-        let html_inc = Renderer::render_with_db(&ast, Some(&db), Some("proj-nvt"));
-
-        assert!(html_inc.contains("nvt-widget-task-list"));
-        assert!(html_inc.contains("lucide-nvt-icon"));
-        assert!(html_inc.contains("#t101"));
-        assert!(html_inc.contains("#t102"));
-        assert!(!html_inc.contains("#t105"));
-        assert!(html_inc.contains("Naprawić &lt;script&gt;alert(1)&lt;/script&gt;"));
-        assert!(!html_inc.contains("<script>alert(1)</script>"));
-        assert!(html_inc.contains("nvt-prio-critical"));
-        assert!(html_inc.contains("is-overdue"));
-        assert!(html_inc.contains("Backlog"));
-        assert!(html_inc.contains("W toku"));
-        assert!(html_inc.contains("nvt-task-check"));
-
-        // 2. filter=completed with custom title
-        let mut lexer_done = super::super::lexer::Lexer::new("task_list{filter=completed, title=\"Zamknięte\"}");
-        let ast_done = super::super::parser::Parser::parse(lexer_done.tokenize());
-        let html_done = Renderer::render_with_db(&ast_done, Some(&db), Some("proj-nvt"));
-
-        assert!(html_done.contains("Zamknięte"));
-        assert!(html_done.contains("#t105"));
-        assert!(html_done.contains("is-checked"));
-        assert!(!html_done.contains("#t101"));
-
-        // 3. filter=overdue
-        let mut lexer_ov = super::super::lexer::Lexer::new("task_list{filter=overdue}");
-        let ast_ov = super::super::parser::Parser::parse(lexer_ov.tokenize());
-        let html_ov = Renderer::render_with_db(&ast_ov, Some(&db), Some("proj-nvt"));
-
-        assert!(html_ov.contains("#t101"));
-        assert!(!html_ov.contains("#t102"));
-        assert!(!html_ov.contains("#t105"));
-
-        // 4. filter=all + priority=high + limit=1
-        let mut lexer_prio = super::super::lexer::Lexer::new("task_list{filter=all, priority=high, limit=1}");
-        let ast_prio = super::super::parser::Parser::parse(lexer_prio.tokenize());
-        let html_prio = Renderer::render_with_db(&ast_prio, Some(&db), Some("proj-nvt"));
-
-        assert!(html_prio.contains("#t102"));
-        assert!(!html_prio.contains("#t101"));
-        assert!(!html_prio.contains("#t103"));
     }
 
     #[test]
@@ -2691,39 +2318,6 @@ mod tests {
         assert!(html.contains("nvt-widget-placeholder"));
         assert!(!html.contains("📌"));
         assert!(!html.contains("Konfiguracja bazy SQLite"));
-    }
-
-    #[test]
-    fn test_kanban_widget_with_db_columns_counts_and_compact() {
-        let db = seed_widget_test_db();
-
-        let mut lexer = super::super::lexer::Lexer::new("kanban{limit=2, compact=true, title=\"Sprint Board\"}");
-        let ast = super::super::parser::Parser::parse(lexer.tokenize());
-        let html = Renderer::render_with_db(&ast, Some(&db), Some("proj-nvt"));
-
-        assert!(html.contains("nvt-widget-kanban-embed is-compact"));
-        assert!(html.contains("data-compact=\"true\""));
-        assert!(html.contains("Sprint Board"));
-        assert!(html.contains("lucide-nvt-icon"));
-        assert!(!html.contains("📌"));
-
-        // Column ordering by sort_order
-        let pos_backlog = html.find("Backlog").expect("Backlog column missing");
-        let pos_wip = html.find("W toku").expect("W toku column missing");
-        let pos_done = html.find("Ukończone").expect("Ukończone column missing");
-        assert!(pos_backlog < pos_wip && pos_wip < pos_done);
-
-        // Backlog has 3 tasks total, limit=2 renders 2 + "+1 więcej"
-        assert!(html.contains("<span class=\"nvt-col-badge\">3</span>"));
-        assert!(html.contains("+1 więcej"));
-        assert!(html.contains("#t101"));
-        assert!(html.contains("#t102"));
-        assert!(html.contains("#t103"));
-        assert!(!html.contains("#t104")); // truncated by limit=2 in Backlog
-        assert!(html.contains("#t105"));
-        assert!(html.contains("nvt-prio-accent-critical"));
-        assert!(html.contains("nvt-kanban-card"));
-        assert!(html.contains("is-done"));
     }
 }
 

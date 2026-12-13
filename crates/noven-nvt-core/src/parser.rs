@@ -419,8 +419,8 @@ fn generate_slug(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nvt_parser::lexer::Lexer;
-    use crate::nvt_parser::renderer::Renderer;
+    use crate::lexer::Lexer;
+    use crate::renderer::Renderer;
 
     #[test]
     fn test_table_parsing_with_spans() {
@@ -478,7 +478,7 @@ mod tests {
 
     #[test]
     fn test_parse_full_demo_showcase() {
-        let input = include_str!("../../../demo_showcase.nvt");
+        let input = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../demo_showcase.nvt"));
         let mut lexer = Lexer::new(input);
         let tokens = lexer.tokenize();
         let ast = Parser::parse(tokens);
