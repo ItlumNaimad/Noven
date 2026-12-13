@@ -18,6 +18,7 @@ import {
   FolderOpen,
   LayoutGrid,
 } from 'lucide-solid';
+import { NovenEditor, detectLiteFormat, type LiteFormat } from '@noven/editor';
 import { toastStore } from '../../services/toastStore';
 import '../../styles/novenlite.css';
 import '../../styles/editor.css';
@@ -30,30 +31,6 @@ interface ExternalFilePayload {
   title: string;
   extension: string;
   content: string;
-}
-
-type LiteFormat = 'nvt' | 'md' | 'txt' | 'json';
-
-function detectLiteFormat(ext?: string, rawContent?: string): LiteFormat {
-  const cleanExt = (ext || '').toLowerCase().replace(/^\./, '');
-  if (cleanExt === 'json') return 'json';
-  if (cleanExt === 'txt') return 'txt';
-  if (cleanExt === 'md' || cleanExt === 'markdown') return 'md';
-  if (cleanExt === 'nvt') return 'nvt';
-
-  const trimmed = (rawContent || '').trim();
-  if (
-    (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-    (trimmed.startsWith('[') && trimmed.endsWith(']'))
-  ) {
-    try {
-      JSON.parse(trimmed);
-      return 'json';
-    } catch {
-      // not valid JSON
-    }
-  }
-  return 'nvt';
 }
 
 function escapeHtml(raw: string): string {
@@ -777,12 +754,16 @@ export const NovenLiteModal: Component<NovenLiteModalProps> = (props) => {
                   'border-right': viewMode() === 'split' ? '1px solid rgba(255,255,255,0.08)' : 'none',
                 }}
               >
-                <textarea
-                  class="noven-lite-textarea"
+                <NovenEditor
+                  class="noven-lite-codemirror"
                   value={content()}
-                  onInput={(e) => setContent(e.currentTarget.value)}
+                  onChange={setContent}
+                  format={fileFormat()}
+                  fontSize={fontSize()}
+                  fontFamily={fontFamily()}
+                  wordWrap={true}
+                  lineNumbers={true}
                   placeholder="Pisz lub wklej treść Markdown / NovumText..."
-                  style={{ 'font-size': `${fontSize()}px` }}
                 />
               </div>
             </Show>

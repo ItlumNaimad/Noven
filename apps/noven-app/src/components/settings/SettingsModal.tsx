@@ -166,7 +166,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
     details: string;
     time: string;
   } | null>(null);
-  const [appVersion, setAppVersion] = createSignal('0.9.2');
+  const [appVersion, setAppVersion] = createSignal('0.9.4');
 
   createEffect(() => {
     if (props.isOpen) {
@@ -1491,7 +1491,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                       </div>
                       <div style="margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(99,102,241,0.08); border: 1px solid rgba(99,102,241,0.25);">
                         <strong>Narzędzia dla Agentów AI i CLI:</strong><br />
-                        • <strong>Noven MCP Server v2.1.0</strong> (49 narzędzi, 3 zasoby): <code>mcp-server/index.js</code> (instalacja: <code>node mcp-server/setup-clients.js</code>)<br />
+                        • <strong>Noven MCP Server v2.1.0</strong> (51 narzędzi, 3 zasoby): <code>mcp-server/index.js</code> (instalacja: <code>node mcp-server/setup-clients.js</code>)<br />
                         • <strong>Skill NovenText (.nvt):</strong> <code>.agents/skills/noven-text/SKILL.md</code> lub zasób MCP <code>noven://nvt-syntax</code><br />
                         • Pełny przewodnik: <code>docs/AI_AGENTS_AND_MCP.md</code>
                       </div>
