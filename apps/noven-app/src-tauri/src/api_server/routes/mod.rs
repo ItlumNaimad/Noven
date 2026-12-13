@@ -11,7 +11,7 @@ pub mod search;
 
 use axum::{
     extract::State,
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::get,
     Json, Router,
@@ -19,7 +19,30 @@ use axum::{
 use crate::api_server::middleware::require_auth;
 use crate::api_server::ws::ws_handler;
 use crate::db::connection::Database;
-use crate::events::{EventBus, NovenEvent};
+use crate::events::{EventBus, NovenEvent, Source};
+
+pub fn resolve_request_source(headers: &HeaderMap, payload_source: Option<&str>) -> Source {
+    if let Some(raw) = payload_source.map(str::trim).filter(|s| !s.is_empty()) {
+        if raw.eq_ignore_ascii_case("api") {
+            return Source::Mcp;
+        }
+        return raw.parse::<Source>().unwrap_or(Source::Mcp);
+    }
+
+    if let Some(header_val) = headers
+        .get("x-noven-source")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if header_val.eq_ignore_ascii_case("api") {
+            return Source::Mcp;
+        }
+        return header_val.parse::<Source>().unwrap_or(Source::Mcp);
+    }
+
+    Source::Mcp
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -130,4 +153,23 @@ async fn inspect_schema(
     })?;
 
     Ok(Json(schema_info))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn test_resolve_request_source_priority() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(resolve_request_source(&headers, None), Source::Mcp);
+
+        headers.insert("x-noven-source", HeaderValue::from_static("noven_ide"));
+        assert_eq!(resolve_request_source(&headers, None), Source::NovenIde);
+        assert_eq!(
+            resolve_request_source(&headers, Some("freebuff")),
+            Source::Freebuff
+        );
+    }
 }

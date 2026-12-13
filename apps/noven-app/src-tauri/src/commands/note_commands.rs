@@ -1,4 +1,6 @@
-use crate::nvt_parser::{lexer::Lexer, parser::Parser, renderer::Renderer};
+use crate::nvt_parser::{lexer::Lexer, parser::Parser};
+#[cfg(test)]
+use crate::nvt_parser::renderer::Renderer;
 use crate::db::connection::Database;
 use crate::db::models::{Note, Task};
 use crate::db::tasks;
@@ -17,7 +19,7 @@ pub fn parse_nvt_content(
     let mut lexer = Lexer::new(&normalized);
     let tokens = lexer.tokenize();
     let ast = Parser::parse(tokens);
-    let html = Renderer::render_with_db(&ast, Some(&db), project_id.as_deref());
+    let html = crate::nvt_parser::render_with_db(&ast, Some(&db), project_id.as_deref());
     Ok(resolve_relative_images_in_html(&html, file_path.as_deref()))
 }
 
@@ -1015,12 +1017,24 @@ Tekst po bloku kodu z *{niezamkniętą gwiazdką";
         assert!(lossy.starts_with("Tekst z bajtem ANSI "));
     }
 
+    fn find_repo_root() -> std::path::PathBuf {
+        let mut cur = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        loop {
+            if cur.join("mcp-server").join("index.js").exists()
+                || (cur.join("Cargo.toml").exists() && cur.join("crates").is_dir())
+            {
+                return cur.to_path_buf();
+            }
+            match cur.parent() {
+                Some(parent) => cur = parent,
+                None => return std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+            }
+        }
+    }
+
     #[test]
     fn test_resolve_startup_file_path_from_args_handles_quotes_and_repeats() {
-        let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let bug_md = manifest_dir
-            .parent()
-            .unwrap()
+        let bug_md = find_repo_root()
             .join("Lista Błędów")
             .join("Lista Błędów Noven.md");
 

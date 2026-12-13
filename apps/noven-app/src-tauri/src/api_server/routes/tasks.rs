@@ -1,15 +1,14 @@
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, post},
     Json, Router,
 };
 use serde::Deserialize;
 use crate::api_server::error::ApiError;
-use crate::api_server::routes::AppState;
+use crate::api_server::routes::{resolve_request_source, AppState};
 use crate::db::models::{Priority, Task};
-use crate::events::Source;
 use crate::services::TaskService;
 use std::collections::HashSet;
 use std::str::FromStr;
@@ -171,6 +170,7 @@ pub struct CreateTaskPayload {
 async fn create_task(
     State(state): State<AppState>,
     Path(pid): Path<String>,
+    headers: HeaderMap,
     Json(payload): Json<CreateTaskPayload>,
 ) -> Result<impl IntoResponse, ApiError> {
     // Rozwiąż column_id (jeśli podano column_name lub brak column_id)
@@ -194,12 +194,7 @@ async fn create_task(
         })?
     };
 
-    let source = payload
-        .source
-        .as_deref()
-        .unwrap_or("api")
-        .parse::<Source>()
-        .unwrap_or(Source::Mcp);
+    let source = resolve_request_source(&headers, payload.source.as_deref());
 
     let task = Task {
         id: uuid::Uuid::new_v4().to_string(),
@@ -249,6 +244,7 @@ pub struct UpdateTaskPayload {
 async fn update_task(
     State(state): State<AppState>,
     Path((pid, tid)): Path<(String, String)>,
+    headers: HeaderMap,
     Json(payload): Json<UpdateTaskPayload>,
 ) -> Result<impl IntoResponse, ApiError> {
     let mut task = TaskService::get_task(&state.db, &tid)?;
@@ -288,12 +284,7 @@ async fn update_task(
         task.assignee_id = if aid.trim().is_empty() { None } else { Some(aid) };
     }
 
-    let source = payload
-        .source
-        .as_deref()
-        .unwrap_or("api")
-        .parse::<Source>()
-        .unwrap_or(Source::Mcp);
+    let source = resolve_request_source(&headers, payload.source.as_deref());
 
     let new_col = payload.column_id.filter(|c| !c.trim().is_empty());
     let should_move = new_col.as_deref().is_some_and(|c| c != task.column_id);
@@ -319,6 +310,7 @@ pub struct MoveTaskPayload {
 async fn move_task(
     State(state): State<AppState>,
     Path((pid, tid)): Path<(String, String)>,
+    headers: HeaderMap,
     Json(payload): Json<MoveTaskPayload>,
 ) -> Result<impl IntoResponse, ApiError> {
     let target_col = if let Some(cid) = payload.target_column_id {
@@ -335,12 +327,7 @@ async fn move_task(
         return Err(ApiError::BadRequest("Wymagane target_column_id lub target_column_name".to_string()));
     };
 
-    let source = payload
-        .source
-        .as_deref()
-        .unwrap_or("api")
-        .parse::<Source>()
-        .unwrap_or(Source::Mcp);
+    let source = resolve_request_source(&headers, payload.source.as_deref());
 
     let moved = TaskService::move_task(
         &state.db,
@@ -357,41 +344,48 @@ async fn move_task(
 async fn delete_task(
     State(state): State<AppState>,
     Path((pid, tid)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
-    TaskService::delete_task(&state.db, &state.event_bus, &tid, Some(&pid), Source::Mcp)?;
+    let source = resolve_request_source(&headers, None);
+    TaskService::delete_task(&state.db, &state.event_bus, &tid, Some(&pid), source)?;
     Ok(Json(serde_json::json!({ "success": true })))
 }
 
 #[derive(Deserialize)]
 pub struct ScheduleTaskPayload {
     pub scheduled_date: Option<String>,
+    pub source: Option<String>,
 }
 
 async fn schedule_task_handler(
     State(state): State<AppState>,
     Path((pid, tid)): Path<(String, String)>,
+    headers: HeaderMap,
     Json(payload): Json<ScheduleTaskPayload>,
 ) -> Result<impl IntoResponse, ApiError> {
     let existing = TaskService::get_task(&state.db, &tid)?;
     if existing.project_id != pid {
         return Err(ApiError::NotFound("Zadanie nie należy do projektu".to_string()));
     }
+    let source = resolve_request_source(&headers, payload.source.as_deref());
     let clean_date = payload.scheduled_date.filter(|s| !s.trim().is_empty());
     let updated = crate::db::tasks::schedule_task(&state.db, &existing.id, clean_date.as_deref())?;
-    state.event_bus.publish(crate::events::DomainEvent::TaskUpdated(updated.clone()), Source::Mcp);
+    state.event_bus.publish(crate::events::DomainEvent::TaskUpdated(updated.clone()), source);
     Ok(Json(updated))
 }
 
 async fn complete_task_handler(
     State(state): State<AppState>,
     Path((pid, tid)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
     let existing = TaskService::get_task(&state.db, &tid)?;
     if existing.project_id != pid {
         return Err(ApiError::NotFound("Zadanie nie należy do projektu".to_string()));
     }
+    let source = resolve_request_source(&headers, None);
     let updated = crate::db::tasks::quick_complete_task(&state.db, &existing.id)?;
-    state.event_bus.publish(crate::events::DomainEvent::TaskUpdated(updated.clone()), Source::Mcp);
+    state.event_bus.publish(crate::events::DomainEvent::TaskUpdated(updated.clone()), source);
     Ok(Json(updated))
 }
 

@@ -33,6 +33,10 @@ pub async fn start_api_server(
         HeaderValue::from_static("https://tauri.localhost"),
         HeaderValue::from_static("http://localhost:1420"),
         HeaderValue::from_static("http://127.0.0.1:1420"),
+        HeaderValue::from_static("http://localhost:5173"),
+        HeaderValue::from_static("http://127.0.0.1:5173"),
+        HeaderValue::from_static("http://localhost:5174"),
+        HeaderValue::from_static("http://127.0.0.1:5174"),
     ];
 
     let cors = CorsLayer::new()

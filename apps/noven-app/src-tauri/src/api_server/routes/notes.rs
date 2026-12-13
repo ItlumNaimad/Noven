@@ -1,15 +1,14 @@
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use crate::api_server::error::ApiError;
-use crate::api_server::routes::AppState;
-use crate::events::Source;
-use crate::nvt_parser::{lexer::Lexer, parser::Parser, renderer::Renderer};
+use crate::api_server::routes::{resolve_request_source, AppState};
+use crate::nvt_parser::{lexer::Lexer, parser::Parser};
 use crate::services::NoteService;
 
 pub fn router() -> Router<AppState> {
@@ -119,14 +118,10 @@ pub struct CreateNotePayload {
 async fn create_note(
     State(state): State<AppState>,
     Path(pid): Path<String>,
+    headers: HeaderMap,
     Json(payload): Json<CreateNotePayload>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let source = payload
-        .source
-        .as_deref()
-        .unwrap_or("api")
-        .parse::<Source>()
-        .unwrap_or(Source::Mcp);
+    let source = resolve_request_source(&headers, payload.source.as_deref());
 
     let content = payload.content.unwrap_or_default();
     let note = NoteService::create_note(
@@ -153,14 +148,10 @@ pub struct UpdateNotePayload {
 async fn update_note(
     State(state): State<AppState>,
     Path((_pid, nid)): Path<(String, String)>,
+    headers: HeaderMap,
     Json(payload): Json<UpdateNotePayload>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let source = payload
-        .source
-        .as_deref()
-        .unwrap_or("api")
-        .parse::<Source>()
-        .unwrap_or(Source::Mcp);
+    let source = resolve_request_source(&headers, payload.source.as_deref());
 
     let updated = NoteService::update_note(
         &state.db,
@@ -413,6 +404,7 @@ fn apply_note_patch(existing_content: &str, payload: &PatchNotePayload) -> Resul
 async fn patch_note(
     State(state): State<AppState>,
     Path((pid, nid)): Path<(String, String)>,
+    headers: HeaderMap,
     Json(payload): Json<PatchNotePayload>,
 ) -> Result<impl IntoResponse, ApiError> {
     let existing = NoteService::get_note(&state.db, &nid)?;
@@ -436,12 +428,7 @@ async fn patch_note(
 
     let new_content = apply_note_patch(&existing.content, &payload)?;
 
-    let source = payload
-        .source
-        .as_deref()
-        .unwrap_or("api")
-        .parse::<Source>()
-        .unwrap_or(Source::Mcp);
+    let source = resolve_request_source(&headers, payload.source.as_deref());
 
     let updated = NoteService::update_note(
         &state.db,
@@ -459,8 +446,10 @@ async fn patch_note(
 async fn delete_note(
     State(state): State<AppState>,
     Path((_pid, nid)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
-    NoteService::delete_note(&state.db, &state.event_bus, &nid, Source::Mcp)?;
+    let source = resolve_request_source(&headers, None);
+    NoteService::delete_note(&state.db, &state.event_bus, &nid, source)?;
     Ok(Json(serde_json::json!({ "success": true })))
 }
 
@@ -478,7 +467,7 @@ async fn parse_nvt(
     let mut lexer = Lexer::new(&payload.content);
     let tokens = lexer.tokenize();
     let ast = Parser::parse(tokens);
-    let html = Renderer::render_with_db(&ast, Some(&state.db), payload.project_id.as_deref());
+    let html = crate::nvt_parser::render_with_db(&ast, Some(&state.db), payload.project_id.as_deref());
 
     Ok(Json(serde_json::json!({
         "html": html,

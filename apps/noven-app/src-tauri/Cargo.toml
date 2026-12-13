@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.9.2"
+version = "0.9.4"
 description = "Noven - Personal Knowledge & Project Workspace (Open Beta)"
 authors = ["Damian (ItlumNaimad)"]
 license = "LicenseRef-Noven-NonCommercial-1.0"
@@ -18,23 +18,25 @@ crate-type = ["rlib"]
 tauri-build = { version = "2.6.3", features = [] }
 
 [dependencies]
-serde_json = "1.0"
-serde = { version = "1.0", features = ["derive"] }
-log = "0.4"
+noven-core = { path = "../../../crates/noven-core" }
+noven-nvt-core = { path = "../../../crates/noven-nvt-core" }
+serde_json = { workspace = true }
+serde = { workspace = true }
+log = { workspace = true }
 tauri = { version = "2.11.3", features = ["tray-icon", "image-ico", "image-png"] }
 tauri-plugin-log = "2"
 tauri-plugin-shell = "2"
 tauri-plugin-global-shortcut = "2"
-rusqlite = { version = "0.31", features = ["bundled"] }
-uuid = { version = "1", features = ["v4", "serde"] }
-chrono = { version = "0.4", features = ["serde"] }
-dirs = "5"
-tokio = { version = "1", features = ["full"] }
+rusqlite = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+dirs = { workspace = true }
+tokio = { workspace = true }
 md5 = "0.8.1"
-axum = { version = "0.7", features = ["ws"] }
-tower-http = { version = "0.5", features = ["cors"] }
-reqwest = { version = "0.12", features = ["json"] }
+axum = { workspace = true }
+tower-http = { workspace = true }
+reqwest = { workspace = true }
 rfd = "0.15"
 pdf-extract = "0.12.1"
-thiserror = "2.0.21"
+thiserror = { workspace = true }
 base64 = "0.22"

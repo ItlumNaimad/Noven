@@ -1,15 +1,14 @@
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, post},
     Json, Router,
 };
 use serde::Deserialize;
 use crate::api_server::error::ApiError;
-use crate::api_server::routes::AppState;
+use crate::api_server::routes::{resolve_request_source, AppState};
 use crate::db::models::Sprint;
-use crate::events::Source;
 use crate::services::SprintService;
 
 pub fn router() -> Router<AppState> {
@@ -46,13 +45,16 @@ pub struct CreateSprintPayload {
     pub goal: Option<String>,
     pub start_date: String,
     pub end_date: String,
+    pub source: Option<String>,
 }
 
 async fn create_sprint(
     State(state): State<AppState>,
     Path(pid): Path<String>,
+    headers: HeaderMap,
     Json(payload): Json<CreateSprintPayload>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let source = resolve_request_source(&headers, payload.source.as_deref());
     let sprint = Sprint {
         id: uuid::Uuid::new_v4().to_string(),
         project_id: pid,
@@ -66,30 +68,38 @@ async fn create_sprint(
         created_at: String::new(),
     };
 
-    let created = SprintService::create_sprint(&state.db, &state.event_bus, sprint, Source::Mcp)?;
+    let created = SprintService::create_sprint(&state.db, &state.event_bus, sprint, source)?;
     Ok((StatusCode::CREATED, Json(created)))
 }
 
 async fn start_sprint(
     State(state): State<AppState>,
     Path((pid, sid)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
-    SprintService::start_sprint(&state.db, &state.event_bus, &sid, &pid, Source::Mcp)?;
+    let source = resolve_request_source(&headers, None);
+    SprintService::start_sprint(&state.db, &state.event_bus, &sid, &pid, source)?;
     Ok(Json(serde_json::json!({ "success": true })))
 }
 
 #[derive(Deserialize)]
 pub struct EndSprintPayload {
     pub velocity: Option<f64>,
+    pub source: Option<String>,
 }
 
 async fn end_sprint(
     State(state): State<AppState>,
     Path((pid, sid)): Path<(String, String)>,
+    headers: HeaderMap,
     payload: Option<Json<EndSprintPayload>>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let velocity = payload.and_then(|p| p.0.velocity);
-    SprintService::end_sprint(&state.db, &state.event_bus, &sid, &pid, velocity, Source::Mcp)?;
+    let (velocity, payload_source) = match payload {
+        Some(Json(p)) => (p.velocity, p.source),
+        None => (None, None),
+    };
+    let source = resolve_request_source(&headers, payload_source.as_deref());
+    SprintService::end_sprint(&state.db, &state.event_bus, &sid, &pid, velocity, source)?;
     Ok(Json(serde_json::json!({ "success": true })))
 }
 

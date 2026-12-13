@@ -1,37 +1,7 @@
+pub use noven_core::paths::get_noven_dirs;
 use std::fs;
-use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
-
-pub fn get_noven_dirs() -> Vec<PathBuf> {
-    let mut dirs_list = Vec::new();
-
-    // 1. Zmienna środowiskowa NOVEN_HOME
-    if let Ok(nh) = std::env::var("NOVEN_HOME") {
-        let p = PathBuf::from(nh);
-        if !dirs_list.contains(&p) {
-            dirs_list.push(p);
-        }
-    }
-
-    // 2. ~/.noven (Unix / Git Bash / WSL / standard AGENTS.md)
-    if let Some(home) = dirs::home_dir() {
-        let p = home.join(".noven");
-        if !dirs_list.contains(&p) {
-            dirs_list.push(p);
-        }
-    }
-
-    // 3. %APPDATA%/noven (Windows Standard)
-    if let Some(data) = dirs::data_dir() {
-        let p = data.join("noven");
-        if !dirs_list.contains(&p) {
-            dirs_list.push(p);
-        }
-    }
-
-    dirs_list
-}
 
 pub fn get_or_create_api_token() -> String {
     let dirs = get_noven_dirs();

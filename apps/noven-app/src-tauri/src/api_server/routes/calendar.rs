@@ -1,16 +1,16 @@
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, post},
     Json, Router,
 };
 use serde::Deserialize;
 use crate::api_server::error::ApiError;
-use crate::api_server::routes::AppState;
+use crate::api_server::routes::{resolve_request_source, AppState};
 use crate::db::calendar;
 use crate::db::models::CalendarEvent;
-use crate::events::{DomainEvent, Source};
+use crate::events::DomainEvent;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -104,6 +104,7 @@ fn default_color_for_type(t: &str) -> &'static str {
 
 async fn create_event(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<CreateEventPayload>,
 ) -> Result<impl IntoResponse, ApiError> {
     if payload.title.trim().is_empty() {
@@ -138,12 +139,7 @@ async fn create_event(
     };
 
     let created = calendar::create_calendar_event(&state.db, ev)?;
-    let source: Source = payload
-        .source
-        .as_deref()
-        .unwrap_or("mcp")
-        .parse()
-        .unwrap_or(Source::Mcp);
+    let source = resolve_request_source(&headers, payload.source.as_deref());
     state
         .event_bus
         .publish(DomainEvent::CalendarCreated(created.clone()), source);
@@ -167,6 +163,7 @@ pub struct UpdateEventPayload {
 async fn update_event(
     State(state): State<AppState>,
     Path(eid): Path<String>,
+    headers: HeaderMap,
     Json(payload): Json<UpdateEventPayload>,
 ) -> Result<impl IntoResponse, ApiError> {
     let mut existing = calendar::get_calendar_event(&state.db, &eid)?
@@ -209,12 +206,7 @@ async fn update_event(
     let updated = calendar::get_calendar_event(&state.db, &id)?
         .ok_or_else(|| ApiError::Internal("Nie udało się odczytać zaktualizowanego wydarzenia".to_string()))?;
 
-    let source: Source = payload
-        .source
-        .as_deref()
-        .unwrap_or("mcp")
-        .parse()
-        .unwrap_or(Source::Mcp);
+    let source = resolve_request_source(&headers, payload.source.as_deref());
     state
         .event_bus
         .publish(DomainEvent::CalendarUpdated(updated.clone()), source);
@@ -224,17 +216,19 @@ async fn update_event(
 async fn delete_event(
     State(state): State<AppState>,
     Path(eid): Path<String>,
+    headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
     let existing = calendar::get_calendar_event(&state.db, &eid)?
         .ok_or_else(|| ApiError::NotFound(format!("Nie znaleziono wydarzenia: {}", eid)))?;
 
+    let source = resolve_request_source(&headers, None);
     calendar::delete_calendar_event(&state.db, &existing.id)?;
     state.event_bus.publish(
         DomainEvent::CalendarDeleted {
             id: existing.id.clone(),
             short_id: existing.short_id.clone(),
         },
-        Source::Mcp,
+        source,
     );
     Ok(Json(serde_json::json!({ "success": true, "id": existing.id })))
 }
@@ -248,6 +242,7 @@ pub struct ImportIcsPayload {
 
 async fn import_ics_handler(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<ImportIcsPayload>,
 ) -> Result<impl IntoResponse, ApiError> {
     let count = calendar::import_ics_events(
@@ -255,12 +250,7 @@ async fn import_ics_handler(
         &payload.ics_content,
         payload.project_id.as_deref().filter(|s| !s.trim().is_empty()),
     )?;
-    let source: Source = payload
-        .source
-        .as_deref()
-        .unwrap_or("mcp")
-        .parse()
-        .unwrap_or(Source::Mcp);
+    let source = resolve_request_source(&headers, payload.source.as_deref());
     state.event_bus.publish(
         DomainEvent::CalendarImported {
             imported_count: count,
@@ -462,14 +452,27 @@ mod tests {
         assert!(html.contains("Warsztaty 4-dniowe"));
     }
 
+    fn find_repo_root() -> std::path::PathBuf {
+        let mut cur = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        loop {
+            if cur.join("mcp-server").join("index.js").exists()
+                || (cur.join("Cargo.toml").exists() && cur.join("crates").is_dir())
+            {
+                return cur.to_path_buf();
+            }
+            match cur.parent() {
+                Some(parent) => cur = parent,
+                None => return std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+            }
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_mcp_server_stdio_end_to_end() {
         use std::io::Write;
         use std::process::{Command, Stdio};
 
-        let mcp_script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
+        let mcp_script = find_repo_root()
             .join("mcp-server")
             .join("index.js");
         if !mcp_script.exists() {

@@ -1,63 +1,11 @@
 use serde::{Deserialize, Serialize};
-use std::fmt;
-use std::str::FromStr;
 use std::sync::{Arc, RwLock};
 use tauri::Emitter;
 use tokio::sync::broadcast;
 
 pub use crate::api_server::ws::NovenEvent;
 use crate::db::models::{CalendarEvent, Note, Project, Sprint, Task};
-
-/// Identyfikacja źródła pochodzenia zmiany w systemie zgodnie ze specyfikacją AGENTS.md (P4)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Source {
-    Ui,
-    Freebuff,
-    Kimi,
-    Antigravity,
-    Qodex,
-    Novus,
-    NvtEditor,
-    Mcp,
-    System,
-}
-
-impl fmt::Display for Source {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let s = match self {
-            Source::Ui => "ui",
-            Source::Freebuff => "freebuff",
-            Source::Kimi => "kimi",
-            Source::Antigravity => "antigravity",
-            Source::Qodex => "qodex",
-            Source::Novus => "novus",
-            Source::NvtEditor => "nvt_editor",
-            Source::Mcp => "mcp",
-            Source::System => "system",
-        };
-        write!(f, "{}", s)
-    }
-}
-
-impl FromStr for Source {
-    type Err = std::convert::Infallible;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let lower = s.trim().to_ascii_lowercase();
-        Ok(match lower.as_str() {
-            "ui" => Source::Ui,
-            "freebuff" => Source::Freebuff,
-            "kimi" => Source::Kimi,
-            "antigravity" => Source::Antigravity,
-            "qodex" => Source::Qodex,
-            "novus" => Source::Novus,
-            "nvt_editor" | "nvt" => Source::NvtEditor,
-            "mcp" => Source::Mcp,
-            _ => Source::System,
-        })
-    }
-}
+pub use noven_core::source::Source;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskMovedPayload {

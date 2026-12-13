@@ -5,7 +5,17 @@ use app_lib::db::connection::Database;
 use app_lib::events::EventBus;
 use tauri::Manager;
 
+pub fn should_start_minimized<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter().any(|arg| arg.as_ref().trim() == "--minimized")
+}
+
 fn main() {
+    let start_minimized = should_start_minimized(std::env::args().skip(1));
+
     let db = Database::new().unwrap_or_else(|e| {
         eprintln!(
             "Ostrzeżenie: Nie udało się otworzyć bazy dyskowej ({}), przełączanie na bazę in-memory dla trybu standalone",
@@ -34,14 +44,18 @@ fn main() {
 
             app_lib::sync::watcher::start_vault_watcher(app.handle().clone(), watcher_db);
 
-            // Upewnij się, że okno główne jest widoczne, przywrócone i na wierzchu
+            // Upewnij się, że okno główne jest widoczne lub ukryte przy --minimized
             if let Some(win) = app.get_webview_window("main") {
                 if let Ok(Some(ext_file)) = app_lib::commands::note_commands::get_startup_external_file() {
                     let _ = win.set_title(&format!("Noven Lite — {}", ext_file.file_name));
                 }
-                let _ = win.show();
-                let _ = win.unminimize();
-                let _ = win.set_focus();
+                if start_minimized {
+                    let _ = win.hide();
+                } else {
+                    let _ = win.show();
+                    let _ = win.unminimize();
+                    let _ = win.set_focus();
+                }
             }
 
             Ok(())
@@ -54,4 +68,16 @@ fn main() {
         .invoke_handler(app_lib::commands::get_handlers())
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_should_start_minimized_flag() {
+        assert!(!should_start_minimized(["--flag", "note.nvt"]));
+        assert!(should_start_minimized(["--minimized"]));
+        assert!(should_start_minimized(["--foo", "--minimized", "bar"]));
+    }
 }

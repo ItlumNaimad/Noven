@@ -3,19 +3,6 @@ use super::models::{Task, Priority};
 use rusqlite::params;
 use std::str::FromStr;
 
-impl FromStr for Priority {
-    type Err = ();
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "low" => Ok(Priority::Low),
-            "medium" => Ok(Priority::Medium),
-            "high" => Ok(Priority::High),
-            "critical" => Ok(Priority::Critical),
-            _ => Ok(Priority::None),
-        }
-    }
-}
-
 pub fn create_task_tx(conn: &rusqlite::Connection, mut task: Task) -> Result<Task, rusqlite::Error> {
     if task.id.is_empty() {
         task.id = crate::utils::id::generate_uuid();

@@ -1,15 +1,14 @@
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::get,
     Json, Router,
 };
 use serde::Deserialize;
 use crate::api_server::error::ApiError;
-use crate::api_server::routes::AppState;
+use crate::api_server::routes::{resolve_request_source, AppState};
 use crate::db::models::Project;
-use crate::events::Source;
 use crate::services::ProjectService;
 
 pub fn router() -> Router<AppState> {
@@ -44,12 +43,15 @@ pub struct CreateProjectPayload {
     pub has_sprints: Option<bool>,
     pub project_dir: Option<String>,
     pub target_date: Option<String>,
+    pub source: Option<String>,
 }
 
 async fn create_project(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<CreateProjectPayload>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let source = resolve_request_source(&headers, payload.source.as_deref());
     let project = Project {
         id: uuid::Uuid::new_v4().to_string(),
         name: payload.name,
@@ -68,7 +70,7 @@ async fn create_project(
         target_date: payload.target_date.filter(|s| !s.trim().is_empty()),
     };
 
-    let created = ProjectService::create_project(&state.db, &state.event_bus, project, Source::Mcp)?;
+    let created = ProjectService::create_project(&state.db, &state.event_bus, project, source)?;
     crate::db::columns::create_default_columns(&state.db, &created.id)?;
     Ok((StatusCode::CREATED, Json(created)))
 }
@@ -81,13 +83,16 @@ pub struct UpdateProjectPayload {
     pub has_sprints: Option<bool>,
     pub project_dir: Option<String>,
     pub target_date: Option<String>,
+    pub source: Option<String>,
 }
 
 async fn update_project(
     State(state): State<AppState>,
     Path(pid): Path<String>,
+    headers: HeaderMap,
     Json(payload): Json<UpdateProjectPayload>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let source = resolve_request_source(&headers, payload.source.as_deref());
     let mut project = ProjectService::get_project(&state.db, &pid)?;
     if let Some(n) = payload.name {
         project.name = n;
@@ -108,27 +113,30 @@ async fn update_project(
         project.target_date = if td.trim().is_empty() { None } else { Some(td) };
     }
 
-    let updated = ProjectService::update_project(&state.db, &state.event_bus, project, Source::Mcp)?;
+    let updated = ProjectService::update_project(&state.db, &state.event_bus, project, source)?;
     Ok(Json(updated))
 }
 
 #[derive(Deserialize)]
 pub struct SetTargetDatePayload {
     pub target_date: Option<String>,
+    pub source: Option<String>,
 }
 
 async fn set_target_date(
     State(state): State<AppState>,
     Path(pid): Path<String>,
+    headers: HeaderMap,
     Json(payload): Json<SetTargetDatePayload>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let source = resolve_request_source(&headers, payload.source.as_deref());
     let clean = payload.target_date.filter(|s| !s.trim().is_empty());
     crate::db::projects::set_project_target_date(&state.db, &pid, clean.as_deref())?;
     let updated = ProjectService::get_project(&state.db, &pid)?;
     state.emit_event(crate::events::NovenEvent::new(
         "project.updated",
         serde_json::to_value(&updated).unwrap_or_default(),
-        "mcp",
+        &source.to_string(),
     ));
     Ok(Json(updated))
 }
@@ -136,8 +144,10 @@ async fn set_target_date(
 async fn delete_project(
     State(state): State<AppState>,
     Path(pid): Path<String>,
+    headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
-    ProjectService::delete_project(&state.db, &state.event_bus, &pid, Source::Mcp)?;
+    let source = resolve_request_source(&headers, None);
+    ProjectService::delete_project(&state.db, &state.event_bus, &pid, source)?;
     Ok(Json(serde_json::json!({ "success": true })))
 }
 
