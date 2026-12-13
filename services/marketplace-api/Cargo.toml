@@ -1,0 +1,20 @@
+[package]
+name = "noven-marketplace-api"
+version = "0.1.0"
+description = "Noven Marketplace REST API service for .nvpkg and .nvtheme packages"
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+axum = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+reqwest = { workspace = true }
