@@ -40,16 +40,16 @@ Nazwy gałęzi muszą używać prefiksu odpowiadającego głównej kategorii zmi
 
 | Prefiks gałęzi | Zakres zmian | Przykładowe nazwy |
 | :--- | :--- | :--- |
-| **`ui/`** | Komponenty SolidJS, CSS, układ widoków, dostępność, responsywność, UX modali | `ui/cockpit-timetable-polish`, `ui/novenlite-toolbar-layout` |
-| **`backend/`** | Rust (`src-tauri/src/`), komendy Tauri, SQLite/migracje, serwer Axum, Novus AI | `backend/sqlite-wal-locking`, `backend/novus-prompt-tuning` |
-| **`nvt/`** | Lexer, parser AST, renderer HTML, tabele i live bindings NovumText | `nvt/inline-paragraph-coalescing`, `nvt/font-base-directive` |
+| **`ui/`** | Komponenty SolidJS (`apps/*/src/`, `packages/*`), CSS, układ widoków, dostępność | `ui/cockpit-timetable-polish`, `ui/novenlite-toolbar-layout` |
+| **`backend/`** | Rust (`apps/*/src-tauri/`, `crates/noven-core/`, `services/*`), SQLite, Axum, Novus AI | `backend/sqlite-wal-locking`, `backend/novus-prompt-tuning` |
+| **`nvt/`** | Lexer, parser AST, renderer HTML, tabele i live bindings (`crates/noven-nvt-core/`) | `nvt/inline-paragraph-coalescing`, `nvt/font-base-directive` |
 | **`sync/`** | Synchronizacja Vault, File Watcher, GitHub Issues & Projects v2, import `.ics` | `sync/github-projects-v2-pull`, `sync/vault-debounce` |
 | **`mcp/`** | Lokalny serwer MCP (`mcp-server/`), narzędzia JSON-RPC, zasoby MCP | `mcp/calendar-events-tools`, `mcp/nvt-syntax-resource` |
 | **`ci/`** | Workflow GitHub Actions (`.github/`), skrypty weryfikacji (`scripts/`), hooki Git | `ci/clippy-strict-gate`, `ci/release-sha256-notes` |
 | **`docs/`** | `README.md`, specyfikacje, poradniki, `CHANGELOG.md`, screenshoty w `docs/screenshots/` | `docs/github-integration-guide`, `docs/beta-screenshots-update` |
 | **`fix/`** | Szybkie hotfixy punktowe wykraczające poza aktywną gałąź tematyczną | `fix/nvt-checkbox-empty-bullet`, `fix/wix-license-encoding` |
 
-> **Reguła izolacji:** Jeśli podczas pracy nad gałęzią `ui/...` odkryjesz niezależny błąd w `nvt_parser`, nie mieszaj go w jednym wielkim worku z PR-em UI — albo wyizoluj go w osobnym atomowym commicie z wyraźnym zakresem, albo otwórz osobną gałąź `fix/nvt-...`.
+> **Reguła izolacji:** Jeśli podczas pracy nad gałęzią `ui/...` odkryjesz niezależny błąd w `crates/noven-nvt-core`, nie mieszaj go w jednym wielkim worku z PR-em UI — albo wyizoluj go w osobnym atomowym commicie z wyraźnym zakresem, albo otwórz osobną gałąź `fix/nvt-...`.
 
 ---
 
@@ -97,13 +97,13 @@ npm run push
 ./scripts/verify-and-push.ps1
 ```
 Skrypt uruchamia po kolei:
-1. Walidację gałęzi i ostrzeżenia przy zbyt dużych ("chaotycznych") commitach,
-2. TypeScript typecheck (`npx tsc -p tsconfig.app.json --noEmit`),
-3. Testy frontendu (`npm test` — Vitest),
-4. Produkcyjny build Vite (`npm run build`),
-5. Walidację serwera MCP (`node mcp-server/test-mcp.js`),
-6. Rust Clippy w trybie rygorystycznym (`cargo clippy --all-targets -- -D warnings`),
-7. Testy backendu (`cargo test --lib`).
+0. Kontrolę granic domenowych monorepo i aktywnych locków (`node scripts/boundary-check.mjs`) oraz walidację gałęzi/commitów,
+1. TypeScript typecheck dla wszystkich workspace'ów (`npm run typecheck`),
+2. Testy frontendu (`npm test`) oraz testy strażnika granic (`node scripts/boundary-check.test.mjs`),
+3. Produkcyjny build workspace'ów (`npm run build`),
+4. Walidację serwera MCP (`node mcp-server/test-mcp.js` — 51 narzędzi i Lock Guard),
+5. Rust Workspace Clippy w trybie rygorystycznym (`cargo clippy --workspace --all-targets -- -D warnings`),
+6. Testy backendu całego workspace'u (`cargo test --workspace --lib`).
 
 Jeśli którykolwiek krok zawiedzie — **push zostaje zablokowany**. Po przejściu całości commity lecą automatycznie na `origin/<branch>`.
 

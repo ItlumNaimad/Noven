@@ -25,7 +25,7 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        resource: { type: 'string', description: 'Ścieżka zasobu/pliku np. src-tauri/src/db/' },
+        resource: { type: 'string', description: 'Ścieżka zasobu/pliku np. apps/noven-app/src-tauri/src/db/' },
         locked_by: { type: 'string', description: 'Nazwa agenta np. antigravity, freebuff, kimi, mcp' },
         ttl_seconds: { type: 'number', description: 'Czas wygaśnięcia blokady w sekundach (domyślnie 7200)' },
         force: { type: 'boolean', description: 'Wymuś przejęcie istniejącej blokady' },
@@ -124,13 +124,35 @@ export const TOOLS = [
   },
   {
     name: 'noven_list_tasks',
-    description: 'Zwraca listę zadań na tablicy Kanban dla wskazanego projektu (opcjonalnie filtrując po kolumnie lub sprincie).',
+    description: 'Zwraca listę zadań na tablicy Kanban dla wskazanego projektu z opcjonalnym filtrowaniem po kolumnie, sprincie, priorytecie, statusie (open/done), przeterminowaniu (overdue), frazie (search) lub osobie przypisanej (assignee_id).',
     inputSchema: {
       type: 'object',
       properties: {
         project_id: { type: 'string', description: 'ID projektu' },
         column_id: { type: 'string', description: 'Opcjonalny filtr po ID kolumny' },
         sprint_id: { type: 'string', description: 'Opcjonalny filtr po ID sprintu' },
+        priority: {
+          type: 'string',
+          enum: ['none', 'low', 'medium', 'high', 'critical'],
+          description: 'Opcjonalny filtr po priorytecie zadania',
+        },
+        status: {
+          type: 'string',
+          enum: ['open', 'done'],
+          description: 'Opcjonalny filtr po statusie ukończenia ("open" lub "done")',
+        },
+        overdue: {
+          type: 'boolean',
+          description: 'Gdy true, zwraca tylko otwarte zadania po terminie (due_date < dziś)',
+        },
+        search: {
+          type: 'string',
+          description: 'Opcjonalna fraza wyszukiwania (bez rozróżniania wielkości liter) w tytule, opisie i short_id',
+        },
+        assignee_id: {
+          type: 'string',
+          description: 'Opcjonalny filtr po ID przypisanej osoby (lub "unassigned")',
+        },
       },
       required: ['project_id'],
     },
@@ -477,14 +499,39 @@ export const TOOLS = [
     },
   },
 
+  {
+    name: 'noven_search',
+    description: 'Zunifikowane wyszukiwanie pełnotekstowe (bez rozróżniania wielkości liter) po zadaniach (tytuł, opis, short_id), notatkach (tytuł, treść ze snippetem) oraz wydarzeniach kalendarza (tytuł, opis, lokalizacja).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        q: { type: 'string', description: 'Szukana fraza' },
+        project_id: { type: 'string', description: 'Opcjonalne ID projektu zawężające wyszukiwanie' },
+        types: {
+          type: 'string',
+          description: 'Opcjonalna lista typów oddzielona przecinkami: tasks,notes,events (domyślnie wszystkie)',
+        },
+        limit: {
+          type: 'number',
+          description: 'Maksymalna liczba wyników (domyślnie 20, max 100)',
+        },
+      },
+      required: ['q'],
+    },
+  },
+
   // --- NOTES & KNOWLEDGE BASE (.NVT) ---
   {
     name: 'noven_list_notes',
-    description: 'Zwraca listę dokumentów i notatek w formacie NovumText (.nvt) w projekcie.',
+    description: 'Zwraca listę dokumentów i notatek w formacie NovumText (.nvt) w projekcie. Domyślnie zwraca metadane i krótki excerpt (~200 znaków) bez pełnej treści, aby oszczędzać tokeny; użyj include_content: true dla pełnej treści.',
     inputSchema: {
       type: 'object',
       properties: {
         project_id: { type: 'string', description: 'ID projektu' },
+        include_content: {
+          type: 'boolean',
+          description: 'Czy zwrócić pełną treść notatek (domyślnie false — zwraca metadane i excerpt)',
+        },
       },
       required: ['project_id'],
     },
@@ -528,6 +575,52 @@ export const TOOLS = [
         folder: { type: 'string', description: 'Nowy folder' },
       },
       required: ['project_id', 'note_id'],
+    },
+  },
+  {
+    name: 'noven_patch_note',
+    description: 'Przyrostowo edytuje dokument NovumText (.nvt) bez wysyłania całej treści: dopisywanie (append, prepend), wstawianie pod nagłówkiem lub kotwicą @id{slug} (insert_under_heading) oraz zamiana fragmentu (replace). Obsługuje expected_content_hash (409 Conflict przy konflikcie).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'ID projektu' },
+        note_id: { type: 'string', description: 'ID notatki' },
+        mode: {
+          type: 'string',
+          enum: ['append', 'prepend', 'insert_under_heading', 'replace'],
+          description: 'Tryb edycji przyrostowej',
+        },
+        content: {
+          type: 'string',
+          description: 'Tekst do wstawienia (dla trybów append, prepend, insert_under_heading)',
+        },
+        heading: {
+          type: 'string',
+          description: 'Tekst nagłówka lub kotwica @id{slug} (wymagane dla insert_under_heading)',
+        },
+        position: {
+          type: 'string',
+          enum: ['end', 'start'],
+          description: 'Pozycja pod nagłówkiem: koniec sekcji ("end", domyślnie) lub zaraz pod nagłówkiem ("start")',
+        },
+        target: {
+          type: 'string',
+          description: 'Dokładny fragment tekstu do zamiany (wymagane dla replace)',
+        },
+        replacement: {
+          type: 'string',
+          description: 'Tekst zastępujący target (wymagane dla replace)',
+        },
+        replace_all: {
+          type: 'boolean',
+          description: 'Dla replace: czy zamienić wszystkie wystąpienia (domyślnie false)',
+        },
+        expected_content_hash: {
+          type: 'string',
+          description: 'Opcjonalny hash MD5 treści do wykrywania konfliktów (409 Conflict)',
+        },
+      },
+      required: ['project_id', 'note_id', 'mode'],
     },
   },
   {

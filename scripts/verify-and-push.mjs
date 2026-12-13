@@ -1,11 +1,16 @@
 #!/usr/bin/env node
 
 /**
- * Noven Quality Gate & Auto-Push Runner
+ * Noven Monorepo Quality Gate & Auto-Push Runner
  *
- * Uruchamia pełen pakiet weryfikacji (TypeScript, Vitest, Vite, MCP, Rust Clippy, Cargo tests),
- * sprawdza higienę gałęzi/commitów i — przy --push oraz 100% sukcesie — automatycznie pushuje
- * zweryfikowane commity na zdalny branch origin.
+ * Uruchamia pełen pakiet weryfikacji monorepo:
+ * 0/7 Boundary & lock check (scripts/boundary-check.mjs)
+ * 1/7 Workspace TypeScript typecheck (npm run typecheck)
+ * 2/7 Workspace Tests + Boundary Test Suite (npm test + boundary-check.test.mjs)
+ * 3/7 Workspace Production Build (npm run build)
+ * 4/7 MCP Server stdio JSON-RPC & Lock Guard validation (mcp-server/test-mcp.js)
+ * 5/7 Rust Workspace Clippy strict mode (cargo clippy --workspace --all-targets -- -D warnings)
+ * 6/7 Rust Workspace Library Tests (cargo test --workspace --lib)
  */
 
 import { spawnSync } from 'node:child_process';
@@ -13,20 +18,39 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 
-const args = new Set(process.argv.slice(2));
+const rawArgs = process.argv.slice(2);
+const args = new Set(rawArgs);
 const SHOULD_PUSH = args.has('--push');
 const HOOK_MODE = args.has('--hook');
 const ALLOW_MAIN = args.has('--allow-main');
 const REQUIRE_CLEAN = args.has('--require-clean');
 const CHECK_FMT = args.has('--fmt');
+const ALLOW_MULTI_DOMAIN = args.has('--allow-multi-domain');
+const ENFORCE_SINGLE_DOMAIN = args.has('--enforce-single-domain');
+const IGNORE_LOCKS = args.has('--ignore-locks');
+
+function readFlagValue(flagName) {
+  const eqPrefix = `${flagName}=`;
+  for (let i = 0; i < rawArgs.length; i++) {
+    if (rawArgs[i] === flagName && rawArgs[i + 1] !== undefined) {
+      return rawArgs[i + 1];
+    }
+    if (rawArgs[i].startsWith(eqPrefix)) {
+      return rawArgs[i].slice(eqPrefix.length);
+    }
+  }
+  return '';
+}
+
+const AGENT_ARG = readFlagValue('--agent');
+const SCOPE_ARG = readFlagValue('--scope');
 
 const ROOT_DIR = process.cwd();
-const RUST_DIR = path.join(ROOT_DIR, 'src-tauri');
 
 const ALLOWED_BRANCH_REGEX =
-  /^(main|(ui|backend|nvt|sync|mcp|ci|docs|feat|fix|refactor|test|release)\/[a-z0-9._-]+)$/;
+  /^(main|((antigravity|freebuff|kimi|qodex)\/)?(ui|backend|nvt|sync|mcp|ci|docs|feat|fix|refactor|test|release)\/[a-z0-9._-]+)$/;
 const CONVENTIONAL_COMMIT_REGEX =
-  /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9_,-]+\))?!?: .+/;
+  /^(\[(antigravity|freebuff|kimi|qodex)\]\s+(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert):\s+.+|(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9_,-]+\))?!?: .+)/;
 
 function runSpawn(cmd, cmdArgs, options) {
   const isWin = process.platform === 'win32';
@@ -96,15 +120,18 @@ function checkGitBranchAndCommits() {
 
   if (!ALLOWED_BRANCH_REGEX.test(branch)) {
     console.warn(
-      `⚠ Nazwa gałęzi '${branch}' nie pasuje do konwencji kategorii (np. ui/<opis>, backend/<opis>, nvt/<opis>, sync/<opis>, mcp/<opis>, ci/<opis>, docs/<opis>).`
+      `⚠ Nazwa gałęzi '${branch}' nie pasuje do konwencji kategorii ani konwencji agenta (np. ui/<opis>, backend/<opis>, nvt/<opis>, freebuff/feat/<opis>, kimi/fix/<opis>).`
     );
   }
 
   const pushesMain = hookRefs.includes('refs/heads/main') || (!HOOK_MODE && branch === 'main');
-  const blockedOnMainHook = HOOK_MODE && !isTagOnlyHookPush && (hookRefs.length === 0 ? branch === 'main' : hookRefs.includes('refs/heads/main'));
+  const blockedOnMainHook =
+    HOOK_MODE &&
+    !isTagOnlyHookPush &&
+    (hookRefs.length === 0 ? branch === 'main' : hookRefs.includes('refs/heads/main'));
   if ((SHOULD_PUSH || HOOK_MODE) && (pushesMain || blockedOnMainHook) && !ALLOW_MAIN) {
     console.error(
-      '✖ Bezpośredni push na gałąź `main` jest zablokowany przez workflow. Użyj gałęzi kategorii (np. ui/..., backend/..., nvt/...) lub flagi --allow-main wyłącznie świadomie.'
+      '✖ Bezpośredni push na gałąź `main` jest zablokowany przez workflow. Użyj gałęzi kategorii/agenta (np. ui/..., backend/..., antigravity/feat/...) lub flagi --allow-main wyłącznie świadomie.'
     );
     process.exit(1);
   }
@@ -112,7 +139,9 @@ function checkGitBranchAndCommits() {
   const dirty = runCapture('git', ['status', '--porcelain']);
   if (dirty.stdout.length > 0) {
     if (REQUIRE_CLEAN) {
-      console.error('✖ Drzewo robocze zawiera niezacommitowane zmiany (--require-clean). Zrób atomowe commity przed pushem.');
+      console.error(
+        '✖ Drzewo robocze zawiera niezacommitowane zmiany (--require-clean). Zrób atomowe commity przed pushem.'
+      );
       process.exit(1);
     }
     console.warn(
@@ -120,7 +149,6 @@ function checkGitBranchAndCommits() {
     );
   }
 
-  // Inspekcja unikalnych commitów względem origin/main (lub origin/<branch>)
   const baseRefCheck = runCapture('git', ['rev-parse', '--verify', 'origin/main']);
   const range = baseRefCheck.status === 0 ? 'origin/main..HEAD' : 'HEAD~5..HEAD';
   const commitsRes = runCapture('git', ['log', range, '--pretty=format:%H|%s']);
@@ -132,7 +160,7 @@ function checkGitBranchAndCommits() {
       const shortHash = (hash || '').slice(0, 7);
       if (!CONVENTIONAL_COMMIT_REGEX.test(subject || '')) {
         console.warn(
-          `⚠ Commit ${shortHash} nie używa Conventional Commits: "${subject}" (zalecane np. feat(ui): ... / fix(nvt): ...)`
+          `⚠ Commit ${shortHash} nie używa konwencji Conventional Commits ani [{tool}] {typ}: {opis}: "${subject}"`
         );
       }
 
@@ -149,6 +177,16 @@ function checkGitBranchAndCommits() {
   return branch;
 }
 
+function buildBoundaryArgs() {
+  const boundaryArgs = ['scripts/boundary-check.mjs'];
+  if (ALLOW_MULTI_DOMAIN) boundaryArgs.push('--allow-multi-domain');
+  if (ENFORCE_SINGLE_DOMAIN) boundaryArgs.push('--enforce-single-domain');
+  if (IGNORE_LOCKS) boundaryArgs.push('--ignore-locks');
+  if (AGENT_ARG) boundaryArgs.push('--agent', AGENT_ARG);
+  if (SCOPE_ARG) boundaryArgs.push('--scope', SCOPE_ARG);
+  return boundaryArgs;
+}
+
 function main() {
   if (HOOK_MODE && process.env.NOVEN_SKIP_VERIFY === '1') {
     console.log('↷ NOVEN_SKIP_VERIFY=1 — pomijam powtórną weryfikację w hooku pre-push.');
@@ -156,47 +194,55 @@ function main() {
   }
 
   console.log('====================================================');
-  console.log(' 🛡️  Noven CI/CD Local Verification Gate');
+  console.log(' 🛡️  Noven Monorepo CI/CD Local Verification Gate');
   console.log('====================================================');
 
   const branch = checkGitBranchAndCommits();
 
-  // 1. Frontend TypeScript typecheck
-  runStreaming('1/6 Frontend TypeScript (tsc -p tsconfig.app.json --noEmit)', 'npx', [
-    'tsc',
-    '-p',
-    'tsconfig.app.json',
-    '--noEmit',
-  ]);
+  // 0/7 Boundary & Lock Check
+  runStreaming('0/7 Monorepo Boundary & Lock Check (boundary-check.mjs)', 'node', buildBoundaryArgs());
 
-  // 2. Frontend Unit Tests
-  runStreaming('2/6 Frontend Tests (Vitest)', 'npm', ['test']);
+  // 1/7 Workspace TypeScript typecheck
+  runStreaming('1/7 Workspace TypeScript Typecheck (npm run typecheck)', 'npm', ['run', 'typecheck']);
 
-  // 3. Frontend Production Bundle
-  runStreaming('3/6 Frontend Production Build (Vite)', 'npm', ['run', 'build']);
-
-  // 4. MCP Server stdio JSON-RPC validation
-  if (fs.existsSync(path.join(ROOT_DIR, 'mcp-server', 'test-mcp.js'))) {
-    runStreaming('4/6 MCP Server Validation (test-mcp.js)', 'node', ['mcp-server/test-mcp.js']);
-  }
-
-  // 5. Rust Clippy strict mode
+  // 2/7 Workspace Unit Tests + Boundary Test Suite
+  runStreaming('2/7a Workspace Unit Tests (npm test)', 'npm', ['test']);
   runStreaming(
-    '5/6 Rust Clippy (--all-targets -- -D warnings)',
-    'cargo',
-    ['clippy', '--all-targets', '--', '-D', 'warnings'],
-    RUST_DIR
+    '2/7b Boundary Check Test Suite (scripts/boundary-check.test.mjs)',
+    'node',
+    ['scripts/boundary-check.test.mjs']
   );
 
-  // Opcjonalnie cargo fmt --check
-  if (CHECK_FMT) {
-    runStreaming('5b Rustfmt (--check)', 'cargo', ['fmt', '--', '--check'], RUST_DIR);
+  // 3/7 Workspace Production Build (must run before Rust workspace clippy/test for tauri::generate_context!)
+  runStreaming('3/7 Workspace Production Build (npm run build)', 'npm', ['run', 'build']);
+
+  // 4/7 MCP Server stdio JSON-RPC + Lock Guard validation
+  if (fs.existsSync(path.join(ROOT_DIR, 'mcp-server', 'test-mcp.js'))) {
+    runStreaming('4/7 MCP Server Validation (test-mcp.js)', 'node', ['mcp-server/test-mcp.js']);
   }
 
-  // 6. Rust Cargo library tests
-  runStreaming('6/6 Rust Unit & DB Tests (cargo test --lib)', 'cargo', ['test', '--lib'], RUST_DIR);
+  // 5/7 Rust Workspace Clippy strict mode
+  runStreaming(
+    '5/7 Rust Workspace Clippy (--workspace --all-targets -- -D warnings)',
+    'cargo',
+    ['clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'],
+    ROOT_DIR
+  );
 
-  console.log('\n✅ Wszystkie checki jakości kodu i testy zakończyły się sukcesem!');
+  // Opcjonalnie cargo fmt --all -- --check
+  if (CHECK_FMT) {
+    runStreaming('5b Rustfmt (--all --check)', 'cargo', ['fmt', '--all', '--', '--check'], ROOT_DIR);
+  }
+
+  // 6/7 Rust Workspace library tests
+  runStreaming(
+    '6/7 Rust Workspace Unit & Integration Tests (cargo test --workspace --lib)',
+    'cargo',
+    ['test', '--workspace', '--lib'],
+    ROOT_DIR
+  );
+
+  console.log('\n✅ Wszystkie checki jakości kodu monorepo, granice agentów i testy zakończyły się sukcesem!');
 
   if (SHOULD_PUSH && !HOOK_MODE) {
     const upstreamRes = runCapture('git', ['rev-parse', '--abbrev-ref', `${branch}@{upstream}`]);

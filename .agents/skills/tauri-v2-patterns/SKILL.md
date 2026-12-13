@@ -88,7 +88,7 @@ This skill documents established patterns and best practices for the Tauri v2 Ru
 
 ## 3. Capabilities & Permissions in Tauri v2
 
-- Tauri v2 replaces the old v1 allowlist with **Capabilities** (defined in `src-tauri/capabilities/` or `src-tauri/tauri.conf.json`).
+- Tauri v2 replaces the old v1 allowlist with **Capabilities** (defined in `apps/noven-app/src-tauri/capabilities/` or `apps/noven-app/src-tauri/tauri.conf.json`, and analogously under `apps/noven-ide/src-tauri/`).
 - Ensure all custom commands are properly registered in `invoke_handler` in `lib.rs`:
   ```rust
   .invoke_handler(tauri::generate_handler![

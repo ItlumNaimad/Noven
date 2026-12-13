@@ -15,6 +15,11 @@ on:
       - 'fix/**'
       - 'refactor/**'
       - 'test/**'
+      - 'release/**'
+      - 'antigravity/**'
+      - 'freebuff/**'
+      - 'kimi/**'
+      - 'qodex/**'
   pull_request:
     branches: [main]
 
@@ -24,7 +29,7 @@ concurrency:
 
 jobs:
   frontend-quality:
-    name: 'Frontend (Typecheck, Vitest, Vite, MCP)'
+    name: 'Frontend (Boundaries, Typecheck, Vitest, Build, MCP)'
     runs-on: ubuntu-latest
 
     steps:
@@ -37,23 +42,29 @@ jobs:
           node-version: 22
           cache: 'npm'
 
-      - name: Install frontend dependencies
+      - name: Install workspace dependencies
         run: npm ci
 
-      - name: TypeScript typecheck
-        run: npx tsc -p tsconfig.app.json --noEmit
+      - name: Monorepo Boundary & Lock Check
+        run: npm run check:boundaries
 
-      - name: Run Frontend Unit Tests (Vitest)
+      - name: Run Boundary Check Test Suite
+        run: node scripts/boundary-check.test.mjs
+
+      - name: Workspace TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run Workspace Unit Tests
         run: npm test
 
-      - name: Build Frontend Production Bundle
+      - name: Build Workspace Production Bundles
         run: npm run build
 
-      - name: Validate MCP Server (JSON-RPC stdio)
+      - name: Validate MCP Server (JSON-RPC stdio & Lock Guard)
         run: node mcp-server/test-mcp.js
 
   rust-quality:
-    name: 'Backend Rust (Clippy -D warnings & Cargo Test)'
+    name: 'Backend Rust Workspace (Clippy -D warnings & Cargo Test)'
     runs-on: windows-latest
 
     steps:
@@ -75,15 +86,19 @@ jobs:
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: './src-tauri -> target'
+          workspaces: '. -> target'
 
-      - name: Strict Rust Clippy (--all-targets -- -D warnings)
-        working-directory: ./src-tauri
-        run: cargo clippy --all-targets -- -D warnings
+      - name: Install workspace dependencies
+        run: npm ci
 
-      - name: Run Backend Unit & Integration Tests (cargo test --lib)
-        working-directory: ./src-tauri
-        run: cargo test --lib
+      - name: Build Frontend Bundles for Tauri Context
+        run: npm run build
+
+      - name: Strict Rust Workspace Clippy (--workspace --all-targets -- -D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Backend Workspace Unit & Integration Tests (cargo test --workspace --lib)
+        run: cargo test --workspace --lib
 
   hygiene-and-policy:
     name: 'Git Hygiene, Branch Category & Commit Audit'
@@ -102,15 +117,15 @@ jobs:
           echo "### 🛡️ Raport higieny gałęzi i commitów (\`$BRANCH\`)" >> "$GITHUB_STEP_SUMMARY"
 
           if [[ "$BRANCH" != "main" ]]; then
-            if [[ "$BRANCH" =~ ^(ui|backend|nvt|sync|mcp|ci|docs|feat|fix|refactor|test|release)/[a-z0-9._-]+$ ]]; then
-              echo "- ✅ Gałąź zgodna z taksonomią kategorii." >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$BRANCH" =~ ^((antigravity|freebuff|kimi|qodex)/)?(ui|backend|nvt|sync|mcp|ci|docs|feat|fix|refactor|test|release)/[a-z0-9._-]+$ ]]; then
+              echo "- ✅ Gałąź zgodna z taksonomią kategorii / agentów." >> "$GITHUB_STEP_SUMMARY"
             else
-              echo "- ⚠️ Gałąź \`$BRANCH\` nie używa zalecanego prefiksu kategorii (\`ui/\`, \`backend/\`, \`nvt/\`, \`sync/\`, \`mcp/\`, \`ci/\`, \`docs/\`)." >> "$GITHUB_STEP_SUMMARY"
+              echo "- ⚠️ Gałąź \`$BRANCH\` nie używa zalecanego prefiksu kategorii ani konwencji \`{tool}/{typ}/{opis}\` (\`ui/\`, \`backend/\`, \`nvt/\`, \`sync/\`, \`mcp/\`, \`ci/\`, \`docs/\`, \`freebuff/feat/\`, \`kimi/fix/\`)." >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
 
           # Wykryj nowe pliki baz danych lub markery konfliktów w trackowanych plikach
-          NEW_DBS=$(git ls-files "*.db" "*.sqlite" "*.sqlite3" | grep -v '^test\.db$' || true)
+          NEW_DBS=$(git ls-files "*.db" "*.sqlite" "*.sqlite3" || true)
           if [[ -n "$NEW_DBS" ]]; then
             echo "❌ Wykryto nowe pliki baz danych w repozytorium Git:"
             echo "$NEW_DBS"

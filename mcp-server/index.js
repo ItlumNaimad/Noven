@@ -23,7 +23,132 @@ function getNovenDataDir() {
     const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
     return path.join(appData, 'noven');
   }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'noven');
+  }
   return path.join(os.homedir(), '.local', 'share', 'noven');
+}
+
+function getLocksDirs() {
+  const envLocksDir = process.env.NOVEN_LOCKS_DIR?.trim();
+  if (envLocksDir) {
+    return [path.resolve(envLocksDir)];
+  }
+
+  const dirs = [];
+  const pushUnique = (dir) => {
+    const resolved = path.resolve(dir);
+    if (!dirs.includes(resolved)) {
+      dirs.push(resolved);
+    }
+  };
+
+  pushUnique(path.join(getNovenDataDir(), 'locks'));
+  pushUnique(path.join(os.homedir(), '.noven', 'locks'));
+  return dirs;
+}
+
+function normalizeLockResource(input) {
+  let norm = String(input || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/\/+$/, '');
+  if (process.platform === 'win32' && /^[A-Za-z]:\//.test(norm)) {
+    norm = norm[0].toLowerCase() + norm.slice(1);
+  }
+  return norm;
+}
+
+function lockPathMatches(lockPath, targetPath) {
+  const locked = normalizeLockResource(lockPath);
+  const target = normalizeLockResource(targetPath);
+  if (!locked || !target) return false;
+  if (locked === target) return true;
+  if (locked === '.' || target === '.') {
+    return locked === target;
+  }
+  return target.startsWith(`${locked}/`) || locked.startsWith(`${target}/`);
+}
+
+export function assertResourceUnlocked(resources, actor = 'mcp') {
+  const targets = (Array.isArray(resources) ? resources : [resources])
+    .map((r) => String(r || '').trim())
+    .filter(Boolean);
+
+  if (targets.length === 0) {
+    return null;
+  }
+
+  const nowMs = Date.now();
+  const lockDirs = getLocksDirs();
+
+  for (const dir of lockDirs) {
+    if (!fs.existsSync(dir)) {
+      continue;
+    }
+
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      if (!entry.name.endsWith('.lock.json') && !entry.name.endsWith('.lock')) continue;
+
+      const filePath = path.join(dir, entry.name);
+      let raw;
+      try {
+        raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      } catch {
+        continue;
+      }
+
+      if (!raw || typeof raw !== 'object') continue;
+
+      const lockResource = String(raw.resource ?? raw.path ?? '').trim();
+      const until = String(raw.until ?? raw.expires_at ?? '').trim();
+      const lockedBy = String(raw.locked_by ?? '').trim();
+      const files = Array.isArray(raw.files)
+        ? raw.files.map((f) => String(f).trim()).filter(Boolean)
+        : [];
+
+      const untilMs = Date.parse(until);
+      if (!until || Number.isNaN(untilMs) || untilMs <= nowMs) {
+        try {
+          fs.unlinkSync(filePath);
+        } catch {
+          // Ignore cleanup errors
+        }
+        continue;
+      }
+
+      const sameActor = Boolean(actor && lockedBy && actor === lockedBy);
+      if (sameActor) {
+        continue;
+      }
+
+      for (const target of targets) {
+        const matchedByResource = lockResource && lockPathMatches(lockResource, target);
+        const matchedByFiles = files.some((f) => lockPathMatches(f, target));
+        if (matchedByResource || matchedByFiles) {
+          return {
+            error: true,
+            code: 'RESOURCE_LOCKED',
+            resource: lockResource || files[0] || target,
+            locked_by: lockedBy || 'unknown',
+            until,
+            message: `Zasób '${target}' jest obecnie zablokowany przez '${lockedBy || 'unknown'}' do ${until}.`,
+          };
+        }
+      }
+    }
+  }
+
+  return null;
 }
 
 function getNovenApiConfig() {
@@ -77,10 +202,14 @@ async function callNovenApi(endpoint, options = {}) {
   }
 
   try {
-    const response = await fetch(url, {
+    const fetchOpts = {
       ...options,
       headers,
-    });
+    };
+    if (!fetchOpts.signal && typeof options.timeoutMs === 'number') {
+      fetchOpts.signal = AbortSignal.timeout(options.timeoutMs);
+    }
+    const response = await fetch(url, fetchOpts);
 
     if (!response.ok) {
       const errText = await response.text();
@@ -102,7 +231,7 @@ async function callNovenApi(endpoint, options = {}) {
 
 const NVT_SYNTAX_GUIDE = `# NovumText (.nvt) — Szybka ściągawka dla agenta AI
 - Nagłówki: # H1, ## H2, ### H3, #### H4 z opcjonalną kotwicą @id{moj-slug}
-- Formatowanie inline: *{bold}, /{italic}, __{underline}, ~{strike}, c{cyan}[tekst], \`code\`
+- Formatowanie inline: *{bold}, _{italic}, __{underline}, ~{strike}, c{cyan}[tekst], \`code\`
 - Nowa linia wymuszona: \\n (sekwencja ukośnik + n generuje <br />)
 - Checkboxy lokalne: +[] otwarte, +[x] ukończone, +[/] w toku, +[~] anulowane
 - Zadania Kanban Live: +[] Tytuł @task{column="To Do", priority=high, est="2h"}
@@ -177,6 +306,11 @@ export async function handleToolCall(name, args = {}) {
         `/api/projects/${encodeURIComponent(args.project_id)}/tasks${buildQuery({
           column_id: args.column_id,
           sprint_id: args.sprint_id,
+          priority: args.priority,
+          status: args.status,
+          overdue: args.overdue !== undefined ? String(args.overdue) : undefined,
+          search: args.search,
+          assignee_id: args.assignee_id,
         })}`
       );
 
@@ -349,16 +483,39 @@ export async function handleToolCall(name, args = {}) {
     case 'noven_get_velocity':
       return await callNovenApi(`/api/projects/${encodeURIComponent(args.project_id)}/charts/velocity`);
 
+    // --- SEARCH ---
+    case 'noven_search':
+      return await callNovenApi(
+        `/api/search${buildQuery({
+          q: args.q,
+          project_id: args.project_id,
+          types: args.types,
+          limit: args.limit,
+        })}`
+      );
+
     // --- NOTES & GRAPH (.NVT) ---
-    case 'noven_list_notes':
-      return await callNovenApi(`/api/projects/${encodeURIComponent(args.project_id)}/notes`);
+    case 'noven_list_notes': {
+      const includeContent = args.include_content === true;
+      return await callNovenApi(
+        `/api/projects/${encodeURIComponent(args.project_id)}/notes${buildQuery({
+          include_content: includeContent ? 'true' : 'false',
+        })}`
+      );
+    }
 
     case 'noven_get_note':
       return await callNovenApi(
         `/api/projects/${encodeURIComponent(args.project_id)}/notes/${encodeURIComponent(args.note_id)}`
       );
 
-    case 'noven_create_note':
+    case 'noven_create_note': {
+      const lockErr = assertResourceUnlocked(
+        [`projects/${args.project_id}`, args.file_path].filter(Boolean),
+        'mcp'
+      );
+      if (lockErr) return lockErr;
+
       return await callNovenApi(`/api/projects/${encodeURIComponent(args.project_id)}/notes`, {
         method: 'POST',
         body: JSON.stringify({
@@ -368,8 +525,24 @@ export async function handleToolCall(name, args = {}) {
           source: 'mcp',
         }),
       });
+    }
 
-    case 'noven_update_note':
+    case 'noven_update_note': {
+      const initialLockErr = assertResourceUnlocked(
+        [`projects/${args.project_id}`, `notes/${args.note_id}`, args.file_path].filter(Boolean),
+        'mcp'
+      );
+      if (initialLockErr) return initialLockErr;
+
+      const noteMeta = await callNovenApi(
+        `/api/projects/${encodeURIComponent(args.project_id)}/notes/${encodeURIComponent(args.note_id)}`,
+        { timeoutMs: 400 }
+      );
+      if (noteMeta && !noteMeta.error && noteMeta.file_path) {
+        const fileLockErr = assertResourceUnlocked([noteMeta.file_path], 'mcp');
+        if (fileLockErr) return fileLockErr;
+      }
+
       return await callNovenApi(
         `/api/projects/${encodeURIComponent(args.project_id)}/notes/${encodeURIComponent(args.note_id)}`,
         {
@@ -382,12 +555,64 @@ export async function handleToolCall(name, args = {}) {
           }),
         }
       );
+    }
 
-    case 'noven_delete_note':
+    case 'noven_patch_note': {
+      const initialLockErr = assertResourceUnlocked(
+        [`projects/${args.project_id}`, `notes/${args.note_id}`, args.file_path].filter(Boolean),
+        'mcp'
+      );
+      if (initialLockErr) return initialLockErr;
+
+      const noteMeta = await callNovenApi(
+        `/api/projects/${encodeURIComponent(args.project_id)}/notes/${encodeURIComponent(args.note_id)}`,
+        { timeoutMs: 400 }
+      );
+      if (noteMeta && !noteMeta.error && noteMeta.file_path) {
+        const fileLockErr = assertResourceUnlocked([noteMeta.file_path], 'mcp');
+        if (fileLockErr) return fileLockErr;
+      }
+
+      return await callNovenApi(
+        `/api/projects/${encodeURIComponent(args.project_id)}/notes/${encodeURIComponent(args.note_id)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            mode: args.mode,
+            content: args.content,
+            heading: args.heading,
+            position: args.position,
+            target: args.target,
+            replacement: args.replacement,
+            replace_all: args.replace_all,
+            expected_content_hash: args.expected_content_hash,
+            source: 'mcp',
+          }),
+        }
+      );
+    }
+
+    case 'noven_delete_note': {
+      const initialLockErr = assertResourceUnlocked(
+        [`projects/${args.project_id}`, `notes/${args.note_id}`, args.file_path].filter(Boolean),
+        'mcp'
+      );
+      if (initialLockErr) return initialLockErr;
+
+      const noteMeta = await callNovenApi(
+        `/api/projects/${encodeURIComponent(args.project_id)}/notes/${encodeURIComponent(args.note_id)}`,
+        { timeoutMs: 400 }
+      );
+      if (noteMeta && !noteMeta.error && noteMeta.file_path) {
+        const fileLockErr = assertResourceUnlocked([noteMeta.file_path], 'mcp');
+        if (fileLockErr) return fileLockErr;
+      }
+
       return await callNovenApi(
         `/api/projects/${encodeURIComponent(args.project_id)}/notes/${encodeURIComponent(args.note_id)}`,
         { method: 'DELETE' }
       );
+    }
 
     case 'noven_get_graph':
       return await callNovenApi(`/api/projects/${encodeURIComponent(args.project_id)}/graph`);
@@ -406,20 +631,37 @@ export async function handleToolCall(name, args = {}) {
 
     // --- VAULT & GIT ---
     case 'noven_vault_sync':
-    case 'noven_sync_project_files':
+    case 'noven_sync_project_files': {
+      const initialLockErr = assertResourceUnlocked([`projects/${args.project_id}`], 'mcp');
+      if (initialLockErr) return initialLockErr;
+
+      const projectMeta = await callNovenApi(
+        `/api/projects/${encodeURIComponent(args.project_id)}`,
+        { timeoutMs: 400 }
+      );
+      if (projectMeta && !projectMeta.error && projectMeta.project_dir) {
+        const dirLockErr = assertResourceUnlocked([projectMeta.project_dir], 'mcp');
+        if (dirLockErr) return dirLockErr;
+      }
+
       return await callNovenApi(`/api/projects/${encodeURIComponent(args.project_id)}/vault/sync`, {
         method: 'POST',
         body: JSON.stringify({}),
       });
+    }
 
     case 'noven_git_status':
       return await callNovenApi(`/api/git/status?path=${encodeURIComponent(args.path)}`);
 
-    case 'noven_git_commit':
+    case 'noven_git_commit': {
+      const lockErr = assertResourceUnlocked([args.path || '.'], 'mcp');
+      if (lockErr) return lockErr;
+
       return await callNovenApi('/api/git/commit', {
         method: 'POST',
         body: JSON.stringify(args),
       });
+    }
 
     default:
       return { error: true, message: `Nieznane narzędzie: ${name}` };

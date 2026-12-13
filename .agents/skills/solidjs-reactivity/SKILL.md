@@ -131,7 +131,7 @@ Never use native `.map()` in JSX. Always use Solid's built-in flow components:
 ## 5. Styling Guidelines in Noven
 
 - **Strict Vanilla CSS**: Never inject ad-hoc utility frameworks (no Tailwind unless explicitly requested).
-- Use modular CSS files in `src/styles/` (`global.css`, `layout.css`, `kanban.css`, `sidebar.css`, etc.).
+- Use modular CSS files in `apps/noven-app/src/styles/` (`global.css`, `layout.css`, `kanban.css`, `sidebar.css`, etc.) and shared tokens from `packages/noven-ui-tokens/`.
 - Always use CSS theme variables (`var(--bg-primary)`, `var(--accent)`, `var(--text-muted)`, `var(--radius-md)`) defined in the Noven theme system.
 - Use `classList` attribute for conditional classes:
   ```tsx

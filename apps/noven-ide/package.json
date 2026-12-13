@@ -1,0 +1,31 @@
+{
+  "name": "@noven/ide",
+  "description": "Noven IDE — Code, NovumText & Multi-Agent Development Environment",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc -p tsconfig.app.json --noEmit",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@noven/editor": "*",
+    "@noven/ui-tokens": "*",
+    "@tauri-apps/api": "^2.11.1",
+    "lucide-solid": "^1.49.0",
+    "solid-js": "^1.9.13"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.11.4",
+    "@types/node": "^24.13.2",
+    "jsdom": "^29.1.1",
+    "typescript": "~6.0.2",
+    "vite": "^8.1.1",
+    "vite-plugin-solid": "^2.11.12",
+    "vitest": "^5.0.5"
+  }
+}

@@ -1,21 +1,28 @@
 # AGENTS.md — System Współpracy Agentów AI
 
-> **Wersja:** 1.0  
-> **Data:** 2026-07-23  
-> **Status:** Oparta na analizie architektury Noven v1.0
+> **Wersja:** 1.1 (zaktualizowano pod Monorepo `0.9.4-beta-0.5`)  
+> **Data:** 2026-12-13 *(pierwotna analiza: 2026-07-23)*  
+> **Status:** Protokół aktywny — część luk z sekcji 2 (`P1`, `P3`, `P4`, `P7`, `P11`, `4.3`–`4.5`) jest już wdrożona w kodzie
+
+> [!NOTE]
+> **Aktualny stan wdrożenia (`0.9.4-beta-0.5`):**
+> - **Wdrożone:** lokalny serwer Axum + WebSocket `EventBus` (`apps/noven-app/src-tauri/src/api_server/`, `events/mod.rs`, `.api_port` + `.api_token`), model SQLite *Single-Writer* (`Mutex<Connection>`) + czytelnicy `query_only` (`noven-core::ro_db`), śledzenie `source`, enum `Priority`, cross-platformowe ścieżki (`dirs::data_dir()` / `NOVEN_HOME`), blokady `.lock.json` z TTL i egzekwowanie granic domen przez `scripts/boundary-check.mjs`, `mcp-server/index.js` oraz `.githooks/`.
+> - **Kontekst historyczny:** Sekcja 2 zachowuje pierwotny rejestr problemów z analizy `v1.0` jako punkt odniesienia; w praktyce deweloperskiej stosuj komendy monorepo (`npm run tauri dev`, `npm run verify`, `npm run check:boundaries`, `npm run push`).
 
 ---
 
 ## Spis Treści
 
-1. [Wprowadzenie — Filozofia Współpracy](#1-wprowadzenie)
-2. [Analiza Architektury — Znalezione Problemy](#2-analiza-architektury)
-3. [Role Agentów AI CLI](#3-role-agentów)
+1. [Wprowadzenie — Filozofia Współpracy](#1-wprowadzenie--filozofia-współpracy)
+2. [Analiza Architektury — Znalezione Problemy](#2-analiza-architektury--znalezione-problemy)
+3. [Role Agentów AI CLI](#3-role-agentów-ai-cli)
 4. [Specyfikacja Współpracy](#4-specyfikacja-współpracy)
 5. [Protokół Komunikacji Lokalnej](#5-protokół-komunikacji-lokalnej)
-6. [Zarządzanie Konfliktami](#6-zarządzanie-konfliktami)
-7. [Security & Sandboxing](#7-security)
-8. [Szybki Start — Jak Użyć Każdego CLI](#8-szybki-start)
+6. [Integracja z GIT](#6-integracja-z-git)
+7. [Zarządzanie Konfliktami](#7-zarządzanie-konfliktami)
+8. [Tauri v2: Permission System dla API Servera](#8-tauri-v2-permission-system-dla-api-servera)
+9. [Security & Sandboxing](#9-security--sandboxing)
+10. [Szybki Start — Jak Użyć Każdego CLI](#10-szybki-start--jak-użyć-każdego-cli)
 
 ---
 
@@ -217,17 +224,17 @@ sequenceDiagram
     
     Note over Dev,QD: Faza 1: Architektura
     Dev->>AG: Zaprojektuj API serwer dla CLI
-    AG->>NV: Modyfikuje src-tauri/ (dodaje serwer HTTP)
+    AG->>NV: Modyfikuje apps/noven-app/src-tauri/ (serwer HTTP)
     AG-->>Dev: Gotowe! Serwer na porcie 48901
     
     Note over Dev,QD: Faza 2: Implementacja backendu
     Dev->>KM: Zaimplementuj parser NVT
-    KM->>NV: Modyfikuje src-tauri/nvt_parser/
+    KM->>NV: Modyfikuje crates/noven-nvt-core/
     KM-->>Dev: Parser gotowy, testy przechodzą
     
     Note over Dev,QD: Faza 3: Implementacja frontendu
     Dev->>FB: Zaimplementuj widok grafu
-    FB->>NV: Modyfikuje src/components/graph/
+    FB->>NV: Modyfikuje apps/noven-app/src/components/graph/
     FB-->>Dev: Gotowe, przejrzyj proszę
     
     Note over Dev,QD: Faza 4: Testowanie
@@ -271,20 +278,22 @@ sequenceDiagram
 
 ### 4.3 System Lockowania
 
-Aby uniknąć konfliktów, wprowadzamy system lockowania oparty na plikach `.lock`:
+Aby uniknąć konfliktów w monorepo Noven, wprowadzamy system lockowania oparty na plikach `.lock` / `.lock.json` w `~/.noven/locks/` (lub `%APPDATA%/noven/locks/` na Windows; z nadpisaniem przez `NOVEN_LOCKS_DIR`):
 
 ```bash
-# Rezerwacja pliku przez CLI tool
+# Rezerwacja zasobów monorepo przez CLI tool
 ~/.noven/locks/
-├── src-tauri/src/nvt_parser/    → { "locked_by": "kimi", "until": "2026-07-23T15:00Z" }
-├── src/components/graph/        → { "locked_by": "freebuff", "until": "..." }
-└── noven-api-tests.json         → { "locked_by": "qodex", "until": "..." }
+├── crates_noven-nvt-core.lock.json      → { "resource": "crates/noven-nvt-core/", "locked_by": "kimi", "until": "2026-12-13T15:00Z" }
+├── apps_noven-app_src-tauri.lock.json   → { "resource": "apps/noven-app/src-tauri/", "locked_by": "antigravity", "until": "..." }
+├── apps_noven-app_src.lock.json         → { "resource": "apps/noven-app/src/", "locked_by": "freebuff", "until": "..." }
+└── mcp-server.lock.json                 → { "resource": "mcp-server/", "locked_by": "qodex", "until": "..." }
 ```
 
 **Zasady:**
-- Lock wygasa automatycznie po 2h (TTL)
-- Lock można override z flagą `--force`
-- Freebuff ma prawo anulować lock innego agenta (ale pyta dewelopera)
+- Lock wygasa automatycznie po 2h (TTL) — wygasłe locki są automatycznie ignorowane/usuwane przez `scripts/boundary-check.mjs`, `noven-core::locks` oraz `mcp-server`.
+- Obsługiwane są oba schematy locków: `{ resource, locked_by, until }` (API/Rust) oraz `{ path, locked_by, expires_at, files }` (CLI/AGENTS).
+- Lock można override z flagą `--force`.
+- Freebuff (orchestrator) ma prawo anulować lock innego agenta po potwierdzeniu przez dewelopera.
 
 ### 4.4 Event Bus dla CLI
 
@@ -309,6 +318,30 @@ interface NovenEvent {
 2. Noven API zapisuje do bazy, emituje WebSocket event
 3. Inne CLI (i UI Noven) dostają event i reagują
 
+### 4.5 Monorepo Domain Ownership & Boundary Matrix
+
+Aby wieloagentowe prace równoległe między **Noven App**, **Noven IDE**, współdzielonymi crate'ami Rust, pakietami JS/TS oraz serwisami nie powodowały kolizji, każda ścieżka repozytorium należy do jawnej domeny własnościowej egzekwowanej automatycznie przez `scripts/boundary-check.mjs`, `.githooks/pre-commit`, `scripts/verify-and-push.mjs` oraz CI:
+
+| Domain ID | Owned Paths / Globs | Primary Agent Role | Lock Resource Prefix (`~/.noven/locks/`) |
+| :--- | :--- | :--- | :--- |
+| `noven-app-frontend` | `apps/noven-app/src/**`, `apps/noven-app/index.html`, `apps/noven-app/public/**`, `apps/noven-app/vite.config.ts`, `apps/noven-app/vitest.config.ts`, `apps/noven-app/tsconfig*.json`, `apps/noven-app/package.json` | `freebuff` (UI) | `apps/noven-app/src/` |
+| `noven-app-backend` | `apps/noven-app/src-tauri/**` | `antigravity` (API/arch), `kimi` (DB/sync) | `apps/noven-app/src-tauri/` |
+| `noven-ide-frontend` | `apps/noven-ide/src/**`, `apps/noven-ide/index.html`, `apps/noven-ide/vite.config.ts`, `apps/noven-ide/vitest.config.ts`, `apps/noven-ide/tsconfig*.json`, `apps/noven-ide/package.json` | `freebuff` (IDE UI) | `apps/noven-ide/src/` |
+| `noven-ide-backend` | `apps/noven-ide/src-tauri/**` | `antigravity` / `kimi` | `apps/noven-ide/src-tauri/` |
+| `shared-rust-nvt` | `crates/noven-nvt-core/**` | `kimi` (NVT parser) | `crates/noven-nvt-core/` |
+| `shared-rust-core` | `crates/noven-core/**` | `antigravity` (Core contracts) | `crates/noven-core/` |
+| `shared-ui-tokens` | `packages/noven-ui-tokens/**` | `freebuff` (Design tokens) | `packages/noven-ui-tokens/` |
+| `shared-editor` | `packages/noven-editor/**` | `freebuff` (CM6 editor) | `packages/noven-editor/` |
+| `marketplace-api` | `services/marketplace-api/**` | `kimi` / `antigravity` | `services/marketplace-api/` |
+| `mcp-server` | `mcp-server/**` | `antigravity` / `qodex` | `mcp-server/` |
+| `ci-infra` | `.github/**`, `scripts/**`, `.githooks/**`, `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `tsconfig.base.json`, `.gitignore`, `.gitattributes` | Orchestrator / `antigravity` | `scripts/` |
+| `docs-agents` | `docs/**`, `.agents/**`, `README.md`, `CHANGELOG.md`, `LICENSE`, `*.md`, `*.nvt` | All (non-code docs) | `docs/` |
+
+**Zasady izolacji granic:**
+- Gałęzie jednodomenowe (`ui/*`, `backend/*`, `nvt/*`, `mcp/*`, `docs/*` oraz 3-segmentowe `{tool}/ui/*`, `{tool}/backend/*`, `{tool}/nvt/*`, `{tool}/mcp/*`, `{tool}/docs/*`) muszą modyfikować wyłącznie pliki w swoich domenach (zawsze dozwolone jest również `docs-agents`), chyba że ustawiono `--allow-multi-domain` / `NOVEN_ALLOW_MULTI_DOMAIN=1`.
+- Gdy ustawiono `--scope <domeny>` lub `NOVEN_AGENT_SCOPE=<domeny>`, agent może modyfikować wyłącznie zadeklarowane domeny (plus `docs-agents`).
+- Gdy ustawiono `--enforce-single-domain` lub `NOVEN_ENFORCE_SINGLE_DOMAIN=1`, nawet na gałęziach orkiestracyjnych (`feat/*`, `fix/*`, `refactor/*`, `{tool}/feat/*`) niedozwolone jest jednoczesne dotykanie więcej niż jednej domeny kodu.
+
 ---
 
 ## 5. Protokół Komunikacji Lokalnej
@@ -318,7 +351,7 @@ Ponieważ Tauri IPC nie jest dostępny z CLI, definiujemy **lokalny protokół R
 ### 5.1 Lokalny Serwer API
 
 ```
-Nowy moduł: src-tauri/src/api_server/
+Nowy moduł: apps/noven-app/src-tauri/src/api_server/
 ├── mod.rs
 ├── server.rs              # HTTP server (actix-web lub axum)
 ├── routes/
@@ -540,24 +573,31 @@ ws.onmessage = (event) => {
 
 ### 6.1 Polityka Branchowania i Commitów
 
-Każdy CLI tool musi przestrzegać konwencji GIT, aby zachować czytelną historię:
+Każdy CLI tool musi przestrzegać konwencji GIT, aby zachować czytelną historię. Bramki `scripts/verify-and-push.mjs` oraz `.github/workflows/ci.yml` akceptują zarówno gałęzie kategorii Noven (`{typ}/{krótki-opis}`), jak i 3-segmentowe gałęzie narzędziowe (`{tool}/{typ}/{krótki-opis}`), oraz zarówno format `[{tool}] {typ}: {opis}`, jak i standardowy Conventional Commits (`{typ}(scope): {opis}`):
 
 ```bash
 # Konwencja branchy:
-# {tool}/{typ}/{krótki-opis}
+# 1) {tool}/{typ}/{krótki-opis}  (agents-coordinator-noven)
+# 2) {typ}/{krótki-opis}         (gałęzie kategorii Noven)
 
 freebuff/feat/ai-task-suggestions
 kimi/fix/parser-table-rowspan
 antigravity/refactor/api-server-axum
 qodex/test/endpoint-tasks
+ui/kanban-polish
+backend/sqlite-wal-fix
+nvt/table-colspan
 
 # Konwencja commit message:
-# [{tool}] {typ}: {opis}
+# 1) [{tool}] {typ}: {opis}
+# 2) {typ}(scope): {opis}        (Conventional Commits)
 #
 # [freebuff] feat: dodano AI task suggestions dla kanbana
 # [kimi] fix: naprawiono rowspan w table parserze
 # [antigravity] refactor: przeniesiono API server do osobnego modułu
 # [qodex] test: dodano testy endpointu POST /api/tasks
+# feat(ui): dodano podgląd NVT
+# fix(nvt): naprawiono parsowanie nagłówków
 ```
 
 ### 6.2 Kto i Kiedy Commit'uje?
@@ -629,7 +669,7 @@ pub struct FileLock {
 
 // Heartbeat endpoint (CLI woła co 30s):
 // POST /api/locks/heartbeat
-// { "path": "src-tauri/src/nvt_parser/", "locked_by": "kimi" }
+// { "path": "crates/noven-nvt-core/", "locked_by": "kimi" }
 // → 200 OK (przedłuża expires_at o 30s)
 // → 409 Conflict (lock wygasł lub ktoś przejął)
 ```
@@ -676,7 +716,7 @@ Tauri v2 używa **capability-based permissions**. Aby uruchomić serwer HTTP, tr
 ### 8.2 Konfiguracja
 
 ```json
-// src-tauri/tauri.conf.json (fragment)
+// apps/noven-app/src-tauri/tauri.conf.json (fragment)
 {
   "app": {
     "security": {
@@ -761,9 +801,9 @@ Każdy CLI tool działa w **procesie Noven** z ograniczonymi uprawnieniami:
 
 ---
 
-## 8. Szybki Start — Jak Użyć Każdego CLI
+## 10. Szybki Start — Jak Użyć Każdego CLI
 
-### 8.1 Instalacja
+### 10.1 Instalacja
 
 ```bash
 # Freebuff CLI
@@ -779,11 +819,12 @@ npm install -g @moonshot/kimi-cli
 npm install -g @qodex/qodex-cli
 ```
 
-### 8.2 Praca z Novenem
+### 10.2 Praca z Novenem
 
 ```bash
-# 1. Uruchom Noven (automatycznie startuje API serwer)
-cd ~/dev/noven && cargo tauri dev
+# 1. Uruchom Noven App (automatycznie startuje lokalny serwer Axum; na PowerShell użyj npm.cmd)
+npm run tauri dev
+# (Wstępne Noven IDE: npm run tauri:ide dev)
 
 # 2. Sprawdź czy API działa (w drugim terminalu)
 export NOVEN_PORT=$(cat ~/.noven/.api_port)
@@ -803,7 +844,7 @@ antigravity --background "dodaj REST API dla CLI tools"
 qodex test --collection tests/api/noven-api.json
 ```
 
-### 8.3 Przykładowy Workflow
+### 10.3 Przykładowy Workflow
 
 ```bash
 # DEVELOPER: Chcę dodać nową funkcję "AI-powered task suggestions"
@@ -827,7 +868,7 @@ freebuff --task "dodaj UI dla task suggestions"
 # → Łączy z API
 
 # Krok 5: Lokalne testowanie
-cargo tauri dev  # uruchom Noven
+npm run tauri dev  # uruchom Noven App (na Windows PowerShell: npm.cmd run tauri dev)
 # Manualnie przetestuj w UI
 
 # Krok 6: Qodex testuje API w CI/CD (po push)
@@ -850,12 +891,17 @@ freebuff --task "przejrzyj wszystkie zmiany AI suggestions"
 ### Zmienne Środowiskowe
 
 ```bash
-export NOVEN_HOME="$HOME/.noven"           # Lokalizacja danych Noven
-export NOVEN_API_PORT="48901"              # Force port (opcjonalne)
-export NOVEN_API_TOKEN="noven_xxx"         # Token autoryzacji
-export NOVEN_PROJECT_ID="uuid-projektu"    # Aktywny projekt
-export NOVEN_AI_LOCK_TIMEOUT="7200"        # Lock timeout (s)
-export NOVEN_LOG_LEVEL="info"              # debug | info | warn | error
+export NOVEN_HOME="$HOME/.noven"                 # Lokalizacja danych Noven
+export NOVEN_LOCKS_DIR="$HOME/.noven/locks"      # Nadpisanie katalogu locków (opcjonalne, przydatne w testach/CI)
+export NOVEN_AGENT="antigravity"                 # Identyfikator bieżącego agenta dla boundary-check i locków
+export NOVEN_AGENT_SCOPE="shared-rust-core"      # Lista dozwolonych domen (CSV, np. noven-app-frontend,shared-ui-tokens)
+export NOVEN_ALLOW_MULTI_DOMAIN="0"              # 1 = zezwól na modyfikację wielu domen na gałęzi jednodomenowej
+export NOVEN_ENFORCE_SINGLE_DOMAIN="0"           # 1 = wymuś maks. 1 domenę kodu na zmianę nawet na feat/*
+export NOVEN_API_PORT="48901"                    # Force port (opcjonalne)
+export NOVEN_API_TOKEN="noven_xxx"               # Token autoryzacji
+export NOVEN_PROJECT_ID="uuid-projektu"          # Aktywny projekt
+export NOVEN_AI_LOCK_TIMEOUT="7200"              # Lock timeout (s)
+export NOVEN_LOG_LEVEL="info"                    # debug | info | warn | error
 ```
 
 ### Plik noven.json (w katalogu projektu)
@@ -907,6 +953,8 @@ api:
   auto_start: true
   cors_origins:
     - "tauri://localhost"
+    - "http://localhost:5173"
+    - "http://localhost:5174"
     - "http://localhost:1420"
     
 events:
@@ -954,21 +1002,24 @@ Każdy agent może proponować zmiany, ale **tylko developer zatwierdza merge do
 ## Appendix D: Plik Lockowania
 
 ```json
-// ~/.noven/locks/nvt_parser.lock
+// ~/.noven/locks/crates_noven-nvt-core.lock.json (lub %APPDATA%/noven/locks/)
 {
-  "path": "src-tauri/src/nvt_parser/",
+  "resource": "crates/noven-nvt-core/",
+  "path": "crates/noven-nvt-core/",
   "locked_by": "kimi",
-  "locked_at": "2026-07-23T12:00:00Z",
-  "expires_at": "2026-07-23T14:00:00Z",
+  "created_at": "2026-12-13T12:00:00Z",
+  "until": "2026-12-13T14:00:00Z",
+  "expires_at": "2026-12-13T14:00:00Z",
+  "ttl_seconds": 7200,
   "purpose": "Implementacja parsera tabel NVT",
   "files": [
-    "src-tauri/src/nvt_parser/table_parser.rs",
-    "src-tauri/src/nvt_parser/parser.rs"
+    "crates/noven-nvt-core/src/table_parser.rs",
+    "crates/noven-nvt-core/src/parser.rs"
   ]
 }
 ```
 
 ---
 
-*AGENTS.md v1.0 — Ostatnia aktualizacja: 2026-07-23*
+*AGENTS.md v1.1 — Ostatnia aktualizacja: 2026-12-13 (Monorepo 0.9.4-beta-0.5)*
 *Autor: Analiza architektury Noven + Research CLI tools (Freebuff, Qodex, Kimi, Antigravity)*

@@ -17,12 +17,12 @@ To prevent concurrent overwrites and race conditions:
 2. **Lock Format**:
    ```json
    {
-     "path": "src-tauri/src/nvt_parser/",
+     "path": "crates/noven-nvt-core/",
      "locked_by": "antigravity",
      "locked_at": "2026-09-10T11:00:00Z",
      "expires_at": "2026-09-10T13:00:00Z",
      "purpose": "Implement table parsing with colspans and rowspans",
-     "files": ["src-tauri/src/nvt_parser/table_parser.rs"]
+     "files": ["crates/noven-nvt-core/src/table_parser.rs"]
    }
    ```
 3. **Lock Rules**:

@@ -6,6 +6,9 @@ Zaakceptowany (Accepted)
 ## Data
 2026-10-21
 
+> [!NOTE]
+> **Kontekst po migracji Monorepo (`0.9.4-beta-0.5`):** Historyczne ścieżki `src-tauri/src/...` w poniższym rekordzie odnoszą się obecnie do backendu głównej aplikacji w `apps/noven-app/src-tauri/src/...`.
+
 ## Kontekst
 Poprzednia architektura Novena posiadała dwie niezależne, równoległe ścieżki mutacji danych:
 1. Komendy Tauri IPC (`src-tauri/src/commands/`) wywoływane przez interfejs SolidJS.

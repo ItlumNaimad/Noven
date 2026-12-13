@@ -1,0 +1,14 @@
+[package]
+name = "noven-nvt-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pure Rust NovumText (.nvt) lexer, parser, AST, and HTML renderer"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }

@@ -1,0 +1,42 @@
+[package]
+name = "app"
+version = "0.9.4"
+description = "Noven - Personal Knowledge & Project Workspace (Open Beta)"
+authors = ["Damian (ItlumNaimad)"]
+license = "LicenseRef-Noven-NonCommercial-1.0"
+repository = "https://github.com/ItlumNaimad/Noven"
+edition = "2021"
+rust-version = "1.77.2"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+name = "app_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.6.3", features = [] }
+
+[dependencies]
+noven-core = { path = "../../../crates/noven-core" }
+noven-nvt-core = { path = "../../../crates/noven-nvt-core" }
+serde_json = { workspace = true }
+serde = { workspace = true }
+log = { workspace = true }
+tauri = { version = "2.11.3", features = ["tray-icon", "image-ico", "image-png"] }
+tauri-plugin-log = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-global-shortcut = "2"
+rusqlite = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+dirs = { workspace = true }
+tokio = { workspace = true }
+md5 = "0.8.1"
+axum = { workspace = true }
+tower-http = { workspace = true }
+reqwest = { workspace = true }
+rfd = "0.15"
+pdf-extract = "0.12.1"
+thiserror = { workspace = true }
+base64 = "0.22"

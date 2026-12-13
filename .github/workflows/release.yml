@@ -32,27 +32,34 @@ jobs:
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: './src-tauri -> target'
+          workspaces: '. -> target'
 
-      - name: Install frontend dependencies
+      - name: Install workspace dependencies
         run: npm ci
 
-      - name: TypeScript typecheck
-        run: npx tsc -p tsconfig.app.json --noEmit
+      - name: Monorepo Boundary & Lock Check
+        run: npm run check:boundaries
 
-      - name: Run Frontend Unit Tests (Vitest)
+      - name: Run Boundary Check Test Suite
+        run: node scripts/boundary-check.test.mjs
+
+      - name: Workspace TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run Workspace Unit Tests
         run: npm test
 
-      - name: Validate MCP Server (JSON-RPC stdio)
+      - name: Build Workspace Production Bundles
+        run: npm run build
+
+      - name: Validate MCP Server (JSON-RPC stdio & Lock Guard)
         run: node mcp-server/test-mcp.js
 
-      - name: Strict Rust Clippy (--all-targets -- -D warnings)
-        working-directory: ./src-tauri
-        run: cargo clippy --all-targets -- -D warnings
+      - name: Strict Rust Workspace Clippy (--workspace --all-targets -- -D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Run Backend Unit & Integration Tests (cargo test --lib)
-        working-directory: ./src-tauri
-        run: cargo test --lib
+      - name: Run Backend Workspace Unit & Integration Tests (cargo test --workspace --lib)
+        run: cargo test --workspace --lib
 
   release:
     name: 'Build Windows Installers & Publish Release'
@@ -83,9 +90,9 @@ jobs:
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: './src-tauri -> target'
+          workspaces: '. -> target'
 
-      - name: Install frontend dependencies
+      - name: Install workspace dependencies
         run: npm ci
 
       - name: Build Tauri Application & Create GitHub Release
@@ -93,6 +100,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          projectPath: apps/noven-app
           tagName: ${{ github.ref_name }}
           releaseName: 'Noven ${{ github.ref_name }} (Windows x64)'
           releaseBody: |
@@ -103,7 +111,7 @@ jobs:
             #### Najważniejsze możliwości:
             - 📝 **NovumText (`.nvt`) & Noven Lite:** Aktywne dokumenty (`@task{}`, `@event{}`, `kanban{}`, `burndown{}`, `calendar{}`, `font_base{}`, tabele i diagramy Mermaid) oraz szybki czytnik/edytor systemowy dla `.nvt`, `.md`, `.txt` i `.json`.
             - 🔗 **GitHub Issues & Projects v2:** Dwukierunkowa synchronizacja tablic Kanban, etykiet statusu/priorytetów, kamieni milowych ↔ sprintów oraz rozwiązywania konfliktów (`docs/GITHUB_INTEGRATION.md`).
-            - 🤖 **Novus AI & MCP Server v2.1.0:** 49 narzędzi MCP + 3 zasoby + skill `.agents/skills/noven-text/SKILL.md` (`docs/AI_AGENTS_AND_MCP.md`).
+            - 🤖 **Novus AI & MCP Server v2.1.0:** 51 narzędzi MCP + 3 zasoby + skill `.agents/skills/noven-text/SKILL.md` (`docs/AI_AGENTS_AND_MCP.md`).
             - 📅 **Kokpit Dnia & Plan Tygodniowy:** Harmonogram przedziałowy, wydarzenia wielodniowe i import `.ics`.
 
             📜 **Licencja:** `Noven Non-Commercial Source-Available License v1.0` (`LICENSE`) — wyłącznie użytek niekomercyjny, modyfikacje z podaniem autora (**Damian / ItlumNaimad**), zakaz redystrybucji poza oficjalnym GitHub Releases.
@@ -115,7 +123,7 @@ jobs:
         shell: pwsh
         run: |
           echo "### 🔐 Sumy kontrolne SHA-256" >> $env:GITHUB_STEP_SUMMARY
-          Get-ChildItem -Path src-tauri/target/release/bundle -Recurse -File -Include *.exe,*.msi | ForEach-Object {
+          Get-ChildItem -Path target/release/bundle -Recurse -File -Include *.exe,*.msi | ForEach-Object {
             $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
             ("- ``" + $_.Name + "``: ``" + $hash + "``") >> $env:GITHUB_STEP_SUMMARY
           }

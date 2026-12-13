@@ -6,11 +6,14 @@ Zaakceptowany (Accepted)
 ## Data
 2026-10-21
 
+> [!NOTE]
+> **Kontekst po migracji Monorepo (`0.9.4-beta-0.5`):** Moduł `EventBus` znajduje się obecnie pod ścieżką `apps/noven-app/src-tauri/src/events/mod.rs`.
+
 ## Kontekst
 Zgodnie z audytem architektury oraz specyfikacją współpracy wielu agentów (`AGENTS.md` P4), brakowało śledzenia tożsamości autora zmian (`source`) oraz centralnej szyny zdarzeń. Zdarzenia emitowane przez komendy Tauri docierały tylko do WebView, a zdarzenia z REST API były emitowane wybiórczo. W efekcie agenci CLI byli odcięci od zmian wprowadzanych przez człowieka w UI, a UI nie zawsze reagowało na operacje agentów w tle.
 
 ## Decyzja
-Implementujemy ujednoliconą szynę zdarzeń [`EventBus`](file:///c:/Users/naimad/Documents/Noven/src-tauri/src/events/mod.rs):
+Implementujemy ujednoliconą szynę zdarzeń [`EventBus`](../../apps/noven-app/src-tauri/src/events/mod.rs):
 1. **Enum `Source`**:
    Identyfikuje pochodzenie każdej akcji w systemie:
    - `Ui` – interfejs graficzny użytkownika (człowiek).

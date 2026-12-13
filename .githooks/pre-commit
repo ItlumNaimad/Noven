@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+# Hook pre-commit dla repozytorium Noven: blokuje commit przy konflikcie locków lub naruszeniu granic domenowych.
+
+node scripts/boundary-check.mjs --staged
