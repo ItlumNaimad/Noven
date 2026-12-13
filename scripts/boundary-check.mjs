@@ -160,8 +160,14 @@ export function classifyFileDomain(filePath) {
     return 'unknown';
   }
 
-  // Non-code markdown/NVT documentation belongs to docs-agents across the repository
-  if (norm.startsWith('docs/') || norm.startsWith('.agents/') || norm.endsWith('.md') || norm.endsWith('.nvt')) {
+  // Non-code markdown/NVT documentation & root LICENSE belong to docs-agents across the repository
+  if (
+    norm === 'LICENSE' ||
+    norm.startsWith('docs/') ||
+    norm.startsWith('.agents/') ||
+    norm.endsWith('.md') ||
+    norm.endsWith('.nvt')
+  ) {
     return 'docs-agents';
   }
 
