@@ -1,0 +1,19 @@
+{
+  "name": "@noven/ui-tokens",
+  "description": "Shared Stitch design tokens, theme presets, themeManager, and .nvtheme v1 schema for Noven",
+  "private": true,
+  "version": "0.9.4",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./tokens.css": "./src/tokens.css"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.build.json"
+  }
+}
