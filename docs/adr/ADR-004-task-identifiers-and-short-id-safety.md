@@ -18,6 +18,9 @@ Wdrażamy bezpieczny model identyfikacji zadań:
    - Wyszukiwanie zadania po krótkim identyfikatorze dopuszczalne jest wyłącznie przez funkcję pomocniczą z wymogiem podania `project_id`.
    - Wszystkie operacje mutujące w bazie (DELETE, UPDATE, logowanie czasu) wykonują się **wyłącznie** na pełnym, jednoznacznym UUID (`WHERE id = ?1`).
 
+> [!NOTE]
+> **Stan implementacji w `0.9.4-beta-0.5`:** W bieżącym schemacie (`apps/noven-app/src-tauri/src/db/migrations.rs`, `tasks.rs`) `short_id` nadal generuje 4-znakowy prefiks UUID (`nth(4)` / `substr(id, 1, 4)`) z indeksem `idx_tasks_short_id` oraz wsparciem pełnego i krótkiego ID w `resolve_task_id`, natomiast usuwanie wykonuje się po rozwiązaniu pełnego UUID (`WHERE id = ?1`). Docelowe rozszerzenie do 8 znaków i indeksu unikalności `(project_id, short_id)` pozostaje zaplanowanym wzmocnieniem przy kolejnej migracji bazy.
+
 ## Konsekwencje
 ### Pozytywne
 - Całkowita eliminacja ryzyka przypadkowego usunięcia obcego zadania w przypadku kolizji prefiksu.

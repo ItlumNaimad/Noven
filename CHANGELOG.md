@@ -4,6 +4,32 @@ Wszystkie istotne zmiany w projekcie **Noven** są dokumentowane tutaj według k
 
 ---
 
+## [0.9.4-beta-0.5] — 2026-12-13 (Pre-Release Milestone — Monorepo, Agentic Productivity & Fundament Noven IDE)
+
+> **Status kamienia milowego:** Wersja kodowa / dokumentacyjna przed publikacją kolejnego publicznego GitHub Release — celem jest domknięcie fundamentów monorepo i ergonomii wieloagentowej przed ukończeniem wstępnego **Noven IDE (`@noven/ide`)**.
+
+### Dodano
+- **Architektura Monorepo i współdzielone moduły (`package.json`, `Cargo.toml`, `apps/*`, `packages/*`, `crates/*`, `services/*`):**
+  - Wydzielono główną aplikację desktopową do `apps/noven-app` (`@noven/app`) oraz dodano wstępny szkielet **`Noven IDE`** (`apps/noven-ide`, `@noven/ide` `v0.1.0` z widokami *Catalyst Welcome* i `LiteWorkspaceShell`).
+  - Wydzielono współdzielone crate'y Rusta: `crates/noven-core` (kontrakty, ustawienia, ścieżki, blokady wieloagentowe, outbox, read-only SQLite) oraz `crates/noven-nvt-core` (parser, lexer i renderer NovumText `.nvt`).
+  - Wydzielono współdzielone pakiety TypeScript/SolidJS: `packages/noven-ui-tokens` (tokeny motywów, `themeManager`, walidacja `.nvtheme`) oraz `packages/noven-editor` (wspólny komponent CodeMirror 6).
+  - Dodano zalążek serwisu `services/marketplace-api` (`noven-marketplace-api` `v0.1.0`) dla paczek `.nvpkg` i `.nvtheme`.
+- **Ochrona granic domenowych i CI/CD (`scripts/boundary-check.mjs`, `.githooks/pre-commit`, `.github/workflows/`):**
+  - Egzekwowanie macierzy własności domen monorepo (`--scope`, reguły gałęzi, locki w `~/.noven/locks/`) z pełnym zestawem testów `scripts/boundary-check.test.mjs` oraz bramką 7 etapów w `npm run verify`.
+- **Aktywne widgety `.nvt` z SQLite (`crates/noven-nvt-core`, `editor.css`):**
+  - Nowe dyrektywy `task_list{}` i `kanban{}` z filtrowaniem statusu/priorytetu/grupy oraz renderowaniem aktualnych kart bezpośrednio w podglądzie `.nvt`.
+- **Live Synchronizacja EventBus & Ergonomia AI (`events`, `mcp-server`, `TaskCard`, `TaskModal`):**
+  - Rozszerzono `EventBus` o zdarzenia `calendar-updated` i `task-deleted`, dodano odświeżanie na żywo w Kokpicie i Notatkach oraz baner bezpiecznego przeładowania w `NoteSplitView` przy edycji zewnętrznej.
+  - Rozbudowano REST API (`/api/search`, filtry zadań, przyrostowe `patch` notatek) oraz serwer MCP do **51 narzędzi** (`noven_search`, `noven_patch_note`).
+  - Dodano na kartach Kanban badge źródła zmiany (`AI / MCP / Novus / NVT`), szybki skok do notatki źródłowej oraz interaktywny podgląd opisu w `TaskModal`.
+  - Utworzono rejestr przyszłych pomysłów [`docs/FUTURE_IDEAS.md`](docs/FUTURE_IDEAS.md) (m.in. integracja Google Calendar).
+
+### Zmieniono i Uporządkowano
+- Usunięto przestarzałe pliki startowe i tymczasowe z katalogu głównego (`tmp/`, `test.db`, `implementation_plan.md`, `PROGRESS.md`, `instrukcja.md`, `QuickStart.md`) oraz zdjęto wyjątek dla `test.db` w `.github/workflows/ci.yml`.
+- Zsynchronizowano licznik narzędzi MCP (**51**) i ścieżki monorepo w `README.md`, `docs/AI_AGENTS_AND_MCP.md`, `mcp-server/README.md`, `docs/adr/README.md`, `docs/SPECIFICATION.md`, `SettingsModal.tsx` oraz skillach `.agents/skills/`.
+
+---
+
 ## [0.9.2-beta.1] — 2026-12-04 (Open Beta — UI/UX & Ergonomia)
 
 ### Dodano
@@ -63,5 +89,4 @@ Pełna galeria zrzutów ekranu (`1440×900`, bez danych wrażliwych) znajduje si
 - **Clippy Strict Mode:** Wyczyszczono wszystkie ostrzeżenia `cargo clippy --all-targets -- -D warnings`.
 
 ### Podgląd wizualny (Screenshoty)
-> Zrzuty ekranu dla kolejnych wydań trafiają do `docs/screenshots/v0.9.0/` i są linkowane tutaj w formie:
-> `![Opis widoku](docs/screenshots/v0.9.0/01-nazwa-widoku.png)`
+> Zrzuty ekranu dla kolejnych wydań trafiają do osobnych podkatalogów `docs/screenshots/<wersja>/` (np. `![Adaptacyjny Plan Tygodniowy](docs/screenshots/v0.9.2/01-weekly-planner-hour-zoom.png)`). Pełny indeks zrzutów znajduje się w [`docs/screenshots/README.md`](docs/screenshots/README.md).

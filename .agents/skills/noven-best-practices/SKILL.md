@@ -70,7 +70,7 @@ W aplikacji Noven wszystkie moduły, widoki i przyciski posługują się spójn�
   - W Tauri v2 na systemie Windows domyślnie aktywny jest natywny menedżer przeciągania plików OLE (`IDropTarget`). Przechwytuje on zdarzenia myszy i całkowicie blokuje standardowe zdarzenia HTML5 Drag and Drop (`dragstart`, `dragover`, `drop`).
 - **Zasady ochrony**:
   - **Wyłączenie natywnego drag-drop w oknach**:
-    W [tauri.conf.json](file:///c:/Users/naimad/Documents/Noven/src-tauri/tauri.conf.json) w sekcji każdego okna **musi** być ustawione:
+    W `apps/noven-app/src-tauri/tauri.conf.json` w sekcji każdego okna **musi** być ustawione:
     ```json
     {
       "app": {
@@ -85,7 +85,7 @@ W aplikacji Noven wszystkie moduły, widoki i przyciski posługują się spójn�
     ```
     oraz w kodzie tworzącym okna w Rust: `.drag_and_drop(false)`.
   - **Buforowanie stanu przeciągania w SolidJS**:
-    Zdarzenie `dragend` czyści stan szybciej niż następuje wykonanie `drop`. Używaj dedykowanego store'a ([kanbanDragStore.ts](file:///c:/Users/naimad/Documents/Noven/src/stores/kanbanDragStore.ts)) z buforem opóźnienia i zatrzymuj bąbelkowanie:
+    Zdarzenie `dragend` czyści stan szybciej niż następuje wykonanie `drop`. Używaj dedykowanego store'a (`apps/noven-app/src/stores/kanbanDragStore.ts`) z buforem opóźnienia i zatrzymuj bąbelkowanie:
     ```typescript
     const handleDrop = (e: DragEvent) => {
       e.preventDefault();
@@ -122,7 +122,7 @@ W aplikacji Noven wszystkie moduły, widoki i przyciski posługują się spójn�
 - **Przyczyna**:
   - Używanie przeglądarkowego `prompt()` blokowało wątek interfejsu, wyglądało archaicznie i nie pozwalało na wybór priorytetu, opisu, członka zespołu czy generowania podzadań przez AI.
 - **Zasady ochrony**:
-  - Zawsze stosować dedykowane komponenty modalne (np. [CreateTaskModal.tsx](file:///c:/Users/naimad/Documents/Noven/src/components/kanban/CreateTaskModal.tsx)) z obsługą klawiatury (`Escape`, `Ctrl+Enter`), automatycznym `inputRef.focus()` oraz asynchronicznym wsparciem AI.
+  - Zawsze stosować dedykowane komponenty modalne (np. `apps/noven-app/src/components/kanban/CreateTaskModal.tsx`) z obsługą klawiatury (`Escape`, `Ctrl+Enter`), automatycznym `inputRef.focus()` oraz asynchronicznym wsparciem AI.
 
 ---
 
@@ -157,7 +157,7 @@ Aplikacja Noven musi prezentować najwyższy poziom estetyki wizualnej (efekt "W
 
 3. **Stylistyka Kosmosu Antigravity**:
    - Głębokie tła: `#0d0d12`, `#131318`, `#1a1a24`.
-   - Dynamiczny canvas WebGL w tle ekranu startowego ([AntigravityCanvas.tsx](file:///c:/Users/naimad/Documents/Noven/src/components/layout/AntigravityCanvas.tsx)).
+   - Dynamiczny canvas WebGL w tle ekranu startowego (`apps/noven-app/src/components/layout/AntigravityCanvas.tsx`).
    - Szklany glassmorphism z `backdrop-filter: blur(16px)` oraz obramowania z subtelnym świeceniem `box-shadow: 0 0 14px rgba(99, 102, 241, 0.25)`.
    - Typografia monospace (`JetBrains Mono`, `Fira Code`) dla identyfikatorów atomów, telemetrii JIT oraz czasów wykonania.
 
@@ -170,9 +170,9 @@ Aplikacja Noven musi prezentować najwyższy poziom estetyki wizualnej (efekt "W
 
 Przed zatwierdzeniem jakichkolwiek zmian upewnij się, że:
 
-1. [ ] **Kompilacja TypeScript / SolidJS**: Uruchomiono `npm run build` i zakończył się kodem 0.
-2. [ ] **Kompilacja i Linter Rust**: Uruchomiono `cargo check` w katalogu `src-tauri` bez ostrzeżeń krytycznych.
-3. [ ] **Testy Jednostkowe**: Uruchomiono `cargo test --lib` i wszystkie testy (w tym parser NVT i baza danych) przechodzą pomyślnie.
+1. [ ] **Kompilacja TypeScript / SolidJS**: Uruchomiono `npm run typecheck` oraz `npm run build` w katalogu głównym i zakończyły się kodem 0.
+2. [ ] **Kompilacja i Linter Rust**: Uruchomiono `cargo clippy --workspace --all-targets -- -D warnings` bez ostrzeżeń.
+3. [ ] **Testy Jednostkowe**: Uruchomiono `cargo test --workspace --lib` i `npm test` (lub zbiorczo `npm run verify`) — wszystkie testy przechodzą pomyślnie.
 4. [ ] **Brak Emotek w UI**: Przejrzano nowe komponenty pod kątem obecności niepożądanych emotek tekstowych — zastąpiono je komponentami `lucide-solid`.
 5. [ ] **Ochrona Tauri IPC**: Wszelkie listenery zdarzeń sprawdzają `senderId !== INSTANCE_ID`.
 6. [ ] **Obsługa Drag & Drop**: Jeśli tworzono nowe okno lub modyfikowano kanban, upewniono się, że `dragDropEnabled: false` jest ustawione w konfiguracji Tauri.

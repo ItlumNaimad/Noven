@@ -1,6 +1,6 @@
 # Noven dla Agentów AI — MCP Server i Skill NovenText (.nvt)
 
-> Ten dokument jest przewodnikiem zarówno dla **użytkowników aplikacji Noven**, którzy chcą podpiąć zewnętrznego agenta AI (np. Antigravity, Cursor, Claude Desktop, Claude Code CLI, Codex CLI), jak i dla **samych agentów AI**, aby potrafiły poprawnie odkryć, skonfigurować i używać narzędzi Noven w wersji **Open Beta v0.9.0**.
+> Ten dokument jest przewodnikiem zarówno dla **użytkowników aplikacji Noven**, którzy chcą podpiąć zewnętrznego agenta AI (np. Antigravity, Cursor, Claude Desktop, Claude Code CLI, Codex CLI), jak i dla **samych agentów AI**, aby potrafiły poprawnie odkryć, skonfigurować i używać narzędzi Noven (stan źródeł: **`0.9.4-beta-0.5`**; wcześniejszy instalator Open Beta **`v0.9.2-beta.1`** obsługuje 49 narzędzi i nie zawiera jeszcze `noven_search`, `noven_patch_note` ani bloków `task_list{}` / `kanban{}`).
 
 ---
 
@@ -9,24 +9,24 @@
 W repozytorium projektu [`https://github.com/ItlumNaimad/Noven`](https://github.com/ItlumNaimad/Noven) znajdują się dwa kluczowe komponenty do współpracy z zewnętrznymi agentami AI:
 
 1. **Noven MCP Server (`mcp-server/index.js`, v2.1.0)**
-   Lokalny serwer **Model Context Protocol (stdio JSON-RPC)** łączący agenta AI bezpośrednio z bazą danych SQLite aplikacji Noven (`noven.db`):
-   - **49 narzędzi MCP** (projekty, kolumny, zadania Kanban, planowanie czasowe, Kokpit Dnia, kalendarz z wydarzeniami wielodniowymi i importem `.ics`, sprinty „Iskry”, metryki KPI/burndown/velocity, notatki `.nvt`, graf wiedzy, Vault sync, Git, blokady wieloagentowe).
+   Lokalny mostek **Model Context Protocol (stdio JSON-RPC ↔ HTTP REST)** łączący agenta AI z uruchomioną aplikacją desktopową **Noven Desktop** (jej wbudowanym serwerem Axum na `http://127.0.0.1:${port}`, autoryzowanym tokenem z `.api_token`). Sama baza SQLite (`data.db`) pozostaje własnością działającego procesu aplikacji Noven:
+   - **51 narzędzi MCP** (projekty, kolumny, zadania Kanban, zunifikowane wyszukiwanie `noven_search`, planowanie czasowe, Kokpit Dnia, kalendarz z wydarzeniami wielodniowymi i importem `.ics`, sprinty „Iskry”, metryki KPI/burndown/velocity, notatki `.nvt` z edycją przyrostową `noven_patch_note`, graf wiedzy, Vault sync, Git, blokady wieloagentowe).
    - **3 zasoby MCP:**
      - `noven://projects` — lista projektów i podsumowanie stanu
      - `noven://cockpit` — dzisiejszy stan Kokpitu Dnia (zadania Focus, zaległości, wydarzenia)
      - `noven://nvt-syntax` — wbudowana referencja składni NovumText (`.nvt`)
 
 2. **Skill `noven-text` (`.agents/skills/noven-text/SKILL.md`)**
-   Kompletny podręcznik składni aktywnego formatu dokumentów **NovumText (`.nvt`)**, który uczy agenta AI poprawnego zapisu typografii (`*{bold}`, `_{italic}`, `__{underline}`, `~{strike}`), wyrównania tekstu, tabel ze scalaniem (`colspan`/`rowspan`), calloutów, diagramów Mermaid, obrazów ze skalowaniem oraz aktywnych powiązań z bazą (`@task{}`, `@event{}`, `calendar{}`, `kanban{}`, `burndown{}`, `progress_bar{}`).
+   Kompletny podręcznik składni aktywnego formatu dokumentów **NovumText (`.nvt`)**, który uczy agenta AI poprawnego zapisu typografii (`*{bold}`, `_{italic}`, `__{underline}`, `~{strike}`), wyrównania tekstu, tabel ze scalaniem (`colspan`/`rowspan`), calloutów, diagramów Mermaid, obrazów ze skalowaniem oraz aktywnych powiązań z bazą (`@task{}`, `@event{}`, `task_list{}`, `kanban{}`, `calendar{}`, `burndown{}`, `progress_bar{}`).
 
 ---
 
 ## 2. Jak pobrać i skonfigurować Noven MCP Server
 
 ### Krok 1: Wymagania
-- **Node.js 22.5+** (MCP Server używa wbudowanego modułu `node:sqlite`, bez potrzeby instalowania dodatkowych pakietów npm).
-- Skopiowany / sklonowany katalog repozytorium Noven (zawierający folder `mcp-server/`) lub pobrany pakiet źródłowy z oficjalnego repozytorium GitHub.
-- Uruchomiona przynajmniej raz aplikacja **Noven Desktop**, aby została utworzona baza SQLite (domyślnie `%APPDATA%/noven/noven.db` na Windows, `~/.local/share/noven/noven.db` na Linux lub `~/Library/Application Support/noven/noven.db` na macOS).
+- **Node.js 20+** (zalecane **Node.js 22 LTS**, wymagane m.in. przez natywne `fetch` / `AbortSignal.timeout` bez dodatkowych pakietów npm).
+- **Sklonowane lub rozpakowane repozytorium Noven na dysku:** sam instalator `.msi` / `.exe` z GitHub Releases **nie instaluje** folderów `mcp-server/` ani `.agents/skills/`, dlatego należy zachować kopię repozytorium ze skryptem `mcp-server/index.js`.
+- **Uruchomiona w tle aplikacja Noven Desktop** podczas używania MCP — przy starcie aplikacja otwiera lub tworzy bazę `data.db` oraz zapisuje aktywny port i token w plikach `.api_port` i `.api_token` w katalogu danych (`%APPDATA%/noven` na Windows, `~/Library/Application Support/noven` na macOS lub `~/.local/share/noven` na Linux).
 
 ### Krok 2A: Automatyczna konfiguracja (Claude Desktop & Cursor)
 ```bash
@@ -49,7 +49,7 @@ Wstaw poniższy blok do pliku konfiguracyjnego swojego klienta MCP (zastępując
 }
 ```
 
-Opcjonalnie możesz jawnie wskazać lokalizację pliku bazy danych:
+Opcjonalnie możesz nadpisać wykrywanie katalogu danych, portu/tokenu API albo katalogu blokad zmiennymi środowiskowymi w `env`:
 
 ```json
 {
@@ -58,7 +58,10 @@ Opcjonalnie możesz jawnie wskazać lokalizację pliku bazy danych:
       "command": "node",
       "args": ["<SCIEZKA_DO_REPO_NOVEN>/mcp-server/index.js"],
       "env": {
-        "NOVEN_DB_PATH": "<SCIEZKA_DO_BAZY>/noven.db"
+        "NOVEN_HOME": "<OPCJONALNY_KATALOG_DANYCH_NOVEN>",
+        "NOVEN_API_PORT": "48901",
+        "NOVEN_API_TOKEN": "<TOKEN_Z_.api_token>",
+        "NOVEN_LOCKS_DIR": "<OPCJONALNY_KATALOG_BLOKAD>"
       }
     }
   }
@@ -69,7 +72,7 @@ Opcjonalnie możesz jawnie wskazać lokalizację pliku bazy danych:
 ```bash
 node mcp-server/test-mcp.js
 ```
-Oczekiwany wynik: zaliczone wszystkie 4 etapy walidacji JSON-RPC (`initialize`, `tools/list >= 40`, `resources/list`, `tools/call: noven_get_status`).
+Oczekiwany wynik: zaliczone testy Lock Guard (`assertResourceUnlocked`) oraz wszystkie etapy walidacji JSON-RPC (`initialize`, `tools/list` zawierające **51** narzędzi, `resources/list` z **3** zasobami oraz `tools/call: noven_get_status` — pełna odpowiedź ze statusem SQLite pochodzi z uruchomionej aplikacji Noven Desktop).
 
 ---
 
@@ -98,15 +101,16 @@ Połącz się z serwerem MCP "noven".
 
 ---
 
-## 5. Przegląd Narzędzi MCP (`noven_*` — 49 narzędzi)
+## 5. Przegląd Narzędzi MCP (`noven_*` — 51 narzędzi)
 
 | Obszar | Narzędzia |
 |---|---|
 | **System & Locki** | `noven_get_status`, `noven_inspect_schema`, `noven_list_locks`, `noven_acquire_lock`, `noven_release_lock` |
 | **Projekty & Kolumny** | `noven_list_projects`, `noven_get_project`, `noven_create_project`, `noven_update_project`, `noven_set_project_target_date`, `noven_list_columns` |
 | **Zadania Kanban** | `noven_list_tasks`, `noven_get_task`, `noven_get_kanban_board`, `noven_create_task`, `noven_update_task`, `noven_move_task`, `noven_schedule_task`, `noven_complete_task`, `noven_delete_task` |
+| **Wyszukiwanie** | `noven_search` *(zadania, notatki z excerptem i wydarzenia)* |
 | **Kokpit & Kalendarz** | `noven_get_cockpit`, `noven_get_week_schedule`, `noven_list_events`, `noven_get_event`, `noven_create_event`, `noven_update_event`, `noven_delete_event`, `noven_import_ics` |
 | **Sprinty & Metryki** | `noven_list_sprints`, `noven_get_active_sprint`, `noven_create_sprint`, `noven_start_sprint`, `noven_end_sprint`, `noven_assign_task_to_sprint`, `noven_get_kpi_summary`, `noven_get_burndown`, `noven_get_velocity` |
-| **Notatki & Graf & Vault** | `noven_list_notes`, `noven_get_note`, `noven_create_note`, `noven_update_note`, `noven_delete_note`, `noven_get_graph`, `noven_get_global_graph`, `noven_parse_nvt`, `noven_vault_sync`, `noven_sync_project_files`, `noven_git_status`, `noven_git_commit` |
+| **Notatki & Graf & Vault** | `noven_list_notes`, `noven_get_note`, `noven_create_note`, `noven_update_note`, `noven_patch_note`, `noven_delete_note`, `noven_get_graph`, `noven_get_global_graph`, `noven_parse_nvt`, `noven_vault_sync`, `noven_sync_project_files`, `noven_git_status`, `noven_git_commit` |
 
-Szczegółowa specyfikacja uruchomieniowa znajduje się w [`mcp-server/README.md`](../mcp-server/README.md).
+Szczegółowa specyfikacja uruchomieniowa znajduje się w [`mcp-server/README.md`](../mcp-server/README.md), a opis lokalnego serwera REST/WebSocket i blokad wieloagentowych w [`.agents/AGENTS.md`](../.agents/AGENTS.md).

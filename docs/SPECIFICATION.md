@@ -2,6 +2,12 @@
 
 # Noven — Dokumentacja Projektowa v1.0
 
+> [!NOTE]
+> **Kontekst struktury Monorepo (`0.9.4-beta-0.5`):** Poniższy dokument stanowi pierwotną specyfikację projektową i model koncepcyjny z etapu *Noven v1.0*. Od kamienia milowego `0.9.4-beta-0.5` kod został podzielony na monorepo:
+> - `src/` → [`apps/noven-app/src/`](../apps/noven-app/src/) (+ współdzielone `@noven/editor` i `@noven/ui-tokens` w `packages/`)
+> - `src-tauri/` → [`apps/noven-app/src-tauri/`](../apps/noven-app/src-tauri/) (+ współdzielone `crates/noven-core/` i `crates/noven-nvt-core/`)
+> - Zbiorczy przegląd aktualnej architektury i komend startowych znajduje się w [`README.md`](../README.md).
+
 ## Spis Treści
 
 ```
