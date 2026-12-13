@@ -11,6 +11,11 @@ node_modules
 dist
 dist-ssr
 *.local
+*.tsbuildinfo
+/target/
+apps/*/src-tauri/gen/schemas
+apps/*/dist
+packages/*/dist
 
 # Editor directories and files
 .vscode/*

@@ -1,40 +1,27 @@
 {
-  "name": "noven",
-  "description": "Noven - Personal Knowledge & Project Workspace",
+  "name": "noven-monorepo",
+  "description": "Noven Ecosystem Monorepo — Noven App, Noven IDE, Shared Packages & Services",
   "private": true,
-  "version": "0.9.2",
+  "version": "0.9.4",
   "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "dev": "vite",
-    "typecheck": "tsc -p tsconfig.app.json --noEmit",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview",
-    "test": "vitest run",
+    "dev": "npm --workspace=@noven/app run dev",
+    "dev:ide": "npm --workspace=@noven/ide run dev",
+    "typecheck": "npm --workspace=@noven/ui-tokens run typecheck && npm --workspace=@noven/editor run typecheck && npm --workspace=@noven/app run typecheck && npm --workspace=@noven/ide run typecheck",
+    "test": "npm --workspace=@noven/ui-tokens run test && npm --workspace=@noven/editor run test && npm --workspace=@noven/app run test && npm --workspace=@noven/ide run test",
+    "build": "npm --workspace=@noven/ui-tokens run build && npm --workspace=@noven/editor run build && npm --workspace=@noven/app run build && npm --workspace=@noven/ide run build",
+    "build:app": "npm --workspace=@noven/app run build",
+    "build:ide": "npm --workspace=@noven/ide run build",
+    "preview": "npm --workspace=@noven/app run preview",
+    "check:boundaries": "node scripts/boundary-check.mjs",
     "verify": "node scripts/verify-and-push.mjs",
     "push": "node scripts/verify-and-push.mjs --push",
     "hooks:install": "git config core.hooksPath .githooks",
-    "tauri": "tauri"
-  },
-  "dependencies": {
-    "@solidjs/router": "^0.15.4",
-    "@tauri-apps/api": "^2.11.1",
-    "@types/d3-force": "^3.0.10",
-    "@types/three": "^0.186.0",
-    "chart.js": "^4.5.1",
-    "d3-force": "^3.0.0",
-    "lucide-solid": "^1.49.0",
-    "mermaid": "^12.2.0",
-    "solid-chartjs": "^1.3.11",
-    "solid-js": "^1.9.13",
-    "three": "^0.186.1"
-  },
-  "devDependencies": {
-    "@tauri-apps/cli": "^2.11.4",
-    "@types/node": "^24.13.2",
-    "jsdom": "^29.1.1",
-    "typescript": "~6.0.2",
-    "vite": "^8.1.1",
-    "vite-plugin-solid": "^2.11.12",
-    "vitest": "^5.0.5"
+    "tauri": "npm --workspace=@noven/app run tauri",
+    "tauri:ide": "npm --workspace=@noven/ide run tauri"
   }
 }

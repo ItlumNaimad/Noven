@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/noven-nvt-core",
+  "crates/noven-core",
+  "apps/noven-app/src-tauri",
+  "apps/noven-ide/src-tauri",
+  "services/marketplace-api",
+]
+
+[workspace.package]
+version = "0.9.4"
+edition = "2021"
+rust-version = "1.77.2"
+authors = ["Damian (ItlumNaimad)"]
+license = "LicenseRef-Noven-NonCommercial-1.0"
+repository = "https://github.com/ItlumNaimad/Noven"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+dirs = "5"
+thiserror = "2.0.21"
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.7", features = ["ws"] }
+tower-http = { version = "0.5", features = ["cors"] }
+rusqlite = { version = "0.31", features = ["bundled"] }
+log = "0.4"
+reqwest = { version = "0.12", features = ["json"] }
