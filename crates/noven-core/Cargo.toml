@@ -1,0 +1,18 @@
+[package]
+name = "noven-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Shared Rust contracts, settings, paths, locks, outbox, and read-only SQLite reader for Noven"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+dirs = { workspace = true }
+thiserror = { workspace = true }
+rusqlite = { workspace = true }
