@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 
 /**
- * Automatyczny test walidacyjny Noven MCP Server (JSON-RPC stdio protocol)
+ * Automatyczny test walidacyjny Noven MCP Server (JSON-RPC stdio protocol + Lock Guard)
  */
 
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertResourceUnlocked } from './index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,8 +18,66 @@ const serverPath = path.resolve(__dirname, 'index.js');
 
 console.log('🧪 Uruchamianie testów walidacyjnych serwera Noven MCP...\n');
 
+const tempLocksDir = fs.mkdtempSync(path.join(os.tmpdir(), 'noven-mcp-locks-'));
+const prevLocksDir = process.env.NOVEN_LOCKS_DIR;
+
+function cleanupTempDir() {
+  if (prevLocksDir === undefined) {
+    delete process.env.NOVEN_LOCKS_DIR;
+  } else {
+    process.env.NOVEN_LOCKS_DIR = prevLocksDir;
+  }
+  fs.rmSync(tempLocksDir, { recursive: true, force: true });
+}
+
+// Bezpośrednia weryfikacja eksportowanego assertResourceUnlocked() przed testami stdio
+try {
+  process.env.NOVEN_LOCKS_DIR = tempLocksDir;
+  const expiredFile = path.join(tempLocksDir, 'expired.lock.json');
+  fs.writeFileSync(
+    expiredFile,
+    JSON.stringify({
+      resource: 'projects/proj-expired',
+      locked_by: 'kimi',
+      until: '2020-01-01T00:00:00Z',
+    })
+  );
+  assert.equal(assertResourceUnlocked(['projects/proj-expired'], 'mcp'), null);
+  assert.equal(fs.existsSync(expiredFile), false);
+
+  const activeFile = path.join(tempLocksDir, 'agent_lock.lock');
+  fs.writeFileSync(
+    activeFile,
+    JSON.stringify({
+      path: 'apps/noven-app/src/',
+      locked_by: 'freebuff',
+      expires_at: '2099-12-31T23:59:59Z',
+      files: ['docs/locked-guide.nvt'],
+    })
+  );
+  assert.equal(assertResourceUnlocked(['apps/noven-app/src/App.tsx'], 'freebuff'), null);
+  const blockedPrefix = assertResourceUnlocked(['apps/noven-app/src/App.tsx'], 'mcp');
+  assert.equal(blockedPrefix?.error, true);
+  assert.equal(blockedPrefix?.code, 'RESOURCE_LOCKED');
+  assert.equal(blockedPrefix?.locked_by, 'freebuff');
+
+  const blockedFiles = assertResourceUnlocked(['docs/locked-guide.nvt'], 'mcp');
+  assert.equal(blockedFiles?.error, true);
+  assert.equal(blockedFiles?.code, 'RESOURCE_LOCKED');
+  fs.unlinkSync(activeFile);
+  console.log('  ✅ [PASS] Bezpośredni test assertResourceUnlocked() (pruning wygasłych + oba schematy + self-actor)');
+} catch (err) {
+  console.error('  ❌ [FAIL] Bezpośredni test assertResourceUnlocked():', err);
+  cleanupTempDir();
+  process.exit(1);
+}
+
 const proc = spawn('node', [serverPath], {
   stdio: ['pipe', 'pipe', 'inherit'],
+  env: {
+    ...process.env,
+    NOVEN_LOCKS_DIR: tempLocksDir,
+  },
 });
 
 let testPassed = true;
@@ -161,14 +223,148 @@ const tests = [
       return false;
     },
   },
+  {
+    name: '6. Lock guard na noven_create_note (RESOURCE_LOCKED dla { resource, until })',
+    beforeSend: () => {
+      fs.writeFileSync(
+        path.join(tempLocksDir, 'proj_locked.lock.json'),
+        JSON.stringify({
+          resource: 'projects/proj-locked',
+          locked_by: 'kimi',
+          until: '2099-12-31T23:59:59Z',
+        })
+      );
+    },
+    request: {
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: {
+        name: 'noven_create_note',
+        arguments: {
+          project_id: 'proj-locked',
+          title: 'Zablokowana notatka',
+        },
+      },
+    },
+    verify: (res) => {
+      try {
+        const payload = JSON.parse(res.result?.content?.[0]?.text || '{}');
+        if (
+          res.result?.isError === true &&
+          payload.error === true &&
+          payload.code === 'RESOURCE_LOCKED' &&
+          payload.locked_by === 'kimi'
+        ) {
+          console.log('  ✅ [PASS] noven_create_note zablokowane kodem RESOURCE_LOCKED (locked_by: kimi)');
+          return true;
+        }
+      } catch {}
+      console.error('  ❌ [FAIL] Oczekiwano RESOURCE_LOCKED dla noven_create_note:', res);
+      return false;
+    },
+  },
+  {
+    name: '7. Lock guard na noven_patch_note (RESOURCE_LOCKED dla { path, expires_at, files })',
+    beforeSend: () => {
+      fs.writeFileSync(
+        path.join(tempLocksDir, 'note_locked.lock'),
+        JSON.stringify({
+          path: 'notes/note-locked',
+          locked_by: 'antigravity',
+          expires_at: '2099-12-31T23:59:59Z',
+          files: ['docs/architecture.nvt'],
+        })
+      );
+    },
+    request: {
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'tools/call',
+      params: {
+        name: 'noven_patch_note',
+        arguments: {
+          project_id: 'proj-open',
+          note_id: 'note-locked',
+          mode: 'append',
+          content: 'test',
+        },
+      },
+    },
+    verify: (res) => {
+      try {
+        const payload = JSON.parse(res.result?.content?.[0]?.text || '{}');
+        if (
+          res.result?.isError === true &&
+          payload.error === true &&
+          payload.code === 'RESOURCE_LOCKED' &&
+          payload.locked_by === 'antigravity'
+        ) {
+          console.log('  ✅ [PASS] noven_patch_note zablokowane kodem RESOURCE_LOCKED (locked_by: antigravity)');
+          return true;
+        }
+      } catch {}
+      console.error('  ❌ [FAIL] Oczekiwano RESOURCE_LOCKED dla noven_patch_note:', res);
+      return false;
+    },
+  },
+  {
+    name: '8. Lock guard na noven_git_commit (prefix match na apps/noven-app)',
+    beforeSend: () => {
+      fs.writeFileSync(
+        path.join(tempLocksDir, 'git_locked.lock.json'),
+        JSON.stringify({
+          resource: 'apps/noven-app',
+          locked_by: 'freebuff',
+          until: '2099-12-31T23:59:59Z',
+        })
+      );
+    },
+    request: {
+      jsonrpc: '2.0',
+      id: 8,
+      method: 'tools/call',
+      params: {
+        name: 'noven_git_commit',
+        arguments: {
+          path: 'apps/noven-app/src',
+          message: '[mcp] test: should be blocked',
+        },
+      },
+    },
+    verify: (res) => {
+      try {
+        const payload = JSON.parse(res.result?.content?.[0]?.text || '{}');
+        if (
+          res.result?.isError === true &&
+          payload.error === true &&
+          payload.code === 'RESOURCE_LOCKED' &&
+          payload.locked_by === 'freebuff'
+        ) {
+          console.log('  ✅ [PASS] noven_git_commit zablokowane kodem RESOURCE_LOCKED (locked_by: freebuff)');
+          return true;
+        }
+      } catch {}
+      console.error('  ❌ [FAIL] Oczekiwano RESOURCE_LOCKED dla noven_git_commit:', res);
+      return false;
+    },
+  },
 ];
 
 let currentTestIdx = 0;
 
+function dispatchCurrentTest() {
+  const current = tests[currentTestIdx];
+  if (typeof current.beforeSend === 'function') {
+    current.beforeSend();
+  }
+  send(current.request);
+}
+
 proc.stdout.on('data', (chunk) => {
   buffer += chunk.toString();
   const lines = buffer.split('\n');
-  buffer = lines.pop(); // reszta po ostatnim znaku nowej linii
+  buffer = lines.pop();
 
   for (const line of lines) {
     if (!line.trim()) continue;
@@ -182,11 +378,11 @@ proc.stdout.on('data', (chunk) => {
 
         currentTestIdx++;
         if (currentTestIdx < tests.length) {
-          send(tests[currentTestIdx].request);
+          dispatchCurrentTest();
         } else {
-          // Wszystkie testy zakończone
           proc.stdin.end();
           proc.kill();
+          cleanupTempDir();
           console.log('\n========================================');
           if (testPassed) {
             console.log('🎉 Wszystkie testy serwera MCP zaliczone pomyślnie!');
@@ -203,5 +399,4 @@ proc.stdout.on('data', (chunk) => {
   }
 });
 
-// Rozpoczęcie pierwszego testu
-send(tests[0].request);
+dispatchCurrentTest();

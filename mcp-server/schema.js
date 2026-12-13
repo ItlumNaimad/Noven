@@ -25,7 +25,7 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        resource: { type: 'string', description: 'Ścieżka zasobu/pliku np. src-tauri/src/db/' },
+        resource: { type: 'string', description: 'Ścieżka zasobu/pliku np. apps/noven-app/src-tauri/src/db/' },
         locked_by: { type: 'string', description: 'Nazwa agenta np. antigravity, freebuff, kimi, mcp' },
         ttl_seconds: { type: 'number', description: 'Czas wygaśnięcia blokady w sekundach (domyślnie 7200)' },
         force: { type: 'boolean', description: 'Wymuś przejęcie istniejącej blokady' },
