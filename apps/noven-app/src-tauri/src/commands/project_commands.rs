@@ -123,3 +123,47 @@ pub async fn pick_directory() -> Result<Option<String>, String> {
 
     Ok(folder.map(|p| p.to_string_lossy().to_string()))
 }
+
+#[tauri::command]
+pub fn launch_noven_ide(
+    project_id: Option<String>,
+    lite_path: Option<String>,
+) -> Result<(), String> {
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    let mut args: Vec<String> = Vec::new();
+    if let Some(pid) = project_id.filter(|s| !s.trim().is_empty()) {
+        args.push("--project".to_string());
+        args.push(pid);
+    }
+    if let Some(path) = lite_path.filter(|s| !s.trim().is_empty()) {
+        args.push("--lite".to_string());
+        args.push(path);
+    }
+
+    let exe_name = if cfg!(windows) { "noven-ide.exe" } else { "noven-ide" };
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    if let Ok(current_exe) = std::env::current_exe() {
+        if let Some(parent) = current_exe.parent() {
+            candidates.push(parent.join(exe_name));
+            // W trybie dev w monorepo: target/debug/app.exe -> target/debug/noven-ide.exe
+            if cfg!(windows) {
+                candidates.push(parent.join("Noven IDE.exe"));
+            }
+        }
+    }
+    candidates.push(PathBuf::from(exe_name));
+
+    for bin in candidates {
+        if bin.is_absolute() && !bin.exists() {
+            continue;
+        }
+        if let Ok(_child) = Command::new(&bin).args(&args).spawn() {
+            return Ok(());
+        }
+    }
+
+    Err("Nie znaleziono pliku wykonywalnego Noven IDE (noven-ide). Upewnij się, że aplikacja Noven IDE jest zbudowana lub dostępna w PATH.".to_string())
+}

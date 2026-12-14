@@ -8,6 +8,7 @@ pub mod git;
 pub mod graph;
 pub mod calendar;
 pub mod search;
+pub mod themes;
 
 use axum::{
     extract::State,
@@ -16,10 +17,26 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use crate::api_server::middleware::require_auth;
+use crate::api_server::middleware::{idempotency_guard, require_auth};
 use crate::api_server::ws::ws_handler;
 use crate::db::connection::Database;
 use crate::events::{EventBus, NovenEvent, Source};
+
+pub fn check_optimistic_timestamp(
+    base_updated_at: Option<&str>,
+    current_updated_at: &str,
+    entity_label: &str,
+) -> Result<(), crate::api_server::error::ApiError> {
+    if let Some(base) = base_updated_at.map(str::trim).filter(|s| !s.is_empty()) {
+        if !current_updated_at.trim().is_empty() && base < current_updated_at {
+            return Err(crate::api_server::error::ApiError::Conflict(format!(
+                "Konflikt wersji {}: dane zostały zmodyfikowane po {} (aktualna wersja: {})",
+                entity_label, base, current_updated_at
+            )));
+        }
+    }
+    Ok(())
+}
 
 pub fn resolve_request_source(headers: &HeaderMap, payload_source: Option<&str>) -> Source {
     if let Some(raw) = payload_source.map(str::trim).filter(|s| !s.is_empty()) {
@@ -89,6 +106,9 @@ pub fn create_router(state: AppState) -> Router {
         .merge(calendar::router())
         // Unified Search
         .merge(search::router())
+        // Shared .nvtheme Themes
+        .merge(themes::router())
+        .route_layer(axum::middleware::from_fn_with_state(state.clone(), idempotency_guard))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), require_auth));
 
     // 2. Trasy publiczne (Health check) + WebSocket
