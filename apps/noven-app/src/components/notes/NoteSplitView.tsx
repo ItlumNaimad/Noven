@@ -138,6 +138,7 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
   const [title, setTitle] = createSignal('');
   const [lastSavedContent, setLastSavedContent] = createSignal('');
   const [lastSavedTitle, setLastSavedTitle] = createSignal('');
+  const [noteFilePath, setNoteFilePath] = createSignal<string | null>(null);
   const [html, setHtml] = createSignal('');
   const [parseMs, setParseMs] = createSignal<number | null>(null);
   const [loading, setLoading] = createSignal(true);
@@ -803,6 +804,7 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
       const loadedContent = note.content || '';
       setTitle(loadedTitle);
       setContent(loadedContent);
+      setNoteFilePath(note.file_path || null);
       setLastSavedTitle(loadedTitle);
       setLastSavedContent(loadedContent);
       undoStack.reset(loadedContent, 0, 0);
@@ -2168,6 +2170,29 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
               <BookOpen size={13} />
               <span>Przewodnik NVT</span>
             </button>
+
+            {/* Otwórz w Noven IDE */}
+            <Show when={noteFilePath()}>
+              <button
+                type="button"
+                class="btn-header-pill"
+                onClick={async () => {
+                  try {
+                    await invoke('launch_noven_ide', {
+                      projectId: props.projectId,
+                      litePath: noteFilePath(),
+                    });
+                    toastStore.info('Otwieranie notatki w Noven IDE...');
+                  } catch (e: any) {
+                    toastStore.error(`${e}`);
+                  }
+                }}
+                title="Otwórz ten plik w Noven IDE (tryb Lite)"
+              >
+                <Code2 size={13} />
+                <span>IDE</span>
+              </button>
+            </Show>
           </Show>
 
           {/* Tryb Skupienia (Zen) */}
