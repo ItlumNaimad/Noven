@@ -1,7 +1,24 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import { createComponent } from 'solid-js';
 import App from '../App';
+import { ideApi } from '../services/ideApi';
+import { ideStore } from '../stores/ideStore';
+import {
+  flushPromises,
+  installJsdomPolyfills,
+  makeDefaultSyncState,
+  makeSampleProjectContext,
+  resetIdeStoresForTest,
+} from './testHelpers';
+
+beforeAll(() => {
+  installJsdomPolyfills();
+});
+
+beforeEach(async () => {
+  await resetIdeStoresForTest();
+});
 
 describe('@noven/ide shell (IDE-01 & IDE-03)', () => {
   it('switches cleanly between Catalyst Welcome (IDE-01), Noven Lite (IDE-03), and Full IDE', () => {
@@ -88,6 +105,45 @@ describe('@noven/ide shell (IDE-01 & IDE-03)', () => {
     const closeBtn = container.querySelector('[data-testid="close-tab-tab-untitled-1"]') as HTMLButtonElement;
     closeBtn.click();
     expect(container.querySelectorAll('[role="tab"]').length).toBe(initialTabs);
+
+    dispose();
+    container.remove();
+  });
+
+  it('honors combined --project + --lite launch context and expands directly into bound Full IDE project', async () => {
+    const sampleCtx = makeSampleProjectContext();
+    vi.spyOn(ideApi, 'getLaunchContext').mockResolvedValue({
+      project_id: sampleCtx.project.id,
+      lite_path: 'C:/Projects/LightlessVR/docs/00-Architecture.nvt',
+      workspace_path: 'C:/Projects/LightlessVR',
+      initial_mode: 'lite',
+    });
+    vi.spyOn(ideApi, 'readWorkspaceFile').mockResolvedValue('# Lightless VR Architecture\n+[ ] Test @task{NV-42}');
+    vi.spyOn(ideApi, 'fetchProjectContext').mockResolvedValue({
+      project_id: sampleCtx.project.id,
+      context: sampleCtx,
+      sync: makeDefaultSyncState({ status: 'online', api_port: 48901 }),
+      conflicts: [],
+    });
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const dispose = render(() => createComponent(App, {}), container);
+
+    await flushPromises(6);
+
+    expect(container.querySelector('[data-testid="lite-workspace-shell"]')).not.toBeNull();
+    expect(ideStore.activeProjectId()).toBe(sampleCtx.project.id);
+    expect(container.textContent).toContain('# Lightless VR Architecture');
+
+    // Expand to Full IDE -> opens IDE-02 directly bound to proj-godot-1
+    const expandBtn = container.querySelector('[data-testid="expand-to-full-ide"]') as HTMLButtonElement;
+    expandBtn.click();
+    await flushPromises(4);
+
+    expect(container.querySelector('[data-testid="full-ide-view"]')).not.toBeNull();
+    expect(ideStore.activeProjectId()).toBe(sampleCtx.project.id);
+    expect(container.querySelector('[data-testid="context-hud-panel"]')?.textContent).toContain('Iskra 4: Audio HUD');
 
     dispose();
     container.remove();

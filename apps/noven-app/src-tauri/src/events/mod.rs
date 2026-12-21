@@ -60,6 +60,14 @@ pub enum DomainEvent {
         imported_count: usize,
         project_id: Option<String>,
     },
+    #[serde(rename = "theme.changed")]
+    ThemeChanged {
+        theme: String,
+        #[serde(default)]
+        accent_color: Option<String>,
+        #[serde(default)]
+        custom_theme_path: Option<String>,
+    },
 }
 
 impl DomainEvent {
@@ -83,6 +91,7 @@ impl DomainEvent {
             DomainEvent::CalendarUpdated(_) => "calendar.updated",
             DomainEvent::CalendarDeleted { .. } => "calendar.deleted",
             DomainEvent::CalendarImported { .. } => "calendar.imported",
+            DomainEvent::ThemeChanged { .. } => "theme.changed",
         }
     }
 
@@ -128,6 +137,17 @@ impl DomainEvent {
                 project_id,
             } => {
                 serde_json::json!({ "imported_count": imported_count, "project_id": project_id })
+            }
+            DomainEvent::ThemeChanged {
+                theme,
+                accent_color,
+                custom_theme_path,
+            } => {
+                serde_json::json!({
+                    "theme": theme,
+                    "accent_color": accent_color,
+                    "custom_theme_path": custom_theme_path,
+                })
             }
         }
     }
@@ -205,6 +225,9 @@ impl EventBus {
                     }
                     "vault.changed" => {
                         let _ = handle.emit("vault-changed", &payload);
+                    }
+                    "theme.changed" => {
+                        let _ = handle.emit("theme-changed", &noven_event);
                     }
                     _ => {}
                 }

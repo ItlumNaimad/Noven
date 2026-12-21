@@ -1,7 +1,25 @@
-use noven_core::{locks, source::Source, LockEntry};
-use noven_nvt_core::{AstNode, Lexer, Parser, Renderer};
+pub mod bridge;
+pub mod cli;
+pub mod diff_locks;
+pub mod fs_git;
+pub mod nvt_live;
+pub mod pty;
+
+pub use nvt_live::NvtPreviewResult;
+
+use bridge::{
+    ActiveThemeResponse, FlushOutboxResult, IdeBridgeState, MutationBridgeResult, MutationRequest,
+    ProjectContextBridgeResult, SyncConflictRecord, SyncStatusState, ThemeDescriptor,
+};
+use cli::LaunchContext;
+use diff_locks::ThreeWayDiffResult;
+use fs_git::{TodoNovenItem, WorkspaceGitStatus, WorkspaceTreeNode, WorkspaceWriteResult};
+use noven_core::{locks, outbox, paths, source::Source, LockEntry, Project};
+use pty::{PtyManager, PtyOutputEvent};
 use serde::{Deserialize, Serialize};
-use std::time::Instant;
+use std::fs;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct IdeStatusResponse {
@@ -11,80 +29,6 @@ pub struct IdeStatusResponse {
     pub source: String,
     pub active_locks_count: usize,
     pub nvt_core_ready: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct NvtPreviewResult {
-    pub html: String,
-    pub node_count: usize,
-    pub directive_count: usize,
-    pub task_count: usize,
-    pub parse_ms: f64,
-}
-
-fn collect_ast_metrics(node: &AstNode, node_count: &mut usize, directive_count: &mut usize, task_count: &mut usize) {
-    *node_count += 1;
-    match node {
-        AstNode::Document(children)
-        | AstNode::Paragraph(children)
-        | AstNode::List(children)
-        | AstNode::ListItem(children)
-        | AstNode::EnumList(children)
-        | AstNode::Bold(children)
-        | AstNode::Italic(children)
-        | AstNode::Strikethrough(children)
-        | AstNode::Underline(children) => {
-            for child in children {
-                collect_ast_metrics(child, node_count, directive_count, task_count);
-            }
-        }
-        AstNode::Heading { content, .. }
-        | AstNode::EnumItem(_, content)
-        | AstNode::SizePlus(_, content)
-        | AstNode::SizeMinus(_, content)
-        | AstNode::ColoredText { content, .. }
-        | AstNode::TextAlign { content, .. } => {
-            for child in content {
-                collect_ast_metrics(child, node_count, directive_count, task_count);
-            }
-        }
-        AstNode::Checkbox { content, .. } => {
-            *task_count += 1;
-            for child in content {
-                collect_ast_metrics(child, node_count, directive_count, task_count);
-            }
-        }
-        AstNode::Callout { content, .. } => {
-            *directive_count += 1;
-            for child in content {
-                collect_ast_metrics(child, node_count, directive_count, task_count);
-            }
-        }
-        AstNode::LiveWidget { .. } => {
-            *directive_count += 1;
-        }
-        AstNode::Table { rows, .. } => {
-            for row in rows {
-                for cell in row {
-                    for child in &cell.content {
-                        collect_ast_metrics(child, node_count, directive_count, task_count);
-                    }
-                }
-            }
-        }
-        AstNode::HorizontalRule(_)
-        | AstNode::VerticalRule(_)
-        | AstNode::CodeBlock(_, _)
-        | AstNode::LiveEvent(_)
-        | AstNode::PointLink(_)
-        | AstNode::RawBlock(_)
-        | AstNode::ModuleHeader(_)
-        | AstNode::FontBase(_)
-        | AstNode::Text(_)
-        | AstNode::LineBreak
-        | AstNode::InlineCode(_)
-        | AstNode::MermaidBlock(_) => {}
-    }
 }
 
 pub fn build_ide_status() -> IdeStatusResponse {
@@ -100,29 +44,57 @@ pub fn build_ide_status() -> IdeStatusResponse {
 }
 
 pub fn render_nvt_preview_core(content: &str) -> NvtPreviewResult {
-    let started = Instant::now();
-    let mut lexer = Lexer::new(content);
-    let tokens = lexer.tokenize();
-    let ast = Parser::parse(tokens);
-    let html = Renderer::render(&ast);
-
-    let mut node_count = 0usize;
-    let mut directive_count = 0usize;
-    let mut task_count = 0usize;
-    collect_ast_metrics(&ast, &mut node_count, &mut directive_count, &mut task_count);
-
-    NvtPreviewResult {
-        html,
-        node_count,
-        directive_count,
-        task_count,
-        parse_ms: started.elapsed().as_secs_f64() * 1000.0,
-    }
+    nvt_live::render_nvt_preview_with_context(content, None, None)
 }
 
 pub fn check_ide_resource_lock(resource: &str) -> Option<LockEntry> {
     let ide_actor = Source::NovenIde.to_string();
     locks::is_resource_locked(resource, Some(&ide_actor))
+}
+
+fn discover_online_api_credentials() -> (u16, Option<String>) {
+    let mut port: Option<u16> = None;
+    let mut token: Option<String> = None;
+
+    for dir in paths::get_noven_dirs() {
+        if port.is_none() {
+            if let Ok(raw) = fs::read_to_string(dir.join(".api_port")) {
+                if let Ok(parsed) = raw.trim().parse::<u16>() {
+                    if parsed > 0 {
+                        port = Some(parsed);
+                    }
+                }
+            }
+        }
+        if token.is_none() {
+            if let Ok(raw) = fs::read_to_string(dir.join(".api_token")) {
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() {
+                    token = Some(trimmed.to_string());
+                }
+            }
+        }
+    }
+
+    (port.unwrap_or(bridge::DEFAULT_API_PORT), token)
+}
+
+async fn sync_lock_to_online_api(
+    bridge: &IdeBridgeState,
+    endpoint: &str,
+    payload: serde_json::Value,
+) {
+    let (port, token) = discover_online_api_credentials();
+    let url = format!("http://127.0.0.1:{port}{endpoint}");
+    let mut req = bridge
+        .http
+        .post(&url)
+        .header("X-Noven-Source", "noven_ide")
+        .json(&payload);
+    if let Some(ref tok) = token {
+        req = req.bearer_auth(tok);
+    }
+    let _ = req.send().await;
 }
 
 pub mod commands {
@@ -134,8 +106,22 @@ pub mod commands {
     }
 
     #[tauri::command]
-    pub fn parse_nvt_preview(content: String) -> NvtPreviewResult {
-        render_nvt_preview_core(&content)
+    pub fn get_launch_context(bridge: State<'_, Arc<IdeBridgeState>>) -> LaunchContext {
+        bridge
+            .launch_context
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    #[tauri::command]
+    pub fn parse_nvt_preview(
+        content: String,
+        project_id: Option<String>,
+        bridge: State<'_, Arc<IdeBridgeState>>,
+    ) -> NvtPreviewResult {
+        let cached = bridge.cached_context.lock().ok().and_then(|g| g.clone());
+        nvt_live::render_nvt_preview_with_context(&content, project_id.as_deref(), cached.as_ref())
     }
 
     #[tauri::command]
@@ -147,15 +133,371 @@ pub mod commands {
     pub fn check_resource_lock(resource: String) -> Option<LockEntry> {
         check_ide_resource_lock(&resource)
     }
+
+    #[tauri::command]
+    pub async fn acquire_ide_lock(
+        resource: String,
+        ttl_seconds: Option<u64>,
+        bridge: State<'_, Arc<IdeBridgeState>>,
+    ) -> Result<LockEntry, String> {
+        let entry = diff_locks::acquire_ide_lock_impl(&resource, ttl_seconds)?;
+        sync_lock_to_online_api(
+            bridge.inner().as_ref(),
+            "/api/locks",
+            serde_json::json!({
+                "resource": entry.resource,
+                "locked_by": "noven_ide",
+                "ttl_seconds": ttl_seconds,
+                "force": true,
+            }),
+        )
+        .await;
+        Ok(entry)
+    }
+
+    #[tauri::command]
+    pub async fn release_ide_lock(
+        resource: String,
+        force: Option<bool>,
+        bridge: State<'_, Arc<IdeBridgeState>>,
+    ) -> Result<bool, String> {
+        let force_flag = force.unwrap_or(false);
+        let released = diff_locks::release_ide_lock_impl(&resource, force_flag)?;
+        sync_lock_to_online_api(
+            bridge.inner().as_ref(),
+            "/api/locks/release",
+            serde_json::json!({
+                "resource": resource,
+                "locked_by": "noven_ide",
+                "force": force_flag,
+            }),
+        )
+        .await;
+        Ok(released)
+    }
+
+    #[tauri::command]
+    pub fn compute_three_way_diff(
+        base: String,
+        sqlite_truth: String,
+        disk_agent: String,
+    ) -> ThreeWayDiffResult {
+        diff_locks::compute_three_way_diff_impl(&base, &sqlite_truth, &disk_agent)
+    }
+
+    #[tauri::command]
+    pub fn get_sync_state(
+        project_id: Option<String>,
+        bridge: State<'_, Arc<IdeBridgeState>>,
+    ) -> SyncStatusState {
+        let resolved_pid = project_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                bridge
+                    .cached_context
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|c| c.project.id.clone()))
+            });
+
+        let mut snapshot = bridge
+            .sync_state
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+
+        if let Some(ref pid) = resolved_pid {
+            let outbox_path = bridge.outbox_file_path_for(pid);
+            snapshot.outbox_count = outbox::read_pending_mutations_from_path(&outbox_path)
+                .map(|v| v.len())
+                .unwrap_or(0);
+            snapshot.conflict_count = bridge.list_persisted_conflicts_impl(pid).len();
+        }
+
+        snapshot
+    }
+
+    #[tauri::command]
+    pub async fn fetch_project_context(
+        project_id: Option<String>,
+        workspace_path: Option<String>,
+        bridge: State<'_, Arc<IdeBridgeState>>,
+    ) -> Result<ProjectContextBridgeResult, String> {
+        bridge
+            .fetch_project_context_impl(project_id, workspace_path)
+            .await
+    }
+
+    #[tauri::command]
+    pub async fn list_projects_bridge(
+        bridge: State<'_, Arc<IdeBridgeState>>,
+    ) -> Result<Vec<Project>, String> {
+        bridge.list_projects_impl().await
+    }
+
+    #[tauri::command]
+    pub async fn queue_or_send_mutation(
+        request: MutationRequest,
+        app: AppHandle,
+        bridge: State<'_, Arc<IdeBridgeState>>,
+    ) -> Result<MutationBridgeResult, String> {
+        let result = bridge.queue_or_send_mutation_impl(request).await?;
+        let _ = app.emit("ide:sync-state", &result.sync);
+        if let Some(ref conflict) = result.conflict {
+            let _ = app.emit("ide:sync-conflict", conflict);
+        }
+        Ok(result)
+    }
+
+    #[tauri::command]
+    pub async fn flush_outbox(
+        project_id: String,
+        app: AppHandle,
+        bridge: State<'_, Arc<IdeBridgeState>>,
+    ) -> Result<FlushOutboxResult, String> {
+        bridge.flush_outbox_impl(&project_id, Some(&app)).await
+    }
+
+    #[tauri::command]
+    pub async fn start_noven_app_background(
+        project_id: Option<String>,
+        app: AppHandle,
+        bridge: State<'_, Arc<IdeBridgeState>>,
+    ) -> Result<SyncStatusState, String> {
+        let sync = bridge
+            .start_noven_app_background_impl(project_id, Some(&app))
+            .await?;
+        bridge::start_ws_listener(app, Arc::clone(bridge.inner()));
+        Ok(sync)
+    }
+
+    #[tauri::command]
+    pub async fn open_in_noven_app(
+        project_id: Option<String>,
+        note_id: Option<String>,
+        bridge: State<'_, Arc<IdeBridgeState>>,
+    ) -> Result<(), String> {
+        bridge.open_in_noven_app_impl(project_id, note_id).await
+    }
+
+    #[tauri::command]
+    pub async fn connect_app_ws(
+        app: AppHandle,
+        bridge: State<'_, Arc<IdeBridgeState>>,
+    ) -> Result<bool, String> {
+        bridge::start_ws_listener(app, Arc::clone(bridge.inner()));
+        Ok(true)
+    }
+
+    #[tauri::command]
+    pub fn list_persisted_conflicts(
+        project_id: String,
+        bridge: State<'_, Arc<IdeBridgeState>>,
+    ) -> Result<Vec<SyncConflictRecord>, String> {
+        Ok(bridge.list_persisted_conflicts_impl(&project_id))
+    }
+
+    #[tauri::command]
+    pub fn resolve_persisted_conflict(
+        project_id: String,
+        conflict_id: String,
+        bridge: State<'_, Arc<IdeBridgeState>>,
+    ) -> Result<bool, String> {
+        bridge.resolve_persisted_conflict_impl(&project_id, &conflict_id)
+    }
+
+    #[tauri::command]
+    pub async fn list_themes_bridge(
+        bridge: State<'_, Arc<IdeBridgeState>>,
+    ) -> Result<Vec<ThemeDescriptor>, String> {
+        bridge.list_themes_impl().await
+    }
+
+    #[tauri::command]
+    pub async fn get_theme_bridge(
+        slug: String,
+        bridge: State<'_, Arc<IdeBridgeState>>,
+    ) -> Result<Option<serde_json::Value>, String> {
+        match bridge.get_theme_impl(&slug).await {
+            Ok(val) => Ok(Some(val)),
+            Err(msg) if msg.contains("Nie znaleziono motywu") => Ok(None),
+            Err(msg) => Err(msg),
+        }
+    }
+
+    #[tauri::command]
+    pub async fn set_active_theme_bridge(
+        theme: String,
+        accent_color: Option<String>,
+        custom_theme_path: Option<String>,
+        bridge: State<'_, Arc<IdeBridgeState>>,
+    ) -> Result<ActiveThemeResponse, String> {
+        bridge
+            .set_active_theme_impl(theme, accent_color, custom_theme_path)
+            .await
+    }
+
+    #[tauri::command]
+    pub fn list_workspace_tree(
+        root_path: String,
+        max_depth: Option<usize>,
+    ) -> Result<Vec<WorkspaceTreeNode>, String> {
+        fs_git::list_workspace_tree_impl(&root_path, max_depth)
+    }
+
+    #[tauri::command]
+    pub fn read_workspace_file(path: String) -> Result<String, String> {
+        fs_git::read_workspace_file_impl(&path)
+    }
+
+    #[tauri::command]
+    pub fn write_workspace_file(
+        path: String,
+        content: String,
+        force_override: Option<bool>,
+    ) -> Result<WorkspaceWriteResult, String> {
+        fs_git::write_workspace_file_impl(&path, &content, force_override.unwrap_or(false))
+    }
+
+    #[tauri::command]
+    pub fn scan_todo_noven(root_path: String) -> Result<Vec<TodoNovenItem>, String> {
+        fs_git::scan_todo_noven_impl(&root_path)
+    }
+
+    #[tauri::command]
+    pub fn get_workspace_git_status(root_path: String) -> Result<WorkspaceGitStatus, String> {
+        fs_git::get_workspace_git_status_impl(&root_path)
+    }
+
+    #[tauri::command]
+    pub fn get_file_git_head_content(
+        root_path: String,
+        rel_path: String,
+    ) -> Result<Option<String>, String> {
+        fs_git::get_file_git_head_content_impl(&root_path, rel_path)
+    }
+
+    #[tauri::command]
+    pub fn get_file_git_diff(root_path: String, rel_path: String) -> Result<String, String> {
+        fs_git::get_file_git_diff_impl(&root_path, rel_path)
+    }
+
+    #[tauri::command]
+    pub fn pick_workspace_folder() -> Result<Option<String>, String> {
+        Ok(fs_git::pick_workspace_folder_impl())
+    }
+
+    #[tauri::command]
+    pub fn pick_quick_file() -> Result<Option<String>, String> {
+        Ok(fs_git::pick_quick_file_impl())
+    }
+
+    #[tauri::command]
+    pub fn pty_spawn(
+        cwd: Option<String>,
+        cols: u16,
+        rows: u16,
+        on_output: tauri::ipc::Channel<PtyOutputEvent>,
+        pty: State<'_, PtyManager>,
+    ) -> Result<String, String> {
+        pty.spawn_session(cwd, cols, rows, on_output)
+    }
+
+    #[tauri::command]
+    pub fn pty_write(
+        session_id: String,
+        data: String,
+        pty: State<'_, PtyManager>,
+    ) -> Result<(), String> {
+        pty.write_session(&session_id, &data)
+    }
+
+    #[tauri::command]
+    pub fn pty_resize(
+        session_id: String,
+        cols: u16,
+        rows: u16,
+        pty: State<'_, PtyManager>,
+    ) -> Result<(), String> {
+        pty.resize_session(&session_id, cols, rows)
+    }
+
+    #[tauri::command]
+    pub fn pty_kill(session_id: String, pty: State<'_, PtyManager>) -> Result<(), String> {
+        pty.kill_session(&session_id)
+    }
 }
 
 pub fn run() {
+    let args: Vec<String> = std::env::args().collect();
+    let initial_launch = cli::parse_cli_args(&args);
+    let bridge_state = Arc::new(IdeBridgeState::new(initial_launch));
+    let setup_bridge = Arc::clone(&bridge_state);
+    let pty_manager = PtyManager::new();
+
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let parsed = cli::parse_cli_args(&argv);
+            if parsed.initial_mode != "welcome" {
+                let bridge = app.state::<Arc<IdeBridgeState>>();
+                let mut guard = bridge
+                    .launch_context
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                *guard = parsed.clone();
+            }
+            if let Some(window) = app
+                .get_webview_window("main")
+                .or_else(|| app.webview_windows().into_values().next())
+            {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            let _ = app.emit("ide:cli-open", &parsed);
+        }))
+        .manage(bridge_state)
+        .manage(pty_manager)
+        .setup(move |app| {
+            bridge::start_ws_listener(app.handle().clone(), Arc::clone(&setup_bridge));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::get_ide_status,
+            commands::get_launch_context,
             commands::parse_nvt_preview,
             commands::list_active_locks,
-            commands::check_resource_lock
+            commands::check_resource_lock,
+            commands::acquire_ide_lock,
+            commands::release_ide_lock,
+            commands::compute_three_way_diff,
+            commands::get_sync_state,
+            commands::fetch_project_context,
+            commands::list_projects_bridge,
+            commands::queue_or_send_mutation,
+            commands::flush_outbox,
+            commands::start_noven_app_background,
+            commands::open_in_noven_app,
+            commands::connect_app_ws,
+            commands::list_persisted_conflicts,
+            commands::resolve_persisted_conflict,
+            commands::list_themes_bridge,
+            commands::get_theme_bridge,
+            commands::set_active_theme_bridge,
+            commands::list_workspace_tree,
+            commands::read_workspace_file,
+            commands::write_workspace_file,
+            commands::scan_todo_noven,
+            commands::get_workspace_git_status,
+            commands::get_file_git_head_content,
+            commands::get_file_git_diff,
+            commands::pick_workspace_folder,
+            commands::pick_quick_file,
+            commands::pty_spawn,
+            commands::pty_write,
+            commands::pty_resize,
+            commands::pty_kill,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Noven IDE tauri application");
@@ -165,16 +507,10 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::fs;
-    use std::sync::{Mutex, OnceLock};
-
-    fn locks_env_mutex() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-    }
 
     #[test]
     fn test_get_ide_status_uses_noven_ide_source() {
-        let _guard = locks_env_mutex().lock().unwrap();
+        let _guard = crate::diff_locks::shared_locks_env_mutex().lock().unwrap();
         let status = build_ide_status();
         assert_eq!(status.app_name, "Noven IDE");
         assert_eq!(status.identifier, "app.noven.ide");
@@ -195,11 +531,9 @@ mod tests {
 
     #[test]
     fn test_check_resource_lock_with_temp_locks_dir() {
-        let _guard = locks_env_mutex().lock().unwrap();
-        let temp_dir = std::env::temp_dir().join(format!(
-            "noven_ide_locks_test_{}",
-            std::process::id()
-        ));
+        let _guard = crate::diff_locks::shared_locks_env_mutex().lock().unwrap();
+        let temp_dir =
+            std::env::temp_dir().join(format!("noven_ide_locks_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp_dir);
         fs::create_dir_all(&temp_dir).unwrap();
 

@@ -313,3 +313,70 @@ pub struct NvThemeV1 {
     #[serde(default)]
     pub icon_overrides: HashMap<String, String>,
 }
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct ContextColumnSummary {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "default_color")]
+    pub color: String,
+    #[serde(default)]
+    pub is_done: bool,
+    #[serde(default)]
+    pub tasks_count: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct ContextTaskSummary {
+    #[serde(default)]
+    pub short_id: Option<String>,
+    pub title: String,
+    pub column_id: String,
+    #[serde(default)]
+    pub column_name: String,
+    #[serde(default = "default_priority")]
+    pub priority: Priority,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub completed_at: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
+pub struct TasksSummary {
+    pub total: usize,
+    pub open: usize,
+    pub done: usize,
+    pub overdue: usize,
+    #[serde(default)]
+    pub by_id: HashMap<String, ContextTaskSummary>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct NoteIndexEntry {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub file_path: Option<String>,
+    #[serde(default)]
+    pub content_hash: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ProjectContext {
+    pub project: Project,
+    #[serde(default)]
+    pub columns: Vec<ContextColumnSummary>,
+    #[serde(default)]
+    pub active_sprint: Option<Sprint>,
+    #[serde(default)]
+    pub tasks_summary: TasksSummary,
+    #[serde(default)]
+    pub notes_index: Vec<NoteIndexEntry>,
+    #[serde(default)]
+    pub active_locks: Vec<crate::locks::LockEntry>,
+}

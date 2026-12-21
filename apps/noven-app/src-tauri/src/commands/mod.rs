@@ -27,6 +27,7 @@ pub fn get_handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         project_commands::set_project_dir,
         project_commands::open_folder_in_explorer,
         project_commands::pick_directory,
+        project_commands::launch_noven_ide,
         sync_commands::sync_project_vault,
         sync_commands::export_project_vault,
         sync_commands::import_project_vault,

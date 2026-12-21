@@ -384,10 +384,24 @@ export const AppShell: Component = () => {
       }
     });
 
+    const themePromise = listen('theme-changed', (event: { payload?: { source?: string; payload?: { theme?: string; accent_color?: string; custom_theme_path?: string } } }) => {
+      const ev = event.payload;
+      if (!ev || ev.source === 'ui') return;
+      const themePayload = ev.payload;
+      if (themePayload?.theme) {
+        themeManager.applyAppearance({
+          theme: themePayload.theme,
+          accent_color: themePayload.accent_color,
+        });
+        toastStore.info(`Zsynchronizowano motyw: ${themePayload.theme}`);
+      }
+    });
+
     onCleanup(() => {
       window.removeEventListener('keydown', handleGlobalKeyDown);
       window.removeEventListener('settings-updated', handleSettingsUpdated);
       vaultPromise.then((u) => u()).catch(() => {});
+      themePromise.then((u) => u()).catch(() => {});
     });
   });
 

@@ -7,7 +7,7 @@ use axum::{
 };
 use serde::Deserialize;
 use crate::api_server::error::ApiError;
-use crate::api_server::routes::{resolve_request_source, AppState};
+use crate::api_server::routes::{check_optimistic_timestamp, resolve_request_source, AppState};
 use crate::db::models::{Priority, Task};
 use crate::services::TaskService;
 use std::collections::HashSet;
@@ -239,6 +239,7 @@ pub struct UpdateTaskPayload {
     pub actual_hours: Option<f64>,
     pub assignee_id: Option<String>,
     pub source: Option<String>,
+    pub base_updated_at: Option<String>,
 }
 
 async fn update_task(
@@ -251,6 +252,7 @@ async fn update_task(
     if task.project_id != pid {
         return Err(ApiError::NotFound("Zadanie nie należy do projektu".to_string()));
     }
+    check_optimistic_timestamp(payload.base_updated_at.as_deref(), &task.updated_at, "zadania")?;
 
     if let Some(t) = payload.title {
         task.title = t;

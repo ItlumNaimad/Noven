@@ -7,7 +7,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use crate::api_server::error::ApiError;
-use crate::api_server::routes::{resolve_request_source, AppState};
+use crate::api_server::routes::{check_optimistic_timestamp, resolve_request_source, AppState};
 use crate::nvt_parser::{lexer::Lexer, parser::Parser};
 use crate::services::NoteService;
 
@@ -143,6 +143,7 @@ pub struct UpdateNotePayload {
     pub content: Option<String>,
     pub folder: Option<String>,
     pub source: Option<String>,
+    pub base_updated_at: Option<String>,
 }
 
 async fn update_note(
@@ -152,6 +153,10 @@ async fn update_note(
     Json(payload): Json<UpdateNotePayload>,
 ) -> Result<impl IntoResponse, ApiError> {
     let source = resolve_request_source(&headers, payload.source.as_deref());
+    if payload.base_updated_at.is_some() {
+        let existing = NoteService::get_note(&state.db, &nid)?;
+        check_optimistic_timestamp(payload.base_updated_at.as_deref(), &existing.updated_at, "notatki")?;
+    }
 
     let updated = NoteService::update_note(
         &state.db,

@@ -15,6 +15,7 @@ import {
   FolderPlus,
   RefreshCw,
   GitBranch,
+  Code2,
 } from 'lucide-solid';
 import { invoke } from '@tauri-apps/api/core';
 import { toastStore } from '../../services/toastStore';
@@ -90,6 +91,19 @@ export const TabBar: Component<TabBarProps> = (props) => {
       toastStore.info('Otwarto repozytorium w GitHub Desktop');
     } catch (e: any) {
       toastStore.error(`Błąd otwierania GitHub Desktop: ${e}`);
+    }
+  };
+
+  const handleOpenInIde = async () => {
+    if (!props.activeProject?.id) return;
+    try {
+      await invoke('launch_noven_ide', {
+        projectId: props.activeProject.id,
+        litePath: null,
+      });
+      toastStore.info('Uruchamianie Noven IDE dla bieżącego projektu...');
+    } catch (e: any) {
+      toastStore.error(`${e}`);
     }
   };
 
@@ -223,6 +237,15 @@ export const TabBar: Component<TabBarProps> = (props) => {
               title="Otwórz folder projektu w Eksploratorze Windows"
             >
               <FolderOpen size={13} />
+            </button>
+
+            <button
+              type="button"
+              class="tab-sub-btn"
+              onClick={handleOpenInIde}
+              title="Otwórz projekt w Noven IDE"
+            >
+              <Code2 size={13} />
             </button>
 
             <button

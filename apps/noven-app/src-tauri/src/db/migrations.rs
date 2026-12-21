@@ -519,6 +519,25 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         )?;
     }
 
+    if current_version < 14 {
+        apply_migration(
+            conn,
+            14,
+            "
+            -- Tabela idempotentności mutacji Outbox (Noven IDE -> Noven App)
+            CREATE TABLE IF NOT EXISTS processed_mutations (
+                client_mutation_id TEXT PRIMARY KEY,
+                source TEXT NOT NULL DEFAULT 'noven_ide',
+                result_json TEXT NOT NULL,
+                processed_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_processed_mutations_processed_at
+                ON processed_mutations(processed_at);
+            "
+        )?;
+    }
+
     Ok(())
 }
 
@@ -539,7 +558,7 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(version, 13);
+        assert_eq!(version, 14);
     }
 
     #[test]
@@ -604,7 +623,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 13);
+        assert_eq!(version, 14);
 
         // Tabela test_partial nie powinna istnieć w bazie (wycofana przez rollback transakcji)
         let table_exists: bool = conn

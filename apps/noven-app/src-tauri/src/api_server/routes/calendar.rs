@@ -7,7 +7,7 @@ use axum::{
 };
 use serde::Deserialize;
 use crate::api_server::error::ApiError;
-use crate::api_server::routes::{resolve_request_source, AppState};
+use crate::api_server::routes::{check_optimistic_timestamp, resolve_request_source, AppState};
 use crate::db::calendar;
 use crate::db::models::CalendarEvent;
 use crate::events::DomainEvent;
@@ -158,6 +158,7 @@ pub struct UpdateEventPayload {
     pub location: Option<String>,
     pub description: Option<String>,
     pub source: Option<String>,
+    pub base_updated_at: Option<String>,
 }
 
 async fn update_event(
@@ -168,6 +169,7 @@ async fn update_event(
 ) -> Result<impl IntoResponse, ApiError> {
     let mut existing = calendar::get_calendar_event(&state.db, &eid)?
         .ok_or_else(|| ApiError::NotFound(format!("Nie znaleziono wydarzenia: {}", eid)))?;
+    check_optimistic_timestamp(payload.base_updated_at.as_deref(), &existing.updated_at, "wydarzenia")?;
 
     if let Some(t) = payload.title {
         existing.title = t;
