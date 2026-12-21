@@ -4,12 +4,15 @@ import {
   ACCENT_PRESETS,
   themeManager,
   validateNvThemeV1,
+  type NvThemeV1,
 } from './index.ts';
 
 describe('@noven/ui-tokens', () => {
   beforeEach(() => {
     localStorage.clear();
+    themeManager.clearCustomThemeTokens();
     document.documentElement.removeAttribute('data-theme');
+    document.documentElement.removeAttribute('data-nvtheme');
     document.documentElement.style.cssText = '';
   });
 
@@ -124,5 +127,59 @@ describe('@noven/ui-tokens', () => {
     });
     expect(badSchemaRes.valid).toBe(false);
     expect(badSchemaRes.errors.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('applies valid NvThemeV1 tokens, exposes terminal_ansi, and cleans up on clear or standard theme switch', () => {
+    const customTheme: NvThemeV1 = {
+      schema_version: 1,
+      id: 'obsidian-emerald',
+      name: 'Obsidian Emerald',
+      variant: 'midnight',
+      ui_tokens: {
+        '--bg-primary': '#05080a',
+        '--accent': '#10b981',
+        '--ide-hud-glow': 'rgba(16, 185, 129, 0.2)',
+      },
+      syntax_tokens: {
+        keyword: '#34d399',
+      },
+      terminal_ansi: {
+        background: '#05080a',
+        foreground: '#ecfdf5',
+        green: '#10b981',
+      },
+    };
+
+    themeManager.applyNvTheme(customTheme);
+
+    expect(document.documentElement.style.getPropertyValue('--bg-primary')).toBe('#05080a');
+    expect(document.documentElement.style.getPropertyValue('--accent')).toBe('#10b981');
+    expect(document.documentElement.style.getPropertyValue('--ide-hud-glow')).toBe('rgba(16, 185, 129, 0.2)');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('midnight');
+    expect(document.documentElement.getAttribute('data-nvtheme')).toBe('obsidian-emerald');
+    expect(themeManager.getActiveTerminalAnsi()).toEqual({
+      background: '#05080a',
+      foreground: '#ecfdf5',
+      green: '#10b981',
+    });
+
+    // Switching back to standard theme removes custom tokens and clears terminal_ansi
+    themeManager.applyTheme('light', '#6366f1');
+    expect(document.documentElement.style.getPropertyValue('--bg-primary')).toBe('#f8f9fa');
+    expect(document.documentElement.style.getPropertyValue('--ide-hud-glow')).toBe('');
+    expect(document.documentElement.getAttribute('data-nvtheme')).toBeNull();
+    expect(themeManager.getActiveTerminalAnsi()).toBeNull();
+
+    // Rejects invalid/unsafe NvThemeV1
+    expect(() =>
+      themeManager.applyNvTheme({
+        schema_version: 1,
+        id: 'bad',
+        name: 'Bad',
+        variant: 'dark',
+        ui_tokens: { '--bg-primary': 'url(https://bad.test)' },
+        syntax_tokens: {},
+      })
+    ).toThrow(/Invalid NvThemeV1/);
   });
 });
