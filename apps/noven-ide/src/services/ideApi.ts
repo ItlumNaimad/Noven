@@ -1,0 +1,521 @@
+import { Channel, invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import type { NvThemeV1 } from '@noven/ui-tokens';
+import type {
+  ActiveThemeResponse,
+  FlushOutboxResult,
+  IdeCliOpenEvent,
+  IdeConnectionChangedEvent,
+  IdeDomainEvent,
+  IdeStatusResponse,
+  IdeThemeChangedEvent,
+  LaunchContext,
+  LockEntry,
+  MutationBridgeResult,
+  MutationRequest,
+  NvtPreviewResult,
+  ProjectContextBridgeResult,
+  ProjectSummary,
+  PtyOutputEvent,
+  SyncConflictRecord,
+  SyncStatusState,
+  ThemeDescriptor,
+  ThreeWayDiffLine,
+  ThreeWayDiffResult,
+  TodoNovenItem,
+  WorkspaceGitStatus,
+  WorkspaceTreeNode,
+  WorkspaceWriteResult,
+} from '../types/ide';
+
+export function isTauriRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as Record<string, unknown>;
+  return Boolean(win.__TAURI_INTERNALS__ || win.__TAURI__);
+}
+
+async function invokeTauri<T>(
+  command: string,
+  args?: Record<string, unknown>,
+  fallback?: () => T | Promise<T>
+): Promise<T> {
+  if (!isTauriRuntime()) {
+    if (fallback) {
+      return await fallback();
+    }
+    throw new Error(`Tauri runtime unavailable for command: ${command}`);
+  }
+  return await invoke<T>(command, args);
+}
+
+async function listenTauri<T>(
+  eventName: string,
+  handler: (payload: T) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  try {
+    return await listen<T>(eventName, (event) => {
+      handler(event.payload);
+    });
+  } catch {
+    return () => {};
+  }
+}
+
+function escapeHtml(raw: string): string {
+  return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function fallbackParseNvtPreview(content: string): NvtPreviewResult {
+  const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const lines = content.split(/\r?\n/);
+  let nodeCount = 0;
+  let directiveCount = 0;
+  let taskCount = 0;
+  const htmlParts: string[] = [];
+
+  for (const line of lines) {
+    const t = line.trim();
+    if (!t) continue;
+    nodeCount += 1;
+    const h = t.match(/^(#{1,6})\s+(.+)$/);
+    if (h) {
+      htmlParts.push(`<h${h[1].length}>${escapeHtml(h[2])}</h${h[1].length}>`);
+      continue;
+    }
+    if (/^\+\[[ xX/~-]\]\s+/.test(t)) {
+      taskCount += 1;
+      const checked = /^\+\[[xX]\]/.test(t) ? 'checked' : '';
+      const label = t.replace(/^\+\[[ xX/~-]\]\s+/, '');
+      htmlParts.push(
+        `<p class="nvt-checkbox"><input type="checkbox" disabled ${checked} /> ${escapeHtml(label)}</p>`
+      );
+      continue;
+    }
+    if (/^(kanban|burndown|velocity|calendar|progress_bar|box|note|warn|tip|error)\{/.test(t)) {
+      directiveCount += 1;
+      htmlParts.push(`<div class="nvt-directive"><code>${escapeHtml(t)}</code></div>`);
+      continue;
+    }
+    if (/@task\{[^}]+\}/.test(t)) {
+      taskCount += 1;
+    }
+    htmlParts.push(`<p>${escapeHtml(line)}</p>`);
+  }
+
+  const ended = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return {
+    html: htmlParts.join('\n'),
+    node_count: Math.max(1, nodeCount),
+    directive_count: directiveCount,
+    task_count: taskCount,
+    parse_ms: Math.max(0.1, ended - started),
+  };
+}
+
+function fallbackThreeWayDiff(
+  base: string,
+  sqliteTruth: string,
+  diskAgent: string
+): ThreeWayDiffResult {
+  const usesCrlf = diskAgent.includes('\r\n') || base.includes('\r\n');
+  const norm = (s: string) => s.replace(/\r\n/g, '\n').split('\n');
+  const baseLines = norm(base);
+  const sqliteLines = norm(sqliteTruth);
+  const diskLines = norm(diskAgent);
+  const maxLen = Math.max(baseLines.length, sqliteLines.length, diskLines.length);
+
+  const lines: ThreeWayDiffLine[] = [];
+  const merged: string[] = [];
+  let conflictCount = 0;
+
+  for (let i = 0; i < maxLen; i += 1) {
+    const b = baseLines[i] ?? '';
+    const s = sqliteLines[i] ?? '';
+    const d = diskLines[i] ?? '';
+
+    if (s === d) {
+      lines.push({
+        kind: 'unchanged',
+        line_number: i + 1,
+        base_line: b,
+        sqlite_line: s,
+        disk_line: d,
+        merged_line: s,
+      });
+      merged.push(s);
+    } else if (s === b) {
+      lines.push({
+        kind: 'disk_only',
+        line_number: i + 1,
+        base_line: b,
+        sqlite_line: s,
+        disk_line: d,
+        merged_line: d,
+      });
+      merged.push(d);
+    } else if (d === b) {
+      lines.push({
+        kind: 'sqlite_only',
+        line_number: i + 1,
+        base_line: b,
+        sqlite_line: s,
+        disk_line: d,
+        merged_line: s,
+      });
+      merged.push(s);
+    } else {
+      conflictCount += 1;
+      lines.push({
+        kind: 'conflict',
+        line_number: i + 1,
+        base_line: b,
+        sqlite_line: s,
+        disk_line: d,
+        merged_line: null,
+      });
+      merged.push('<<<<<<< SQLite Truth');
+      merged.push(s);
+      merged.push('=======');
+      merged.push(d);
+      merged.push('>>>>>>> Disk / Agent');
+    }
+  }
+
+  const lineEnding = usesCrlf ? '\r\n' : '\n';
+  return {
+    lines,
+    auto_merged: merged.join(lineEnding),
+    has_conflicts: conflictCount > 0,
+    conflict_count: conflictCount,
+    line_ending: lineEnding,
+  };
+}
+
+const DEFAULT_SYNC_STATE: SyncStatusState = {
+  status: 'offline',
+  outbox_count: 0,
+  conflict_count: 0,
+  api_port: null,
+  last_error: null,
+};
+
+export const ideApi = {
+  // Core status & launch
+  async getIdeStatus(): Promise<IdeStatusResponse> {
+    return invokeTauri<IdeStatusResponse>('get_ide_status', undefined, () => ({
+      app_name: 'Noven IDE',
+      identifier: 'app.noven.ide',
+      version: '0.1.0',
+      source: 'noven_ide',
+      active_locks_count: 0,
+      nvt_core_ready: true,
+    }));
+  },
+
+  async getLaunchContext(): Promise<LaunchContext> {
+    return invokeTauri<LaunchContext>('get_launch_context', undefined, () => ({
+      project_id: null,
+      lite_path: null,
+      workspace_path: null,
+      initial_mode: 'welcome',
+    }));
+  },
+
+  async parseNvtPreview(content: string, projectId?: string | null): Promise<NvtPreviewResult> {
+    return invokeTauri<NvtPreviewResult>(
+      'parse_nvt_preview',
+      { content, projectId: projectId ?? null },
+      () => fallbackParseNvtPreview(content)
+    );
+  },
+
+  // Locks & 3-way diff (M2B)
+  async listActiveLocks(): Promise<LockEntry[]> {
+    return invokeTauri<LockEntry[]>('list_active_locks', undefined, () => []);
+  },
+
+  async checkResourceLock(resource: string): Promise<LockEntry | null> {
+    return invokeTauri<LockEntry | null>('check_resource_lock', { resource }, () => null);
+  },
+
+  async acquireIdeLock(resource: string, ttlSeconds?: number): Promise<LockEntry> {
+    return invokeTauri<LockEntry>(
+      'acquire_ide_lock',
+      { resource, ttlSeconds: ttlSeconds ?? 7200 },
+      () => {
+        const now = new Date();
+        const until = new Date(now.getTime() + (ttlSeconds ?? 7200) * 1000);
+        return {
+          resource,
+          locked_by: 'noven_ide',
+          created_at: now.toISOString(),
+          until: until.toISOString(),
+          ttl_seconds: ttlSeconds ?? 7200,
+        };
+      }
+    );
+  },
+
+  async releaseIdeLock(resource: string, force = false): Promise<boolean> {
+    return invokeTauri<boolean>('release_ide_lock', { resource, force }, () => true);
+  },
+
+  async computeThreeWayDiff(
+    base: string,
+    sqliteTruth: string,
+    diskAgent: string
+  ): Promise<ThreeWayDiffResult> {
+    return invokeTauri<ThreeWayDiffResult>(
+      'compute_three_way_diff',
+      { base, sqliteTruth, diskAgent },
+      () => fallbackThreeWayDiff(base, sqliteTruth, diskAgent)
+    );
+  },
+
+  // Bridge, RO-DB, Outbox & WS (M2A)
+  async getSyncState(projectId?: string | null): Promise<SyncStatusState> {
+    return invokeTauri<SyncStatusState>(
+      'get_sync_state',
+      { projectId: projectId ?? null },
+      () => ({ ...DEFAULT_SYNC_STATE })
+    );
+  },
+
+  async fetchProjectContext(
+    projectId?: string | null,
+    workspacePath?: string | null
+  ): Promise<ProjectContextBridgeResult> {
+    return invokeTauri<ProjectContextBridgeResult>(
+      'fetch_project_context',
+      {
+        projectId: projectId ?? null,
+        workspacePath: workspacePath ?? null,
+      },
+      () => ({
+        project_id: projectId ?? null,
+        context: null,
+        sync: { ...DEFAULT_SYNC_STATE },
+        conflicts: [],
+      })
+    );
+  },
+
+  async listProjectsBridge(): Promise<ProjectSummary[]> {
+    return invokeTauri<ProjectSummary[]>('list_projects_bridge', undefined, () => []);
+  },
+
+  async queueOrSendMutation(request: MutationRequest): Promise<MutationBridgeResult> {
+    return invokeTauri<MutationBridgeResult>('queue_or_send_mutation', { request }, () => ({
+      status: 'queued',
+      replay: false,
+      response: null,
+      conflict: null,
+      sync: { ...DEFAULT_SYNC_STATE, outbox_count: 1 },
+    }));
+  },
+
+  async flushOutbox(projectId: string): Promise<FlushOutboxResult> {
+    return invokeTauri<FlushOutboxResult>('flush_outbox', { projectId }, () => ({
+      applied_count: 0,
+      conflict_count: 0,
+      remaining_count: 0,
+      conflicts: [],
+      sync: { ...DEFAULT_SYNC_STATE },
+    }));
+  },
+
+  async startNovenAppBackground(projectId?: string | null): Promise<SyncStatusState> {
+    return invokeTauri<SyncStatusState>(
+      'start_noven_app_background',
+      { projectId: projectId ?? null },
+      () => ({
+        ...DEFAULT_SYNC_STATE,
+        last_error: 'Noven App binary unavailable in standalone browser mode',
+      })
+    );
+  },
+
+  async openInNovenApp(projectId?: string | null, noteId?: string | null): Promise<void> {
+    await invokeTauri<void>(
+      'open_in_noven_app',
+      { projectId: projectId ?? null, noteId: noteId ?? null },
+      () => undefined
+    );
+  },
+
+  async connectAppWs(): Promise<boolean> {
+    return invokeTauri<boolean>('connect_app_ws', undefined, () => false);
+  },
+
+  async listPersistedConflicts(projectId: string): Promise<SyncConflictRecord[]> {
+    return invokeTauri<SyncConflictRecord[]>(
+      'list_persisted_conflicts',
+      { projectId },
+      () => []
+    );
+  },
+
+  async resolvePersistedConflict(projectId: string, conflictId: string): Promise<boolean> {
+    return invokeTauri<boolean>(
+      'resolve_persisted_conflict',
+      { projectId, conflictId },
+      () => true
+    );
+  },
+
+  // Theme Sync (M2A)
+  async listThemesBridge(): Promise<ThemeDescriptor[]> {
+    return invokeTauri<ThemeDescriptor[]>('list_themes_bridge', undefined, () => []);
+  },
+
+  async getThemeBridge(slug: string): Promise<NvThemeV1 | null> {
+    return invokeTauri<NvThemeV1 | null>('get_theme_bridge', { slug }, () => null);
+  },
+
+  async setActiveThemeBridge(
+    theme: string,
+    accentColor?: string | null,
+    customThemePath?: string | null
+  ): Promise<ActiveThemeResponse> {
+    return invokeTauri<ActiveThemeResponse>(
+      'set_active_theme_bridge',
+      {
+        theme,
+        accentColor: accentColor ?? null,
+        customThemePath: customThemePath ?? null,
+      },
+      () => ({
+        theme,
+        accent_color: accentColor ?? '#6366f1',
+        custom_theme_path: customThemePath ?? null,
+      })
+    );
+  },
+
+  // Workspace FS, TODO(@noven), Git & Native Pickers (M2B)
+  async listWorkspaceTree(rootPath: string, maxDepth?: number): Promise<WorkspaceTreeNode[]> {
+    return invokeTauri<WorkspaceTreeNode[]>(
+      'list_workspace_tree',
+      { rootPath, maxDepth: maxDepth ?? 5 },
+      () => []
+    );
+  },
+
+  async readWorkspaceFile(path: string): Promise<string> {
+    return invokeTauri<string>('read_workspace_file', { path }, () => '');
+  },
+
+  async writeWorkspaceFile(
+    path: string,
+    content: string,
+    forceOverride = false
+  ): Promise<WorkspaceWriteResult> {
+    return invokeTauri<WorkspaceWriteResult>(
+      'write_workspace_file',
+      { path, content, forceOverride },
+      () => ({
+        written: true,
+        locked_by: null,
+        message: null,
+      })
+    );
+  },
+
+  async scanTodoNoven(rootPath: string): Promise<TodoNovenItem[]> {
+    return invokeTauri<TodoNovenItem[]>('scan_todo_noven', { rootPath }, () => []);
+  },
+
+  async getWorkspaceGitStatus(rootPath: string): Promise<WorkspaceGitStatus> {
+    return invokeTauri<WorkspaceGitStatus>('get_workspace_git_status', { rootPath }, () => ({
+      is_repo: false,
+      branch: null,
+      modified_files: [],
+      untracked_files: [],
+      file_statuses: {},
+    }));
+  },
+
+  async getFileGitHeadContent(rootPath: string, relPath: string): Promise<string | null> {
+    return invokeTauri<string | null>(
+      'get_file_git_head_content',
+      { rootPath, relPath },
+      () => null
+    );
+  },
+
+  async getFileGitDiff(rootPath: string, relPath: string): Promise<string> {
+    return invokeTauri<string>('get_file_git_diff', { rootPath, relPath }, () => '');
+  },
+
+  async pickWorkspaceFolder(): Promise<string | null> {
+    return invokeTauri<string | null>('pick_workspace_folder', undefined, () => null);
+  },
+
+  async pickQuickFile(): Promise<string | null> {
+    return invokeTauri<string | null>('pick_quick_file', undefined, () => null);
+  },
+
+  // PTY Terminal (M2B)
+  async ptySpawn(
+    cwd: string | null,
+    cols: number,
+    rows: number,
+    onOutput: (event: PtyOutputEvent) => void
+  ): Promise<string> {
+    if (!isTauriRuntime()) {
+      return `mock-pty-${Date.now()}`;
+    }
+    const channel = new Channel<PtyOutputEvent>();
+    channel.onmessage = (message) => {
+      onOutput(message);
+    };
+    return await invoke<string>('pty_spawn', {
+      cwd: cwd ?? null,
+      cols,
+      rows,
+      onOutput: channel,
+    });
+  },
+
+  async ptyWrite(sessionId: string, data: string): Promise<void> {
+    await invokeTauri<void>('pty_write', { sessionId, data }, () => undefined);
+  },
+
+  async ptyResize(sessionId: string, cols: number, rows: number): Promise<void> {
+    await invokeTauri<void>('pty_resize', { sessionId, cols, rows }, () => undefined);
+  },
+
+  async ptyKill(sessionId: string): Promise<void> {
+    await invokeTauri<void>('pty_kill', { sessionId }, () => undefined);
+  },
+
+  // Tauri Event Subscriptions
+  onIdeCliOpen(handler: (payload: IdeCliOpenEvent) => void): Promise<UnlistenFn> {
+    return listenTauri<IdeCliOpenEvent>('ide:cli-open', handler);
+  },
+
+  onIdeSyncState(handler: (payload: SyncStatusState) => void): Promise<UnlistenFn> {
+    return listenTauri<SyncStatusState>('ide:sync-state', handler);
+  },
+
+  onIdeSyncConflict(handler: (payload: SyncConflictRecord) => void): Promise<UnlistenFn> {
+    return listenTauri<SyncConflictRecord>('ide:sync-conflict', handler);
+  },
+
+  onIdeThemeChanged(handler: (payload: IdeThemeChangedEvent) => void): Promise<UnlistenFn> {
+    return listenTauri<IdeThemeChangedEvent>('ide:theme-changed', handler);
+  },
+
+  onIdeDomainEvent(handler: (payload: IdeDomainEvent) => void): Promise<UnlistenFn> {
+    return listenTauri<IdeDomainEvent>('ide:domain-event', handler);
+  },
+
+  onIdeConnectionChanged(
+    handler: (payload: IdeConnectionChangedEvent) => void
+  ): Promise<UnlistenFn> {
+    return listenTauri<IdeConnectionChangedEvent>('ide:connection-changed', handler);
+  },
+};

@@ -1,8 +1,20 @@
-import type { LiteFormat } from '@noven/editor';
+import type { EditorLanguage, LiteFormat } from '@noven/editor';
 
 export type IdeMode = 'welcome' | 'lite' | 'full';
 
 export type ViewSplitMode = 'code' | 'split' | 'preview';
+
+export type BottomPanelTab = 'terminal' | 'problems' | 'output' | 'git';
+
+export type ExplorerTab = 'files' | 'noven';
+
+export type ActivityPanel = 'explorer' | 'search' | 'git' | 'kanban';
+
+export type IdeTabKind = 'editor' | 'kanban' | 'conflict';
+
+export type Priority = 'none' | 'low' | 'medium' | 'high' | 'critical';
+
+export type SyncStatusKind = 'online' | 'offline' | 'reconnecting';
 
 export interface RecentWorkspace {
   id: string;
@@ -11,6 +23,7 @@ export interface RecentWorkspace {
   stack: string;
   lastOpened: string;
   preferredMode: 'lite' | 'full';
+  projectId?: string | null;
 }
 
 export interface Tier1Pack {
@@ -21,6 +34,16 @@ export interface Tier1Pack {
   status: 'Ready' | 'Installed' | 'Available';
 }
 
+export interface LockEntry {
+  resource: string;
+  locked_by: string;
+  created_at: string;
+  until: string;
+  ttl_seconds?: number | null;
+  files?: string[];
+  purpose?: string | null;
+}
+
 export interface LiteTab {
   id: string;
   title: string;
@@ -28,16 +51,16 @@ export interface LiteTab {
   format: LiteFormat;
   content: string;
   dirty: boolean;
+  kind?: IdeTabKind;
+  language?: EditorLanguage;
+  lockedBy?: LockEntry | null;
+  conflictId?: string;
+  projectId?: string | null;
+  noteId?: string | null;
+  updatedAt?: string | null;
 }
 
-export interface LockEntry {
-  resource: string;
-  locked_by: string;
-  created_at: string;
-  until: string;
-  files?: string[];
-  purpose?: string | null;
-}
+export type IdeTab = LiteTab;
 
 export interface IdeStatusResponse {
   app_name: string;
@@ -54,4 +77,257 @@ export interface NvtPreviewResult {
   directive_count: number;
   task_count: number;
   parse_ms: number;
+}
+
+export interface LaunchContext {
+  project_id: string | null;
+  lite_path: string | null;
+  workspace_path: string | null;
+  initial_mode: IdeMode;
+}
+
+export interface SyncStatusState {
+  status: SyncStatusKind;
+  outbox_count: number;
+  conflict_count: number;
+  api_port: number | null;
+  last_error: string | null;
+}
+
+export interface ContextColumnSummary {
+  id: string;
+  name: string;
+  color: string;
+  is_done: boolean;
+  tasks_count: number;
+}
+
+export interface ContextTaskSummary {
+  short_id?: string | null;
+  title: string;
+  column_id: string;
+  column_name: string;
+  priority: Priority;
+  updated_at: string;
+  completed_at?: string | null;
+}
+
+export interface TasksSummary {
+  total: number;
+  open: number;
+  done: number;
+  overdue: number;
+  by_id: Record<string, ContextTaskSummary>;
+}
+
+export interface NoteIndexEntry {
+  id: string;
+  title: string;
+  folder?: string | null;
+  file_path?: string | null;
+  content_hash: string;
+  updated_at: string;
+}
+
+export interface SprintSummary {
+  id: string;
+  project_id: string;
+  name: string;
+  goal: string;
+  start_date: string;
+  end_date: string;
+  is_active: boolean;
+  is_completed: boolean;
+  velocity?: number | null;
+  created_at: string;
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  short_desc: string;
+  icon_path?: string | null;
+  color: string;
+  detailed_doc?: string | null;
+  has_sprints: boolean;
+  created_at: string;
+  updated_at: string;
+  last_opened_at?: string | null;
+  sort_order: number;
+  is_archived: boolean;
+  cover_image?: string | null;
+  project_dir?: string | null;
+  target_date?: string | null;
+}
+
+export interface ProjectContext {
+  project: ProjectSummary;
+  columns: ContextColumnSummary[];
+  active_sprint: SprintSummary | null;
+  tasks_summary: TasksSummary;
+  notes_index: NoteIndexEntry[];
+  active_locks: LockEntry[];
+}
+
+export interface SyncConflictRecord {
+  conflict_id: string;
+  project_id: string;
+  mutation_id: string;
+  entity_type: string;
+  entity_id: string;
+  resource_path?: string | null;
+  endpoint: string;
+  method: string;
+  base_updated_at?: string | null;
+  server_updated_at?: string | null;
+  base_snapshot: string;
+  sqlite_truth: string;
+  disk_agent: string;
+  pending_payload: unknown;
+  locked_by?: string | null;
+  created_at: string;
+}
+
+export interface ProjectContextBridgeResult {
+  project_id: string | null;
+  context: ProjectContext | null;
+  sync: SyncStatusState;
+  conflicts: SyncConflictRecord[];
+}
+
+export interface MutationRequest {
+  project_id: string;
+  op: string;
+  method: string;
+  endpoint: string;
+  payload: unknown;
+  base_updated_at?: string | null;
+  base_snapshot?: string | null;
+  disk_snapshot?: string | null;
+  resource_path?: string | null;
+  entity_type?: string | null;
+  entity_id?: string | null;
+}
+
+export interface MutationBridgeResult {
+  status: 'applied' | 'queued' | 'conflict';
+  replay: boolean;
+  response?: unknown | null;
+  sync: SyncStatusState;
+  conflict?: SyncConflictRecord | null;
+}
+
+export type MutationResult = MutationBridgeResult;
+
+export interface FlushOutboxResult {
+  applied_count: number;
+  conflict_count: number;
+  remaining_count: number;
+  conflicts: SyncConflictRecord[];
+  sync: SyncStatusState;
+}
+
+export type ThreeWayDiffLineKind = 'unchanged' | 'sqlite_only' | 'disk_only' | 'conflict';
+
+export interface ThreeWayDiffLine {
+  kind: ThreeWayDiffLineKind;
+  line_number: number;
+  base_line?: string | null;
+  sqlite_line?: string | null;
+  disk_line?: string | null;
+  merged_line?: string | null;
+}
+
+export interface ThreeWayDiffResult {
+  lines: ThreeWayDiffLine[];
+  auto_merged: string;
+  has_conflicts: boolean;
+  line_ending: string;
+  conflict_count?: number;
+}
+
+export interface WorkspaceTreeNode {
+  name: string;
+  path: string;
+  rel_path: string;
+  is_dir: boolean;
+  extension?: string | null;
+  git_status?: string | null;
+  locked_by?: string | null;
+  children: WorkspaceTreeNode[];
+}
+
+export interface TodoNovenItem {
+  file_path: string;
+  rel_path?: string;
+  line: number;
+  task_id: string | null;
+  title: string;
+  raw_line: string;
+}
+
+export interface WorkspaceGitStatus {
+  is_repo: boolean;
+  branch: string | null;
+  modified_files: string[];
+  untracked_files: string[];
+  file_statuses: Record<string, string>;
+}
+
+export interface WorkspaceWriteResult {
+  written: boolean;
+  locked_by?: LockEntry | null;
+  message?: string | null;
+}
+
+export interface PtyOutputEvent {
+  session_id: string;
+  data: string;
+}
+
+export interface ThemeDescriptor {
+  slug: string;
+  path: string;
+  id: string;
+  name: string;
+  author?: string | null;
+  version?: string | null;
+  variants: string[];
+}
+
+export interface ActiveThemeResponse {
+  theme: string;
+  accent_color?: string | null;
+  custom_theme_path?: string | null;
+}
+
+export type IdeCliOpenEvent = LaunchContext;
+
+export interface IdeThemeChangedEvent {
+  theme: string;
+  accent_color?: string | null;
+  custom_theme_path?: string | null;
+  source?: string;
+}
+
+export interface IdeDomainEvent {
+  type: string;
+  payload: Record<string, unknown>;
+  source: string;
+  timestamp: string;
+}
+
+export interface IdeConnectionChangedEvent {
+  connected: boolean;
+  status: SyncStatusKind;
+  api_port: number | null;
+  error: string | null;
+}
+
+export interface AgentActivityItem {
+  id: string;
+  timestamp: string;
+  actor: string;
+  message: string;
+  kind: 'edit' | 'lock' | 'sync' | 'conflict';
 }

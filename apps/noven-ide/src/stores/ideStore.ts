@@ -1,0 +1,954 @@
+import { batch, createMemo, createSignal } from 'solid-js';
+import { THEMES, themeManager } from '@noven/ui-tokens';
+import { ideApi } from '../services/ideApi';
+import { editorStore } from './editorStore';
+import type {
+  ActivityPanel,
+  AgentActivityItem,
+  BottomPanelTab,
+  ExplorerTab,
+  IdeMode,
+  IdeStatusResponse,
+  LockEntry,
+  ProjectContext,
+  RecentWorkspace,
+  SyncConflictRecord,
+  SyncStatusState,
+  ThemeDescriptor,
+  Tier1Pack,
+  TodoNovenItem,
+  WorkspaceGitStatus,
+  WorkspaceTreeNode,
+} from '../types/ide';
+
+export type ConflictResolutionMode = 'accept_sqlite' | 'accept_agent' | 'merge_both' | 'custom';
+
+export const DEFAULT_RECENT_WORKSPACES: RecentWorkspace[] = [
+  {
+    id: 'noven-core',
+    name: 'Noven Monorepo',
+    path: 'c:/Users/naimad/Documents/Noven',
+    stack: 'Rust + SolidJS',
+    lastOpened: 'Today',
+    preferredMode: 'lite',
+    projectId: null,
+  },
+  {
+    id: 'godot-rpg',
+    name: 'Lightless VR / Godot',
+    path: 'C:/Projects/LightlessVR',
+    stack: 'C# / Godot 4',
+    lastOpened: 'Yesterday',
+    preferredMode: 'full',
+    projectId: null,
+  },
+];
+
+export const DEFAULT_TIER1_PACKS: Tier1Pack[] = [
+  {
+    id: 'godot-csharp',
+    name: 'noven.pack.godot-csharp',
+    languages: 'C#, GDScript, .tscn',
+    transport: 'TcpClient :6005 / Stdio',
+    status: 'Ready',
+  },
+  {
+    id: 'cpp-cmake',
+    name: 'noven.pack.cpp-cmake',
+    languages: 'C/C++23, CMake, Ninja',
+    transport: 'clangd + lldb-dap',
+    status: 'Ready',
+  },
+  {
+    id: 'go-devops',
+    name: 'noven.pack.go-devops',
+    languages: 'Go, YAML, Dockerfile, SQLite',
+    transport: 'gopls + dlv dap',
+    status: 'Ready',
+  },
+];
+
+const INITIAL_SYNC_STATE: SyncStatusState = {
+  status: 'offline',
+  outbox_count: 0,
+  conflict_count: 0,
+  api_port: null,
+  last_error: null,
+};
+
+const DEFAULT_POMODORO_SECONDS = 25 * 60;
+const MAX_ACTIVITY_ITEMS = 60;
+const MAX_OUTPUT_LOGS = 200;
+
+function basename(input: string): string {
+  const norm = input.replace(/\\/g, '/').replace(/\/+$/, '');
+  const parts = norm.split('/');
+  return parts[parts.length - 1] || input;
+}
+
+function normalizeResource(p: string): string {
+  return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+function makeUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `ide-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+// Single shared syncState() signal consumed by TitleBar, ContextHudPanel, and StatusBar
+const [syncState, setSyncState] = createSignal<SyncStatusState>({ ...INITIAL_SYNC_STATE });
+
+// Core workspace & mode signals
+const [mode, setMode] = createSignal<IdeMode>('welcome');
+const [activeProjectId, setActiveProjectId] = createSignal<string | null>(null);
+const [workspacePath, setWorkspacePath] = createSignal<string | null>(null);
+const [workspaceName, setWorkspaceName] = createSignal<string>('Noven Monorepo');
+const [recentWorkspaces, setRecentWorkspaces] = createSignal<RecentWorkspace[]>(
+  DEFAULT_RECENT_WORKSPACES
+);
+const [tier1Packs] = createSignal<Tier1Pack[]>(DEFAULT_TIER1_PACKS);
+const [ideStatus, setIdeStatus] = createSignal<IdeStatusResponse | null>(null);
+const [projectContext, setProjectContext] = createSignal<ProjectContext | null>(null);
+
+// Explorer, Git, Locks, Conflicts, Activity & Output
+const [workspaceTree, setWorkspaceTree] = createSignal<WorkspaceTreeNode[]>([]);
+const [gitStatus, setGitStatus] = createSignal<WorkspaceGitStatus | null>(null);
+const [todoItems, setTodoItems] = createSignal<TodoNovenItem[]>([]);
+const [activeLocks, setActiveLocks] = createSignal<LockEntry[]>([]);
+const [conflicts, setConflicts] = createSignal<SyncConflictRecord[]>([]);
+const [agentActivity, setAgentActivity] = createSignal<AgentActivityItem[]>([]);
+const [outputLogs, setOutputLogs] = createSignal<string[]>([]);
+
+// Layout panels & HUD state
+const [bottomTab, setBottomTab] = createSignal<BottomPanelTab>('terminal');
+const [showContextHud, setShowContextHud] = createSignal<boolean>(true);
+const [explorerTab, setExplorerTab] = createSignal<ExplorerTab>('files');
+const [activeActivityPanel, setActiveActivityPanel] = createSignal<ActivityPanel>('explorer');
+const [selectedAtomId, setSelectedAtomId] = createSignal<string | null>(null);
+
+// Theme state
+const [availableThemes, setAvailableThemes] = createSignal<ThemeDescriptor[]>([]);
+const [activeTheme, setActiveTheme] = createSignal<string>(themeManager.getCurrentTheme());
+const [accentColor, setAccentColor] = createSignal<string>(themeManager.getCurrentAccent());
+
+// Pomodoro timer state (drift-free targetEndTime calculation)
+const [pomodoroSeconds, setPomodoroSeconds] = createSignal<number>(DEFAULT_POMODORO_SECONDS);
+const [pomodoroRunning, setPomodoroRunning] = createSignal<boolean>(false);
+let pomodoroTargetEndTime: number | null = null;
+let pomodoroInterval: ReturnType<typeof setInterval> | null = null;
+
+// Bridge init / listener cleanup
+let bridgeInitialized = false;
+let unlistenFns: Array<() => void> = [];
+
+const hasConflicts = createMemo(() => conflicts().length > 0);
+
+function logActivity(
+  actor: string,
+  message: string,
+  kind: AgentActivityItem['kind'] = 'sync'
+): void {
+  const item: AgentActivityItem = {
+    id: makeUuid(),
+    timestamp: new Date().toISOString(),
+    actor,
+    message,
+    kind,
+  };
+  setAgentActivity((prev) => [item, ...prev].slice(0, MAX_ACTIVITY_ITEMS));
+}
+
+function appendOutputLog(line: string): void {
+  const stamped = `[${new Date().toLocaleTimeString()}] ${line}`;
+  setOutputLogs((prev) => [...prev, stamped].slice(-MAX_OUTPUT_LOGS));
+}
+
+function updateSyncStatePartial(patch: Partial<SyncStatusState>): void {
+  setSyncState((prev) => ({
+    ...prev,
+    ...patch,
+  }));
+}
+
+function reconcileTabLocks(locks: LockEntry[]): void {
+  const currentTabs = editorStore.tabs();
+  for (const tab of currentTabs) {
+    if ((tab.kind ?? 'editor') !== 'editor') continue;
+    const normPath = normalizeResource(tab.path);
+    const match =
+      locks.find((lock) => {
+        if (lock.locked_by === 'noven_ide') return false;
+        const normLock = normalizeResource(lock.resource);
+        return normPath === normLock || normPath.startsWith(`${normLock}/`) || normLock.startsWith(`${normPath}/`);
+      }) ?? null;
+    if ((tab.lockedBy?.resource ?? null) !== (match?.resource ?? null) || (tab.lockedBy?.locked_by ?? null) !== (match?.locked_by ?? null)) {
+      editorStore.setTabLock(tab.id, match);
+    }
+  }
+}
+
+function upsertConflict(conflict: SyncConflictRecord): void {
+  setConflicts((prev) => {
+    const idx = prev.findIndex((c) => c.conflict_id === conflict.conflict_id);
+    if (idx >= 0) {
+      const next = [...prev];
+      next[idx] = conflict;
+      return next;
+    }
+    return [conflict, ...prev];
+  });
+  updateSyncStatePartial({ conflict_count: conflicts().length });
+}
+
+// Register hooks into editorStore without creating circular runtime dependency
+editorStore.registerEditorSyncHooks({
+  getProjectId: () => activeProjectId(),
+  getWorkspacePath: () => workspacePath(),
+  onSyncStateUpdate: (nextSync) => {
+    setSyncState({
+      ...nextSync,
+      conflict_count: Math.max(nextSync.conflict_count, conflicts().length),
+    });
+  },
+  onConflictDetected: (conflict) => {
+    upsertConflict(conflict);
+    logActivity(
+      'sync',
+      `409 Conflict detected on ${conflict.resource_path ?? conflict.endpoint}`,
+      'conflict'
+    );
+    appendOutputLog(
+      `[Conflict] ${conflict.conflict_id} on ${conflict.resource_path ?? conflict.endpoint}`
+    );
+  },
+  onLockBlocked: (path, lock) => {
+    logActivity(lock.locked_by, `Write blocked on ${basename(path)}`, 'lock');
+  },
+  onLogActivity: (actor, message, kind) => logActivity(actor, message, kind),
+  onOutputLog: (line) => appendOutputLog(line),
+});
+
+async function refreshLocks(): Promise<LockEntry[]> {
+  try {
+    const locks = await ideApi.listActiveLocks();
+    setActiveLocks(locks);
+    reconcileTabLocks(locks);
+    return locks;
+  } catch {
+    return activeLocks();
+  }
+}
+
+async function refreshWorkspaceFiles(rootPath: string): Promise<void> {
+  const [treeRes, gitRes, todoRes] = await Promise.allSettled([
+    ideApi.listWorkspaceTree(rootPath, 5),
+    ideApi.getWorkspaceGitStatus(rootPath),
+    ideApi.scanTodoNoven(rootPath),
+  ]);
+
+  if (treeRes.status === 'fulfilled') {
+    setWorkspaceTree(treeRes.value);
+  }
+  if (gitRes.status === 'fulfilled') {
+    setGitStatus(gitRes.value);
+  }
+  if (todoRes.status === 'fulfilled') {
+    setTodoItems(todoRes.value);
+  }
+}
+
+async function refreshContext(): Promise<ProjectContext | null> {
+  const pid = activeProjectId();
+  const wsPath = workspacePath();
+
+  try {
+    const bridge = await ideApi.fetchProjectContext(pid, wsPath);
+    batch(() => {
+      if (bridge.project_id) {
+        setActiveProjectId(bridge.project_id);
+      }
+      if (bridge.context) {
+        setProjectContext(bridge.context);
+        if (bridge.context.project?.name && !wsPath) {
+          setWorkspaceName(bridge.context.project.name);
+        }
+        if (bridge.context.active_locks) {
+          setActiveLocks(bridge.context.active_locks);
+          reconcileTabLocks(bridge.context.active_locks);
+        }
+      }
+      if (Array.isArray(bridge.conflicts)) {
+        setConflicts(bridge.conflicts);
+      }
+      setSyncState({
+        ...bridge.sync,
+        conflict_count: bridge.conflicts?.length ?? bridge.sync.conflict_count,
+      });
+    });
+
+    if (wsPath) {
+      await refreshWorkspaceFiles(wsPath);
+    }
+    await refreshLocks();
+    return bridge.context;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    updateSyncStatePartial({ status: 'offline', last_error: msg });
+    await refreshLocks();
+    return projectContext();
+  }
+}
+
+async function openWorkspace(
+  nextWorkspacePath: string | null,
+  projectId?: string | null,
+  targetMode: 'lite' | 'full' = 'full'
+): Promise<void> {
+  const resolvedName = nextWorkspacePath ? basename(nextWorkspacePath) : workspaceName();
+  batch(() => {
+    if (nextWorkspacePath) {
+      setWorkspacePath(nextWorkspacePath);
+      setWorkspaceName(resolvedName);
+    }
+    if (projectId !== undefined) {
+      setActiveProjectId(projectId);
+    }
+    setMode(targetMode);
+  });
+
+  if (nextWorkspacePath) {
+    setRecentWorkspaces((prev) => {
+      const norm = normalizeResource(nextWorkspacePath);
+      const existing = prev.find((w) => normalizeResource(w.path) === norm);
+      const entry: RecentWorkspace = existing
+        ? {
+            ...existing,
+            lastOpened: 'Just now',
+            preferredMode: targetMode,
+            projectId: projectId ?? existing.projectId ?? null,
+          }
+        : {
+            id: `ws-${Date.now().toString(36)}`,
+            name: resolvedName,
+            path: nextWorkspacePath,
+            stack: 'Workspace',
+            lastOpened: 'Just now',
+            preferredMode: targetMode,
+            projectId: projectId ?? null,
+          };
+      return [entry, ...prev.filter((w) => normalizeResource(w.path) !== norm)].slice(0, 8);
+    });
+  }
+
+  appendOutputLog(`[Workspace] Opened ${resolvedName} (${targetMode})`);
+  logActivity('noven_ide', `Opened ${resolvedName} in ${targetMode} mode`, 'sync');
+
+  await refreshContext();
+}
+
+async function openLiteFile(filePath: string, projectId?: string | null): Promise<void> {
+  let content = '';
+  try {
+    content = await ideApi.readWorkspaceFile(filePath);
+  } catch {
+    content = '';
+  }
+
+  let lock: LockEntry | null = null;
+  try {
+    lock = await ideApi.checkResourceLock(filePath);
+  } catch {
+    lock = null;
+  }
+
+  batch(() => {
+    if (projectId !== undefined) {
+      setActiveProjectId(projectId);
+    }
+    if (!workspacePath()) {
+      const parent = filePath.replace(/\\/g, '/').split('/').slice(0, -1).join('/');
+      if (parent) {
+        setWorkspacePath(parent);
+        setWorkspaceName(basename(parent));
+      }
+    }
+    editorStore.openFileTab(filePath, content, {
+      projectId: projectId ?? activeProjectId(),
+      lockedBy: lock,
+      activate: true,
+    });
+    setMode('lite');
+  });
+
+  appendOutputLog(`[Lite] Opened ${filePath}`);
+  if (projectId) {
+    await refreshContext();
+  } else {
+    await refreshLocks();
+  }
+}
+
+function switchMode(nextMode: IdeMode): void {
+  setMode(nextMode);
+  appendOutputLog(`[Mode] Switched to ${nextMode}`);
+}
+
+async function forceUnlock(resource: string): Promise<boolean> {
+  try {
+    const released = await ideApi.releaseIdeLock(resource, true);
+    await refreshLocks();
+    logActivity('noven_ide', `Force unlocked ${basename(resource)}`, 'lock');
+    appendOutputLog(`[LockGuard] Force unlocked ${resource}`);
+    return released;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendOutputLog(`[LockGuard] Force unlock failed for ${resource}: ${msg}`);
+    return false;
+  }
+}
+
+async function acquireIdeLockForFile(
+  resource: string,
+  ttlSeconds = 7200
+): Promise<LockEntry | null> {
+  try {
+    const entry = await ideApi.acquireIdeLock(resource, ttlSeconds);
+    await refreshLocks();
+    logActivity('noven_ide', `Locked ${basename(resource)} (${ttlSeconds}s)`, 'lock');
+    appendOutputLog(`[LockGuard] Acquired noven_ide lock for ${resource}`);
+    return entry;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendOutputLog(`[LockGuard] Failed to acquire lock for ${resource}: ${msg}`);
+    return null;
+  }
+}
+
+async function moveTaskToColumn(taskId: string, columnId: string): Promise<void> {
+  const pid = activeProjectId();
+  const ctx = projectContext();
+  if (!pid || !ctx) return;
+
+  const task = ctx.tasks_summary.by_id[taskId];
+  const targetCol = ctx.columns.find((c) => c.id === columnId);
+  if (!task || !targetCol || task.column_id === columnId) return;
+
+  const prevColId = task.column_id;
+  const wasDone = ctx.columns.find((c) => c.id === prevColId)?.is_done ?? false;
+  const nowDone = targetCol.is_done;
+
+  // Optimistic Context HUD update
+  setProjectContext((current) => {
+    if (!current) return current;
+    const prevTask = current.tasks_summary.by_id[taskId];
+    if (!prevTask) return current;
+    const nextDoneCount =
+      current.tasks_summary.done + (nowDone && !wasDone ? 1 : !nowDone && wasDone ? -1 : 0);
+    const nextOpenCount = Math.max(0, current.tasks_summary.total - nextDoneCount);
+
+    return {
+      ...current,
+      columns: current.columns.map((c) => {
+        if (c.id === prevColId) return { ...c, tasks_count: Math.max(0, c.tasks_count - 1) };
+        if (c.id === columnId) return { ...c, tasks_count: c.tasks_count + 1 };
+        return c;
+      }),
+      tasks_summary: {
+        ...current.tasks_summary,
+        open: nextOpenCount,
+        done: nextDoneCount,
+        by_id: {
+          ...current.tasks_summary.by_id,
+          [taskId]: {
+            ...prevTask,
+            column_id: columnId,
+            column_name: targetCol.name,
+            updated_at: new Date().toISOString(),
+            completed_at: nowDone ? new Date().toISOString() : null,
+          },
+        },
+      },
+    };
+  });
+
+  try {
+    const res = await ideApi.queueOrSendMutation({
+      project_id: pid,
+      op: 'move_task',
+      method: 'POST',
+      endpoint: `/api/projects/${pid}/tasks/${taskId}/move`,
+      payload: {
+        target_column_id: columnId,
+        source: 'noven_ide',
+      },
+      base_updated_at: task.updated_at,
+      entity_type: 'task',
+      entity_id: taskId,
+    });
+
+    setSyncState({
+      ...res.sync,
+      conflict_count: Math.max(res.sync.conflict_count, conflicts().length),
+    });
+
+    if (res.status === 'conflict' && res.conflict) {
+      upsertConflict(res.conflict);
+      editorStore.openConflictTab(res.conflict);
+      logActivity('sync', `Conflict moving task ${task.short_id ?? task.title}`, 'conflict');
+    } else {
+      logActivity(
+        'noven_ide',
+        `Moved ${task.short_id ?? task.title} → ${targetCol.name}${res.status === 'queued' ? ' (queued)' : ''}`,
+        'sync'
+      );
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendOutputLog(`[Kanban] Move task failed: ${msg}`);
+  }
+}
+
+async function startAppAndFlush(): Promise<SyncStatusState> {
+  const pid = activeProjectId();
+  updateSyncStatePartial({ status: 'reconnecting', last_error: null });
+  appendOutputLog('[Bridge] Starting Noven App (--minimized) & flushing outbox...');
+  try {
+    const nextSync = await ideApi.startNovenAppBackground(pid);
+    setSyncState(nextSync);
+    if (nextSync.status === 'online') {
+      logActivity('noven_ide', 'Connected to Noven App & flushed outbox', 'sync');
+      await refreshContext();
+    } else if (nextSync.last_error) {
+      appendOutputLog(`[Bridge] ${nextSync.last_error}`);
+    }
+    return nextSync;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const fallback: SyncStatusState = {
+      ...syncState(),
+      status: 'offline',
+      last_error: msg,
+    };
+    setSyncState(fallback);
+    appendOutputLog(`[Bridge] Start failed: ${msg}`);
+    return fallback;
+  }
+}
+
+async function openCurrentInNovenApp(): Promise<void> {
+  try {
+    await ideApi.openInNovenApp(activeProjectId());
+    logActivity('noven_ide', 'Focused Noven App', 'sync');
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendOutputLog(`[Bridge] Open in Noven App failed: ${msg}`);
+  }
+}
+
+async function resolveConflict(
+  conflictId: string,
+  resolvedContent: string,
+  resolutionMode: ConflictResolutionMode
+): Promise<boolean> {
+  const conflict = conflicts().find((c) => c.conflict_id === conflictId);
+  if (!conflict) return false;
+
+  try {
+    let matchingTab = conflict.resource_path
+      ? editorStore
+          .tabs()
+          .find(
+            (t) =>
+              (t.kind ?? 'editor') === 'editor' &&
+              normalizeResource(t.path) === normalizeResource(conflict.resource_path!)
+          )
+      : undefined;
+    if (!matchingTab && conflict.entity_type === 'note' && conflict.entity_id) {
+      matchingTab = editorStore
+        .tabs()
+        .find((t) => (t.kind ?? 'editor') === 'editor' && t.noteId === conflict.entity_id);
+    }
+
+    if (conflict.resource_path) {
+      const writeRes = await ideApi.writeWorkspaceFile(conflict.resource_path, resolvedContent, true);
+      if (!writeRes.written) {
+        appendOutputLog(`[IDE-05] Failed to write resolved file: ${writeRes.message ?? 'locked'}`);
+        return false;
+      }
+
+      if (matchingTab) {
+        editorStore.markTabSaved(
+          matchingTab.id,
+          resolvedContent,
+          conflict.server_updated_at ?? matchingTab.updatedAt
+        );
+      }
+    }
+
+    // Hydrated server_updated_at as base_updated_at prevents 409 loops;
+    // bridge.rs generates a fresh UUID v4 client_mutation_id per queue_or_send_mutation call.
+    let payload: Record<string, unknown>;
+    if (conflict.entity_type === 'note') {
+      payload = {
+        content: resolvedContent,
+        base_updated_at: conflict.server_updated_at ?? null,
+        source: 'noven_ide',
+      };
+    } else {
+      try {
+        const parsed = JSON.parse(resolvedContent) as Record<string, unknown>;
+        payload = {
+          ...parsed,
+          base_updated_at: conflict.server_updated_at ?? null,
+          source: 'noven_ide',
+        };
+      } catch {
+        payload = {
+          content: resolvedContent,
+          base_updated_at: conflict.server_updated_at ?? null,
+          source: 'noven_ide',
+        };
+      }
+    }
+
+    const mutationRes = await ideApi.queueOrSendMutation({
+      project_id: conflict.project_id,
+      op: `resolve_conflict_${resolutionMode}`,
+      method: conflict.method || 'PUT',
+      endpoint: conflict.endpoint,
+      payload,
+      base_updated_at: conflict.server_updated_at ?? null,
+      base_snapshot: conflict.base_snapshot,
+      disk_snapshot: resolvedContent,
+      resource_path: conflict.resource_path ?? null,
+      entity_type: conflict.entity_type,
+      entity_id: conflict.entity_id,
+    });
+
+    if (mutationRes.status === 'conflict' && mutationRes.conflict) {
+      upsertConflict(mutationRes.conflict);
+      appendOutputLog(`[IDE-05] Follow-up conflict detected while resolving ${conflictId}`);
+      return false;
+    }
+
+    if (
+      matchingTab &&
+      mutationRes.status === 'applied' &&
+      mutationRes.response &&
+      typeof mutationRes.response === 'object'
+    ) {
+      const respObj = mutationRes.response as Record<string, unknown>;
+      if (typeof respObj.updated_at === 'string') {
+        editorStore.markTabSaved(matchingTab.id, resolvedContent, respObj.updated_at);
+      }
+    }
+
+    await ideApi.resolvePersistedConflict(conflict.project_id, conflictId);
+
+    batch(() => {
+      setConflicts((prev) => prev.filter((c) => c.conflict_id !== conflictId));
+      setSyncState({
+        ...mutationRes.sync,
+        conflict_count: conflicts().length,
+      });
+    });
+
+    editorStore.closeTab(`conflict-${conflictId}`);
+    logActivity(
+      'noven_ide',
+      `Resolved conflict (${resolutionMode}) for ${basename(conflict.resource_path ?? conflict.endpoint)}`,
+      'conflict'
+    );
+    appendOutputLog(`[IDE-05] Resolved conflict ${conflictId} via ${resolutionMode}`);
+    return true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendOutputLog(`[IDE-05] Resolution error: ${msg}`);
+    return false;
+  }
+}
+
+async function applyThemeSelection(
+  themeIdOrSlug: string,
+  nextAccentColor?: string,
+  customThemePath?: string | null,
+  syncToApp = true
+): Promise<void> {
+  const accent = nextAccentColor ?? accentColor();
+
+  try {
+    if (!THEMES[themeIdOrSlug]) {
+      const nvTheme = await ideApi.getThemeBridge(themeIdOrSlug);
+      if (nvTheme) {
+        const applied = themeManager.applyNvTheme(nvTheme);
+        batch(() => {
+          setActiveTheme(applied.id);
+          if (applied.ui_tokens['--accent']) {
+            setAccentColor(applied.ui_tokens['--accent']);
+          }
+          editorStore.setSyntaxTokens(applied.syntax_tokens);
+        });
+        if (syncToApp) {
+          await ideApi.setActiveThemeBridge(applied.id, accent, customThemePath ?? null);
+        }
+        return;
+      }
+    }
+
+    themeManager.applyTheme(themeIdOrSlug, accent);
+    batch(() => {
+      setActiveTheme(themeIdOrSlug);
+      setAccentColor(accent);
+      editorStore.setSyntaxTokens(undefined);
+    });
+
+    if (syncToApp) {
+      await ideApi.setActiveThemeBridge(themeIdOrSlug, accent, customThemePath ?? null);
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendOutputLog(`[Theme] Failed to apply ${themeIdOrSlug}: ${msg}`);
+  }
+}
+
+// Drift-free Pomodoro timer helpers
+function stopPomodoroInterval(): void {
+  if (pomodoroInterval !== null) {
+    clearInterval(pomodoroInterval);
+    pomodoroInterval = null;
+  }
+}
+
+function togglePomodoro(): void {
+  if (pomodoroRunning()) {
+    if (pomodoroTargetEndTime !== null) {
+      const remaining = Math.max(0, Math.ceil((pomodoroTargetEndTime - Date.now()) / 1000));
+      setPomodoroSeconds(remaining);
+    }
+    pomodoroTargetEndTime = null;
+    stopPomodoroInterval();
+    setPomodoroRunning(false);
+    return;
+  }
+
+  const currentSecs = pomodoroSeconds() > 0 ? pomodoroSeconds() : DEFAULT_POMODORO_SECONDS;
+  pomodoroTargetEndTime = Date.now() + currentSecs * 1000;
+  setPomodoroSeconds(currentSecs);
+  setPomodoroRunning(true);
+
+  stopPomodoroInterval();
+  pomodoroInterval = setInterval(() => {
+    if (pomodoroTargetEndTime === null) return;
+    const remaining = Math.max(0, Math.ceil((pomodoroTargetEndTime - Date.now()) / 1000));
+    setPomodoroSeconds(remaining);
+    if (remaining <= 0) {
+      pomodoroTargetEndTime = null;
+      stopPomodoroInterval();
+      setPomodoroRunning(false);
+      logActivity('noven_ide', 'Iskra Pomodoro session completed', 'sync');
+    }
+  }, 500);
+}
+
+function resetPomodoro(seconds = DEFAULT_POMODORO_SECONDS): void {
+  pomodoroTargetEndTime = null;
+  stopPomodoroInterval();
+  setPomodoroRunning(false);
+  setPomodoroSeconds(seconds);
+}
+
+async function initIdeBridge(): Promise<void> {
+  if (bridgeInitialized) return;
+  bridgeInitialized = true;
+
+  try {
+    themeManager.initTheme();
+    setActiveTheme(themeManager.getCurrentTheme());
+    setAccentColor(themeManager.getCurrentAccent());
+  } catch {
+    // Ignore storage/theme init failure in restricted environments
+  }
+
+  const registerListeners = async () => {
+    const unsubs = await Promise.all([
+      ideApi.onIdeCliOpen(async (payload) => {
+        if (payload.lite_path) {
+          await openLiteFile(payload.lite_path, payload.project_id);
+        } else if (payload.project_id || payload.workspace_path) {
+          await openWorkspace(
+            payload.workspace_path,
+            payload.project_id,
+            payload.initial_mode === 'lite' ? 'lite' : 'full'
+          );
+        }
+      }),
+      ideApi.onIdeSyncState((nextSync) => {
+        setSyncState({
+          ...nextSync,
+          conflict_count: Math.max(nextSync.conflict_count, conflicts().length),
+        });
+      }),
+      ideApi.onIdeSyncConflict((conflict) => {
+        upsertConflict(conflict);
+        editorStore.openConflictTab(conflict);
+        logActivity('sync', `Conflict on ${conflict.resource_path ?? conflict.endpoint}`, 'conflict');
+      }),
+      ideApi.onIdeThemeChanged(async (payload) => {
+        if (payload.source === 'noven_ide') return;
+        await applyThemeSelection(
+          payload.theme,
+          payload.accent_color ?? undefined,
+          payload.custom_theme_path ?? null,
+          false
+        );
+      }),
+      ideApi.onIdeDomainEvent((event) => {
+        logActivity(event.source || 'app', `${event.type}`, 'sync');
+        if (
+          event.type.startsWith('task.') ||
+          event.type.startsWith('note.') ||
+          event.type.startsWith('sprint.')
+        ) {
+          void refreshContext();
+        }
+        if (event.type.startsWith('lock.')) {
+          void refreshLocks();
+        }
+      }),
+      ideApi.onIdeConnectionChanged((conn) => {
+        updateSyncStatePartial({
+          status: conn.status ?? (conn.connected ? 'online' : 'offline'),
+          api_port: conn.api_port ?? syncState().api_port,
+          last_error: conn.error ?? null,
+        });
+      }),
+    ]);
+    unlistenFns = unsubs;
+  };
+
+  await registerListeners().catch(() => undefined);
+
+  const [statusRes, locksRes, themesRes, launchRes] = await Promise.allSettled([
+    ideApi.getIdeStatus(),
+    ideApi.listActiveLocks(),
+    ideApi.listThemesBridge(),
+    ideApi.getLaunchContext(),
+  ]);
+
+  if (statusRes.status === 'fulfilled') {
+    setIdeStatus(statusRes.value);
+  }
+  if (locksRes.status === 'fulfilled') {
+    setActiveLocks(locksRes.value);
+    reconcileTabLocks(locksRes.value);
+  }
+  if (themesRes.status === 'fulfilled') {
+    setAvailableThemes(themesRes.value);
+  }
+
+  // Attempt WS connection without throwing if Noven App is offline
+  void ideApi.connectAppWs().catch(() => false);
+
+  if (launchRes.status === 'fulfilled') {
+    const launch = launchRes.value;
+    if (launch.lite_path) {
+      await openLiteFile(launch.lite_path, launch.project_id);
+    } else if (launch.project_id || launch.workspace_path) {
+      await openWorkspace(
+        launch.workspace_path,
+        launch.project_id,
+        launch.initial_mode === 'lite' ? 'lite' : 'full'
+      );
+    }
+  }
+}
+
+function disposeIdeBridge(): void {
+  for (const unlisten of unlistenFns) {
+    try {
+      unlisten();
+    } catch {
+      // ignore
+    }
+  }
+  unlistenFns = [];
+  bridgeInitialized = false;
+  stopPomodoroInterval();
+  pomodoroTargetEndTime = null;
+}
+
+export const ideStore = {
+  // Single shared syncState() signal
+  syncState,
+  setSyncState,
+
+  // Workspace & Mode State
+  mode,
+  setMode,
+  activeProjectId,
+  setActiveProjectId,
+  workspacePath,
+  setWorkspacePath,
+  workspaceName,
+  setWorkspaceName,
+  recentWorkspaces,
+  setRecentWorkspaces,
+  tier1Packs,
+  ideStatus,
+  projectContext,
+  setProjectContext,
+
+  // Explorer, Git, Locks, Conflicts, Activity & Output
+  workspaceTree,
+  gitStatus,
+  todoItems,
+  activeLocks,
+  conflicts,
+  hasConflicts,
+  agentActivity,
+  outputLogs,
+
+  // Layout & HUD state
+  bottomTab,
+  setBottomTab,
+  showContextHud,
+  setShowContextHud,
+  explorerTab,
+  setExplorerTab,
+  activeActivityPanel,
+  setActiveActivityPanel,
+  selectedAtomId,
+  setSelectedAtomId,
+
+  // Theme state
+  availableThemes,
+  activeTheme,
+  accentColor,
+
+  // Pomodoro state
+  pomodoroSeconds,
+  pomodoroRunning,
+  togglePomodoro,
+  resetPomodoro,
+
+  // Actions
+  initIdeBridge,
+  disposeIdeBridge,
+  openWorkspace,
+  openLiteFile,
+  switchMode,
+  refreshContext,
+  refreshWorkspaceFiles,
+  refreshLocks,
+  forceUnlock,
+  acquireIdeLockForFile,
+  moveTaskToColumn,
+  startAppAndFlush,
+  openCurrentInNovenApp,
+  resolveConflict,
+  applyThemeSelection,
+  logActivity,
+  appendOutputLog,
+};
