@@ -74,12 +74,31 @@ function runCapture(cmd, cmdArgs, cwd = ROOT_DIR) {
   };
 }
 
-function runStreaming(label, cmd, cmdArgs, cwd = ROOT_DIR) {
+const SANITIZED_GIT_ENV_VARS = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_PREFIX',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+];
+
+function buildSanitizedTestEnv() {
+  const env = { ...process.env };
+  for (const key of SANITIZED_GIT_ENV_VARS) {
+    delete env[key];
+  }
+  return env;
+}
+
+function runStreaming(label, cmd, cmdArgs, cwd = ROOT_DIR, extraOptions = {}) {
   const started = Date.now();
   console.log(`\n▶ ${label}...`);
   const res = runSpawn(cmd, cmdArgs, {
     cwd,
     stdio: 'inherit',
+    ...extraOptions,
   });
   const sec = ((Date.now() - started) / 1000).toFixed(1);
   if (res.status !== 0) {
@@ -206,7 +225,10 @@ function main() {
   runStreaming('1/7 Workspace TypeScript Typecheck (npm run typecheck)', 'npm', ['run', 'typecheck']);
 
   // 2/7 Workspace Unit Tests + Boundary Test Suite
-  runStreaming('2/7a Workspace Unit Tests (npm test)', 'npm', ['test']);
+  const sanitizedTestEnv = buildSanitizedTestEnv();
+  runStreaming('2/7a Workspace Unit Tests (npm test)', 'npm', ['test'], ROOT_DIR, {
+    env: sanitizedTestEnv,
+  });
   runStreaming(
     '2/7b Boundary Check Test Suite (scripts/boundary-check.test.mjs)',
     'node',
@@ -239,7 +261,8 @@ function main() {
     '6/7 Rust Workspace Unit & Integration Tests (cargo test --workspace --lib)',
     'cargo',
     ['test', '--workspace', '--lib'],
-    ROOT_DIR
+    ROOT_DIR,
+    { env: sanitizedTestEnv }
   );
 
   console.log('\n✅ Wszystkie checki jakości kodu monorepo, granice agentów i testy zakończyły się sukcesem!');

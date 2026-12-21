@@ -544,8 +544,21 @@ pub fn scan_todo_noven_impl(root_path: &str) -> Result<Vec<TodoNovenItem>, Strin
     Ok(items)
 }
 
+const INHERITED_GIT_ENV_VARS: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_PREFIX",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+];
+
 fn run_git_command(root_path: &str, args: &[&str]) -> Option<std::process::Output> {
     let mut cmd = Command::new("git");
+    for var in INHERITED_GIT_ENV_VARS {
+        cmd.env_remove(var);
+    }
     cmd.arg("-C").arg(root_path).args(args);
     #[cfg(windows)]
     {
@@ -950,5 +963,32 @@ mod tests {
         assert_eq!(diff_rel, diff_abs);
 
         let _ = fs::remove_dir_all(&repo_dir);
+    }
+
+    #[test]
+    fn test_run_git_command_ignores_inherited_git_dir_env() {
+        let _guard = crate::diff_locks::shared_locks_env_mutex().lock().unwrap();
+        let repo_dir = make_temp_dir("git_env_isolation");
+        let bogus_git_dir = make_temp_dir("bogus_git_dir");
+        let _env = EnvRestore::set("GIT_DIR", &bogus_git_dir);
+
+        let root_str = repo_dir.to_string_lossy().into_owned();
+        let init_out = run_git_command(&root_str, &["init"]).expect("git init should run");
+        assert!(
+            init_out.status.success(),
+            "git init failed: {}",
+            String::from_utf8_lossy(&init_out.stderr)
+        );
+        assert!(
+            repo_dir.join(".git").exists(),
+            "expected .git directory inside isolated temp repo, not in bogus GIT_DIR"
+        );
+        assert!(
+            !bogus_git_dir.join("HEAD").exists(),
+            "inherited bogus GIT_DIR must not be touched by run_git_command"
+        );
+
+        let _ = fs::remove_dir_all(&repo_dir);
+        let _ = fs::remove_dir_all(&bogus_git_dir);
     }
 }
