@@ -11,8 +11,10 @@ pub use locks::{
     resource_to_filename, LockEntry,
 };
 pub use models::{
-    CalendarEvent, CockpitProjectSummary, DailyCockpitData, DailyStat, DaySchedule, KanbanColumn,
-    Note, NoteLink, NvThemeV1, Priority, Project, Sprint, Task, TaskMovement, TeamMember,
+    CalendarEvent, CockpitProjectSummary, ContextColumnSummary, ContextTaskSummary,
+    DailyCockpitData, DailyStat, DaySchedule, KanbanColumn, Note, NoteIndexEntry, NoteLink,
+    NvThemeV1, Priority, Project, ProjectContext, Sprint, Task, TaskMovement, TasksSummary,
+    TeamMember,
 };
 pub use outbox::{
     append_mutation, outbox_file_path, read_pending_mutations, remove_committed_mutations,

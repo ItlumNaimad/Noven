@@ -1,8 +1,22 @@
-use crate::models::{Note, Priority, Project, Task};
+use crate::locks::list_active_locks;
+use crate::models::{
+    ContextColumnSummary, ContextTaskSummary, KanbanColumn, Note, NoteIndexEntry, Priority,
+    Project, ProjectContext, Sprint, Task, TasksSummary,
+};
 use crate::paths::primary_noven_dir;
 use rusqlite::{Connection, OpenFlags};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+
+fn is_missing_table_error(err: &rusqlite::Error) -> bool {
+    match err {
+        rusqlite::Error::SqliteFailure(_, Some(msg)) => {
+            msg.to_ascii_lowercase().contains("no such table")
+        }
+        _ => false,
+    }
+}
 
 pub struct OfflineDbReader {
     conn: Connection,
@@ -157,6 +171,196 @@ impl OfflineDbReader {
         rows.collect()
     }
 
+    pub fn list_columns(&self, project_id: &str) -> Result<Vec<KanbanColumn>, rusqlite::Error> {
+        let mut stmt = match self.conn.prepare(
+            "SELECT id, project_id, name, COALESCE(color, '#6366f1'), COALESCE(sort_order, 0),
+                    COALESCE(is_done, 0), COALESCE(is_start, 0), COALESCE(wip_limit, 0),
+                    COALESCE(created_at, '')
+             FROM kanban_columns
+             WHERE project_id = ?1
+             ORDER BY sort_order ASC",
+        ) {
+            Ok(s) => s,
+            Err(err) if is_missing_table_error(&err) => return Ok(Vec::new()),
+            Err(err) => return Err(err),
+        };
+
+        let rows = stmt.query_map([project_id], |row| {
+            Ok(KanbanColumn {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                name: row.get(2)?,
+                color: row.get(3)?,
+                sort_order: row.get(4)?,
+                is_done: row.get::<_, i32>(5)? == 1,
+                is_start: row.get::<_, i32>(6)? == 1,
+                wip_limit: row.get(7)?,
+                created_at: row.get(8)?,
+            })
+        })?;
+
+        rows.collect()
+    }
+
+    pub fn get_active_sprint(&self, project_id: &str) -> Result<Option<Sprint>, rusqlite::Error> {
+        let mut stmt = match self.conn.prepare(
+            "SELECT id, project_id, name, COALESCE(goal, ''), start_date, end_date,
+                    COALESCE(is_active, 0), COALESCE(is_completed, 0), velocity,
+                    COALESCE(created_at, '')
+             FROM sprints
+             WHERE project_id = ?1 AND COALESCE(is_active, 0) = 1
+             ORDER BY start_date DESC
+             LIMIT 1",
+        ) {
+            Ok(s) => s,
+            Err(err) if is_missing_table_error(&err) => return Ok(None),
+            Err(err) => return Err(err),
+        };
+
+        let mut rows = stmt.query_map([project_id], |row| {
+            Ok(Sprint {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                name: row.get(2)?,
+                goal: row.get(3)?,
+                start_date: row.get(4)?,
+                end_date: row.get(5)?,
+                is_active: row.get::<_, i32>(6)? == 1,
+                is_completed: row.get::<_, i32>(7)? == 1,
+                velocity: row.get(8)?,
+                created_at: row.get(9)?,
+            })
+        })?;
+
+        match rows.next() {
+            Some(row) => Ok(Some(row?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn read_project_context(
+        &self,
+        project_id: &str,
+    ) -> Result<Option<ProjectContext>, rusqlite::Error> {
+        let projects = match self.list_projects() {
+            Ok(list) => list,
+            Err(err) if is_missing_table_error(&err) => return Ok(None),
+            Err(err) => return Err(err),
+        };
+
+        let Some(project) = projects.into_iter().find(|p| p.id == project_id) else {
+            return Ok(None);
+        };
+
+        let columns = self.list_columns(project_id)?;
+        let all_tasks = match self.list_tasks(project_id) {
+            Ok(tasks) => tasks,
+            Err(err) if is_missing_table_error(&err) => Vec::new(),
+            Err(err) => return Err(err),
+        };
+        let active_sprint = self.get_active_sprint(project_id)?;
+        let notes = match self.list_notes(project_id) {
+            Ok(notes) => notes,
+            Err(err) if is_missing_table_error(&err) => Vec::new(),
+            Err(err) => return Err(err),
+        };
+
+        let col_names: HashMap<String, String> = columns
+            .iter()
+            .map(|c| (c.id.clone(), c.name.clone()))
+            .collect();
+
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let mut open_count = 0usize;
+        let mut done_count = 0usize;
+        let mut overdue_count = 0usize;
+        let mut tasks_by_id = HashMap::new();
+
+        for t in &all_tasks {
+            let is_done = t.completed_at.is_some();
+            if is_done {
+                done_count += 1;
+            } else {
+                open_count += 1;
+                if t.due_date
+                    .as_deref()
+                    .is_some_and(|d| !d.is_empty() && d < today.as_str())
+                {
+                    overdue_count += 1;
+                }
+            }
+
+            let column_name = col_names.get(&t.column_id).cloned().unwrap_or_default();
+            tasks_by_id.insert(
+                t.id.clone(),
+                ContextTaskSummary {
+                    short_id: t.short_id.clone(),
+                    title: t.title.clone(),
+                    column_id: t.column_id.clone(),
+                    column_name,
+                    priority: t.priority.clone(),
+                    updated_at: t.updated_at.clone(),
+                    completed_at: t.completed_at.clone(),
+                },
+            );
+        }
+
+        let columns_summary: Vec<ContextColumnSummary> = columns
+            .into_iter()
+            .map(|c| {
+                let tasks_count = all_tasks.iter().filter(|t| t.column_id == c.id).count();
+                ContextColumnSummary {
+                    id: c.id,
+                    name: c.name,
+                    color: c.color,
+                    is_done: c.is_done,
+                    tasks_count,
+                }
+            })
+            .collect();
+
+        let notes_index: Vec<NoteIndexEntry> = notes
+            .into_iter()
+            .map(|n| NoteIndexEntry {
+                id: n.id,
+                title: n.title,
+                folder: n.folder,
+                file_path: n.file_path,
+                content_hash: n.content_hash,
+                updated_at: n.updated_at,
+            })
+            .collect();
+
+        let active_locks = list_active_locks()
+            .into_iter()
+            .filter(|lock| {
+                if let Some(ref dir) = project.project_dir {
+                    let norm_dir = dir.replace('\\', "/").to_ascii_lowercase();
+                    let norm_res = lock.resource.replace('\\', "/").to_ascii_lowercase();
+                    norm_res.starts_with(&norm_dir)
+                        || norm_res.contains(&project_id.to_ascii_lowercase())
+                } else {
+                    lock.resource.contains(project_id)
+                }
+            })
+            .collect();
+
+        Ok(Some(ProjectContext {
+            project,
+            columns: columns_summary,
+            active_sprint,
+            tasks_summary: TasksSummary {
+                total: all_tasks.len(),
+                open: open_count,
+                done: done_count,
+                overdue: overdue_count,
+                by_id: tasks_by_id,
+            },
+            notes_index,
+            active_locks,
+        }))
+    }
+
     pub fn close(self) -> Result<(), rusqlite::Error> {
         self.conn.close().map_err(|(_conn, err)| err)
     }
@@ -198,6 +402,19 @@ mod tests {
         assert_eq!(projects.len(), 1);
         assert_eq!(projects[0].name, "Backup Project");
 
+        // Missing optional tables (kanban_columns, sprints, tasks, notes) handled gracefully
+        assert!(reader.list_columns("p-bak").unwrap().is_empty());
+        assert!(reader.get_active_sprint("p-bak").unwrap().is_none());
+        let minimal_ctx = reader
+            .read_project_context("p-bak")
+            .unwrap()
+            .expect("Project context should synthesize even with missing secondary tables");
+        assert_eq!(minimal_ctx.project.id, "p-bak");
+        assert_eq!(minimal_ctx.tasks_summary.total, 0);
+        assert!(minimal_ctx.columns.is_empty());
+        assert!(minimal_ctx.notes_index.is_empty());
+        assert!(reader.read_project_context("missing-pid").unwrap().is_none());
+
         // Verify query_only = ON prevents writes
         let write_res = reader
             .conn()
@@ -205,6 +422,109 @@ mod tests {
         assert!(write_res.is_err());
 
         reader.close().expect("Reader should close cleanly");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_read_project_context_full_schema() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "noven_rodb_ctx_test_{}_{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("data.db");
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE projects (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, short_desc TEXT, icon_path TEXT,
+                    color TEXT, detailed_doc TEXT, has_sprints INTEGER, created_at TEXT,
+                    updated_at TEXT, last_opened_at TEXT, sort_order INTEGER, is_archived INTEGER,
+                    cover_image TEXT, project_dir TEXT, target_date TEXT
+                );
+                CREATE TABLE kanban_columns (
+                    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, color TEXT,
+                    sort_order INTEGER, is_done INTEGER, is_start INTEGER, wip_limit INTEGER,
+                    created_at TEXT
+                );
+                CREATE TABLE sprints (
+                    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, goal TEXT,
+                    start_date TEXT NOT NULL, end_date TEXT NOT NULL, is_active INTEGER,
+                    is_completed INTEGER, velocity REAL, created_at TEXT
+                );
+                CREATE TABLE tasks (
+                    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, column_id TEXT NOT NULL,
+                    sprint_id TEXT, title TEXT NOT NULL, description TEXT, priority TEXT,
+                    sort_order INTEGER, created_at TEXT, updated_at TEXT, completed_at TEXT,
+                    due_date TEXT, estimated_hours REAL, actual_hours REAL, is_active INTEGER,
+                    nvt_source_id TEXT, nvt_checkbox_id TEXT, source TEXT, sync_status TEXT,
+                    short_id TEXT, assignee_id TEXT, scheduled_date TEXT
+                );
+                CREATE TABLE notes (
+                    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL,
+                    content TEXT NOT NULL, content_hash TEXT NOT NULL, created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL, folder TEXT, file_path TEXT
+                );
+
+                INSERT INTO projects (id, name, has_sprints, project_dir)
+                VALUES ('p1', 'Noven IDE', 1, 'C:/Users/naimad/Documents/Noven');
+
+                INSERT INTO kanban_columns (id, project_id, name, color, sort_order, is_done, is_start)
+                VALUES
+                    ('c1', 'p1', 'In Progress', '#f59e0b', 1, 0, 0),
+                    ('c2', 'p1', 'Done', '#22c55e', 2, 1, 0);
+
+                INSERT INTO sprints (id, project_id, name, goal, start_date, end_date, is_active, is_completed)
+                VALUES ('s1', 'p1', 'Sprint 1', 'MVP', '2026-12-01', '2026-12-20', 1, 0);
+
+                INSERT INTO tasks (id, project_id, column_id, sprint_id, title, priority, updated_at, completed_at, due_date, short_id)
+                VALUES
+                    ('t1', 'p1', 'c1', 's1', 'Wire PTY', 'high', '2026-12-14T00:00:00Z', NULL, '2000-01-01', 'NV-1'),
+                    ('t2', 'p1', 'c2', 's1', 'Setup Core', 'medium', '2026-12-13T00:00:00Z', '2026-12-13T12:00:00Z', NULL, 'NV-2');
+
+                INSERT INTO notes (id, project_id, title, content, content_hash, created_at, updated_at, folder, file_path)
+                VALUES ('n1', 'p1', 'Arch', '# Arch', 'hash123', '2026-12-10T00:00:00Z', '2026-12-14T01:00:00Z', 'docs', 'docs/arch.nvt');",
+            )
+            .unwrap();
+        }
+
+        let reader = OfflineDbReader::open_at(&db_path).unwrap();
+        let ctx = reader.read_project_context("p1").unwrap().expect("Context exists");
+
+        assert_eq!(ctx.project.name, "Noven IDE");
+        assert_eq!(ctx.columns.len(), 2);
+        assert_eq!(ctx.columns[0].name, "In Progress");
+        assert_eq!(ctx.columns[0].tasks_count, 1);
+        assert!(ctx.columns[1].is_done);
+        assert_eq!(ctx.columns[1].tasks_count, 1);
+
+        let sprint = ctx.active_sprint.as_ref().expect("Active sprint present");
+        assert_eq!(sprint.id, "s1");
+        assert!(sprint.is_active);
+
+        assert_eq!(ctx.tasks_summary.total, 2);
+        assert_eq!(ctx.tasks_summary.open, 1);
+        assert_eq!(ctx.tasks_summary.done, 1);
+        assert_eq!(ctx.tasks_summary.overdue, 1);
+        assert_eq!(ctx.tasks_summary.by_id["t1"].column_name, "In Progress");
+        assert_eq!(ctx.tasks_summary.by_id["t1"].short_id.as_deref(), Some("NV-1"));
+        assert_eq!(ctx.tasks_summary.by_id["t1"].priority, Priority::High);
+
+        assert_eq!(ctx.notes_index.len(), 1);
+        assert_eq!(ctx.notes_index[0].file_path.as_deref(), Some("docs/arch.nvt"));
+
+        // Verify JSON shape matches GET /api/projects/:pid/context
+        let json_val = serde_json::to_value(&ctx).unwrap();
+        assert!(json_val.get("project").is_some());
+        assert!(json_val.get("columns").is_some());
+        assert!(json_val.get("active_sprint").is_some());
+        assert!(json_val.get("tasks_summary").is_some());
+        assert!(json_val.get("notes_index").is_some());
+        assert!(json_val.get("active_locks").is_some());
+
+        reader.close().unwrap();
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
