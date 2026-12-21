@@ -83,7 +83,7 @@ Jeden ogromny commit dotykający wszystkiego naraz jest niemożliwy do zrecenzow
 
 ## 4. Automatyzacja Jakości CI/CD & Auto-Push po Udanych Testach
 
-> **Dobór modeli w pracy z wieloma agentami (`/swarm` / subagenci):** Zgodnie z [agents-coordination](../agents-coordination/SKILL.md) (Sekcja 4), orchestrator powinien korzystać z **Gemini 4 Neon (Medium)** lub **Gemini 4 Hydrogen (XHigh)**, natomiast subagenci/workerzy z przedziału **Gemini 4 Hydrogen (Low → High)** (albo **Gemini 4 Neon (Low)** przy skomplikowanych zadaniach).
+> **Dobór modeli w pracy z wieloma agentami (`/swarm` / subagenci):** Zgodnie z [agents-coordination](../agents-coordination/SKILL.md) (Sekcja 4), orchestrator/PO korzysta z **Gemini Neon (Medium / High)**, zadania badawcze/docs/git/weryfikacji z **Gemini Helium (Low)**, standardowe kodowanie z **Gemini Helium (High)**, a trudne błędy i konflikty merge z **Gemini Neon (Low / Medium)**. Izolacja równoległych zespołów odbywa się przez **Git Worktrees** (`../Noven-wt-ide`, `../Noven-wt-app`), a usprawnienia/błędy DX/API są zgłaszane jako GitHub Issues z etykietą **`ai-feedback`**.
 
 ### Lokalna Bramka i Auto-Push (`npm run push` / `scripts/verify-and-push.ps1`)
 Zamiast ręcznego `git push` bez sprawdzenia kompilacji i Clippy'ego, używaj automatycznego runnera:
