@@ -1,100 +1,83 @@
 ---
 name: agents-coordination
 description: >-
-  Enforces multi-agent collaboration protocols, subagent/swarm model selection rules, file locking with TTL and heartbeats, Git commit/branch conventions, and execution reporting based on AGENTS.md. Use this skill when delegating work to subagents or a swarm, preparing git commits, coordinating multi-agent workflows, managing file locks, or logging automated tasks.
+  Enforces multi-agent LeSS coordination protocols, Git Worktree isolation, Gemini Helium/Neon model budgeting, lean MCP file locking for shared paths, Git commit/branch conventions, and `ai-feedback` Issue triage based on AGENTS.md and agents-coordinator-noven. Use this skill when delegating work to subagents or a swarm, preparing git commits, coordinating multi-agent workflows, or managing shared-path locks.
 ---
 
 # Multi-Agent Coordination Protocol in Noven
 
-This skill defines the rules of engagement for AI tools (Freebuff, Kimi, Antigravity, Qodex) collaborating on the Noven codebase, as specified in `AGENTS.md`.
+This skill defines the rules of engagement for AI teams and tools (Freebuff, Kimi, Antigravity, Qodex) collaborating on the Noven monorepo, aligned with `AGENTS.md` and `agents-coordinator-noven`.
 
 ---
 
-## 1. File Locking & Concurrency Protection
+## 1. LeSS Multi-Team Topology & GitHub Projects (#7 `Noven Kanban`)
 
-To prevent concurrent overwrites and race conditions:
-1. **Lock Directory**: `~/.noven/locks/` (or `%APPDATA%/noven/locks/` on Windows).
-2. **Lock Format**:
-   ```json
-   {
-     "path": "crates/noven-nvt-core/",
-     "locked_by": "antigravity",
-     "locked_at": "2026-09-10T11:00:00Z",
-     "expires_at": "2026-09-10T13:00:00Z",
-     "purpose": "Implement table parsing with colspans and rowspans",
-     "files": ["crates/noven-nvt-core/src/table_parser.rs"]
-   }
-   ```
-3. **Lock Rules**:
-   - Default TTL is 2 hours.
-   - Active agents refresh lock timestamp with a heartbeat every 30 seconds.
-   - If a lock file is older than TTL, it is considered expired and can be overridden.
-   - Always verify file content hash before writing to disk to detect external modifications.
+All sprint planning and tracking runs through **GitHub Project #7 (`Noven Kanban`, owner: `ItlumNaimad`)**. Every piece of work maps to an atomic GitHub Issue with Acceptance Criteria (`Backlog` → `Todo` → `In Progress` → `Done`).
+
+| Role / Team | Owned Monorepo Domains | Responsibilities |
+| :--- | :--- | :--- |
+| **Orchestrator / PO** | Governance (`#7 Noven Kanban`, sprint specs) | Sets Sprint Goals, DoD, and priorities; decomposes work into atomic Issues; delegates instead of coding directly. |
+| **Team 1 — Noven IDE & Integration** | `apps/noven-ide/**`, `packages/noven-editor/**`, `packages/noven-ui-tokens/**` *(shared: `crates/noven-core/**`)* | Builds Noven IDE features and App ↔ IDE integration contracts (offline RO SQLite, Outbox, Context HUD, live sync). |
+| **Team 2 — Noven App & AI Feedback Triage** | `apps/noven-app/**`, `crates/noven-nvt-core/**`, `mcp-server/**`, `services/marketplace-api/**` | Maintains Noven App, NVT parser, MCP server, and Marketplace API; triages `ai-feedback` Issues each sprint. |
+| **Team 3 — Repo, Integration & Release** | `.github/**`, `scripts/**`, `.githooks/**`, root manifests & lockfiles | Guards domain isolation, merges verified branches to `main`, maintains worktrees, and publishes GitHub **Pre-Releases** (`v*`). |
+
+### AI Feedback Loop (`ai-feedback` Label)
+- Check for duplicates first: `gh issue list --label ai-feedback --search "<keyword>"`.
+- Limit to **1–2 high-signal issues** per agent per sprint (reproducible UX/API/DX friction or clear feature gap).
+- Team 2 triages `ai-feedback` issues on Project #7 during sprint refinement.
 
 ---
 
-## 2. Git Conventions for Agents
+## 2. Git Worktrees & Lean Locking (Shared Paths Only)
+
+### Mandatory Isolation: Git Worktrees
+Never run multiple writing teams inside the same working directory:
+- **Team 1 (IDE):** dedicated worktree (e.g., `../Noven-wt-ide`)
+- **Team 2 (App):** dedicated worktree (e.g., `../Noven-wt-app`)
+- **Team 3 (Repo/Release):** primary repository checkout
+- Inside a swarm with concurrent writers, use `workspace: "share"` (or `"branch"`). Readers/verifiers stay on `"inherit"`.
+
+### Lean Locking (Shared Cross-Team Paths Only)
+- Acquire locks **only** when touching shared paths: `crates/noven-core/`, `packages/noven-editor/`, `packages/noven-ui-tokens/`, `Cargo.toml`/`Cargo.lock`, `package.json`/`package-lock.json`.
+- Use MCP tools: `noven_acquire_lock`, `noven_release_lock`, `noven_list_locks` (backed by `%APPDATA%/noven/locks/` on Windows / `~/.noven/locks/` on Unix; 2h TTL auto-pruned by `scripts/boundary-check.mjs`).
+- Do **not** run 30-second heartbeat loops, manual pre-write file hashing, or manual `~/.noven/logs/*.json` reports — Git commits, compact handoffs, and GitHub Issues are the source of truth.
+
+---
+
+## 3. Git Conventions & Quality Gates
 
 ### Branching Convention
 ```
-{tool}/{typ}/{krótki-opis}
+{category}/{kebab-desc}  or  {tool}/{category}/{kebab-desc}
 ```
-Examples:
-- `antigravity/feat/api-server-axum`
-- `kimi/fix/parser-table-rowspan`
-- `freebuff/feat/kanban-wip-limits`
-- `qodex/test/endpoint-tasks`
+Categories: `ui`, `backend`, `nvt`, `sync`, `mcp`, `ci`, `docs`, `feat`, `fix`, `refactor`, `test`, `release`.
+Optional tool prefix: `antigravity`, `freebuff`, `kimi`, `qodex`.
 
 ### Commit Message Convention
-```
-[{tool}] {typ}: {krótki opis}
-```
-Examples:
-- `[antigravity] feat: add REST API endpoints for tasks and notes`
-- `[kimi] fix: correct table continuation parsing in lexer`
-- `[freebuff] refactor: improve column drag and drop feedback`
-- `[qodex] test: add integration tests for sprint burndown aggregation`
+- Atomic (`1` logical change per commit), selective staging (`git add <files>`, never blind `git add -A`), linked with `Refs #<id>` or `Closes #<id>`:
+  - `<type>(<scope>): <imperative summary>` (e.g., `feat(ide): add offline RO context fallback`)
+  - or `[{tool}] <type>: <summary>` (e.g., `[kimi] fix: handle rowspan continuation in lexer`)
 
-### Commit Rights & PR Policy
-- Only commit working, validated code (run `cargo clippy` and `npm run check` or typechecks).
-- **Rule**: Never push directly to `main` without developer approval. Work on feature branches.
-
----
-
-## 3. Execution Reporting
-
-After finishing a non-trivial task or refactoring phase, agents write a standardized execution report to:
-`~/.noven/logs/{tool}-{timestamp}.json` (or `%APPDATA%/noven/logs/`):
-```json
-{
-  "tool": "antigravity",
-  "action": "implement_skills_and_guidelines",
-  "files_changed": [
-    ".agents/skills/solidjs-reactivity/SKILL.md",
-    ".agents/skills/tauri-v2-patterns/SKILL.md",
-    ".agents/skills/novumtext-parser-spec/SKILL.md",
-    ".agents/skills/sqlite-rusqlite-patterns/SKILL.md",
-    ".agents/skills/agents-coordination/SKILL.md",
-    ".agents/skills/d3-graph-canvas/SKILL.md"
-  ],
-  "duration_ms": 1240,
-  "success": true
-}
-```
+### Actual Monorepo Commands
+- Install Git hooks: `npm run hooks:install`
+- Boundary check: `npm run check:boundaries`
+- Fast delta loop: `npm --workspace=@noven/<app|ide|editor|ui-tokens> run typecheck` / `test`, `cargo test -p <crate> --lib`
+- Full 7/7 gate: `npm run verify` (push feature branch: `npm run push`; Team 3 on merged `main`: `node scripts/verify-and-push.mjs --push --allow-main`)
 
 ---
 
 ## 4. Subagent & Swarm Model Allocation Policy
 
-To protect user rate limits and balance speed vs. reasoning power during parallel execution (`/swarm` or `invoke_subagent`):
+Always set `model` explicitly when spawning subagents or swarm workers — never let cheap tasks inherit a heavy orchestrator model.
 
-| Role | Allowed / Preferred Models | When to Use |
+| Role / Task Class | Required Model | When to Use |
 | :--- | :--- | :--- |
-| **Orchestrator / Coordinator** | **`Gemini 4 Neon (Medium)`** (`gemini-4-neon-medium`) or **`Gemini 4 Hydrogen (XHigh)`** (`gemini-4-hydrogen-xhigh`) | Primary planning, task decomposition, cross-module judgment, landing diffs, and final quality decisions. |
-| **Subagents / Swarm Workers (Standard)** | **`Gemini 4 Hydrogen (Low)`** (`gemini-4-hydrogen-low`) → **`Gemini 4 Hydrogen (Medium)`** (`gemini-4-hydrogen-medium`) → **`Gemini 4 Hydrogen (High)`** (`gemini-4-hydrogen-high`) | Research, isolated component edits, CSS/UI fixes, verifier checks, stall monitor (`Low`), and standard backend/frontend tasks. |
-| **Subagents / Swarm Workers (Complex Work)** | **`Gemini 4 Neon (Low)`** (`gemini-4-neon-low`) | Tricky multi-file refactors, intricate lexer/parser state machines, concurrency/sync edge cases, or deep root-cause debugging. |
+| **Orchestrators / SCRUM Masters / PO** | **`Gemini Neon (Medium)`** / **`Gemini Neon (High)`** | Sprint planning, cross-team prioritization, final architectural judgment. |
+| **Research / Docs / Git / Verifiers / Triage** | **`Gemini Helium (Low)`** *(or `flash_lite` / `flash`)* | Read-only lookups, issue checks, diff summaries, doc updates, stall monitor, test runs. |
+| **Standard Coding (IDE / App / Shared Crates & Packages)** | **`Gemini Helium (High)`** | Feature implementation, component edits, unit tests, standard refactors. |
+| **Errors / Merge Conflicts / Hard Debugging** | **`Gemini Neon (Low)`** / **`Gemini Neon (Medium)`** | Escalation for tricky concurrency/sync bugs, parser edge cases, or non-trivial merge conflicts. |
 
-**Execution rules:**
-- Avoid spawning multiple heavy **Argon** workers simultaneously; reserve quota cleanly by assigning `model` explicitly in `swarm{action:"add", ...}` (and `swarm{action:"model", name:"coordinator", model:...}` if switching orchestrator) according to the table above.
-- For single `invoke_subagent` calls (where `Model` takes `inherit` / `pro` / `flash` / `flash_lite`), pick `flash` / `flash_lite` for read-only lookups and lighter tasks unless deep reasoning is needed.
-- Always inspect live quotas via `swarm{action:"models", all:true}` before launching a large swarm.
+**Token hygiene:**
+- Spawn fresh Helium-based sessions per sprint/milestone rather than waking large legacy transcripts.
+- Use targeted reads (`StartLine`/`EndLine`, search, `git diff --stat`) and batch independent tool calls.
+- Keep inter-team handoffs under **250 words** (`Team`, `Issue`, `Branch/Commit`, `Scope/Files`, `Checks`, `AI Feedback Issues`, `Blockers/Next`).
