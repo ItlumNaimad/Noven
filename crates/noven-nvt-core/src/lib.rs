@@ -12,7 +12,7 @@ pub use lexer::Lexer;
 pub use live_data::{
     BurndownPointData, BurndownSeriesData, CalendarEventData, ColumnDistributionPoint,
     DailyCompletedPoint, KanbanCardPreviewData, KanbanColumnPreviewData, NvtLiveDataProvider,
-    SprintProgressData, TaskListItemData, TaskListQuery, VelocityPointData,
+    SprintProgressData, TaskListItemData, TaskListQuery, TaskWidgetOptions, VelocityPointData,
 };
 pub use options::{parse_callout_options, CalloutOptions};
 pub use parser::Parser;

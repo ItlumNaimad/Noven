@@ -1,5 +1,5 @@
 use super::ast::AstNode;
-use super::live_data::{CalendarEventData, NvtLiveDataProvider, TaskListQuery};
+use super::live_data::{CalendarEventData, NvtLiveDataProvider, TaskListQuery, TaskWidgetOptions};
 use std::collections::HashMap;
 
 pub struct Renderer;
@@ -1382,6 +1382,43 @@ fn pluralize_tasks_pl(count: usize) -> &'static str {
     }
 }
 
+fn priority_sort_rank(priority: &str) -> u8 {
+    match priority.trim().to_lowercase().as_str() {
+        "critical" => 0,
+        "high" => 1,
+        "medium" => 2,
+        "low" => 3,
+        _ => 4,
+    }
+}
+
+fn parse_widget_sprint(params: &HashMap<String, String>) -> Option<String> {
+    params
+        .get("sprint")
+        .map(|s| s.trim().trim_matches('"').trim_matches('\'').to_string())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+}
+
+fn parse_widget_sort(params: &HashMap<String, String>) -> Option<&'static str> {
+    match params
+        .get("sort")
+        .map(|s| s.trim().trim_matches('"').trim_matches('\'').to_lowercase())
+        .as_deref()
+    {
+        Some("priority") | Some("prio") => Some("priority"),
+        Some("due_date") | Some("due") | Some("date") => Some("due_date"),
+        _ => None,
+    }
+}
+
+fn format_sort_badge(sort: Option<&str>) -> String {
+    match sort {
+        Some("priority") => " • sort: priorytet".to_string(),
+        Some("due_date") => " • sort: termin".to_string(),
+        _ => String::new(),
+    }
+}
+
 /// Renders a live `task_list{...}` widget via `NvtLiveDataProvider`.
 pub fn render_task_list_with_provider(
     params: &HashMap<String, String>,
@@ -1408,6 +1445,28 @@ pub fn render_task_list_with_provider(
         .get("group")
         .map(|s| s.trim().to_string())
         .filter(|g| !g.is_empty() && !g.eq_ignore_ascii_case("all") && !g.eq_ignore_ascii_case("wszystkie grupy"));
+
+    let sprint_filter = parse_widget_sprint(params);
+    let sort_param = parse_widget_sort(params);
+    let sprint_attr = sprint_filter
+        .as_deref()
+        .map(|s| format!(" data-sprint=\"{}\"", html_escape(s)))
+        .unwrap_or_default();
+    let sort_attr = sort_param
+        .map(|s| format!(" data-sort=\"{s}\""))
+        .unwrap_or_default();
+    let sprint_badge = sprint_filter
+        .as_deref()
+        .map(|s| {
+            let label = if s.eq_ignore_ascii_case("active") {
+                "aktywny".to_string()
+            } else {
+                html_escape(s)
+            };
+            format!(" • sprint: {label}")
+        })
+        .unwrap_or_default();
+    let sort_badge = format_sort_badge(sort_param);
 
     let limit: usize = params
         .get("limit")
@@ -1443,10 +1502,10 @@ pub fn render_task_list_with_provider(
 
     let Some(prov) = provider else {
         return format!(
-            "<div class=\"nvt-widget nvt-widget-task-list\" data-widget=\"task_list\" data-filter=\"{filter}\">\
+            "<div class=\"nvt-widget nvt-widget-task-list\" data-widget=\"task_list\" data-filter=\"{filter}\"{sprint_attr}{sort_attr}>\
                 <div class=\"nvt-widget-header\">\
                     <span class=\"nvt-widget-title\">{} {title_esc}</span>\
-                    <span class=\"nvt-badge\">{filter_label} • limit {limit}</span>\
+                    <span class=\"nvt-badge\">{filter_label}{sprint_badge}{sort_badge} • limit {limit}</span>\
                 </div>\
                 <div class=\"nvt-widget-placeholder\">\
                     <span>Podgląd listy zadań na żywo — połącz z bazą SQLite projektu, aby wyświetlić zadania.</span>\
@@ -1458,14 +1517,45 @@ pub fn render_task_list_with_provider(
 
     let proj_filter = resolve_widget_project_id(params, project_id);
 
-    let items = prov.query_task_list(&TaskListQuery {
-        project_id: proj_filter,
-        filter,
-        priority: prio_filter.as_deref(),
-        group: group_filter.as_deref(),
-        today: &today_str,
-        limit,
-    });
+    let widget_opts = TaskWidgetOptions {
+        sprint: sprint_filter.as_deref(),
+        sort: sort_param,
+    };
+    let mut items = prov.query_task_list_ext(
+        &TaskListQuery {
+            project_id: proj_filter,
+            filter,
+            priority: prio_filter.as_deref(),
+            group: group_filter.as_deref(),
+            today: &today_str,
+            limit,
+        },
+        &widget_opts,
+    );
+
+    if let Some(sort_mode) = sort_param {
+        match sort_mode {
+            "priority" => items.sort_by(|a, b| {
+                a.is_done
+                    .cmp(&b.is_done)
+                    .then_with(|| priority_sort_rank(&a.priority).cmp(&priority_sort_rank(&b.priority)))
+                    .then_with(|| {
+                        let da = a.due_date.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("9999-99-99");
+                        let db = b.due_date.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("9999-99-99");
+                        da.cmp(db)
+                    })
+            }),
+            "due_date" => items.sort_by(|a, b| {
+                let da = a.due_date.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("9999-99-99");
+                let db = b.due_date.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("9999-99-99");
+                a.is_done
+                    .cmp(&b.is_done)
+                    .then_with(|| da.cmp(db))
+                    .then_with(|| priority_sort_rank(&a.priority).cmp(&priority_sort_rank(&b.priority)))
+            }),
+            _ => {}
+        }
+    }
 
     let prio_badge = prio_filter
         .as_deref()
@@ -1474,10 +1564,10 @@ pub fn render_task_list_with_provider(
 
     if items.is_empty() {
         return format!(
-            "<div class=\"nvt-widget nvt-widget-task-list\" data-widget=\"task_list\" data-filter=\"{filter}\">\
+            "<div class=\"nvt-widget nvt-widget-task-list\" data-widget=\"task_list\" data-filter=\"{filter}\"{sprint_attr}{sort_attr}>\
                 <div class=\"nvt-widget-header\">\
                     <span class=\"nvt-widget-title\">{} {title_esc}</span>\
-                    <span class=\"nvt-badge\">0 zadań • {filter_label}{prio_badge}</span>\
+                    <span class=\"nvt-badge\">0 zadań • {filter_label}{prio_badge}{sprint_badge}{sort_badge}</span>\
                 </div>\
                 <div class=\"nvt-widget-placeholder\">\
                     <span>Brak zadań spełniających wybrane kryteria.</span>\
@@ -1524,6 +1614,7 @@ pub fn render_task_list_with_provider(
                 "nvt-task-check"
             };
             let check_inner = if item.is_done { check_svg } else { "" };
+            let pressed_attr = if item.is_done { "true" } else { "false" };
 
             let due_html = if let Some(day) = due_day {
                 let day_esc = html_escape(day);
@@ -1538,8 +1629,8 @@ pub fn render_task_list_with_provider(
             };
 
             format!(
-                "<div class=\"{}\" data-task-id=\"{id_esc}\">\
-                    <span class=\"{check_cls}\" aria-hidden=\"true\">{check_inner}</span>\
+                "<div class=\"{}\" data-task-id=\"{id_esc}\" data-nvt-action=\"open-task\" role=\"button\" tabindex=\"0\">\
+                    <button type=\"button\" class=\"{check_cls}\" data-nvt-action=\"toggle-task\" data-task-id=\"{id_esc}\" aria-label=\"Przełącz status zadania\" aria-pressed=\"{pressed_attr}\" title=\"Przełącz status ukończenia\">{check_inner}</button>\
                     <span class=\"nvt-task-row-title\">{item_title_esc}</span>\
                     <div class=\"nvt-task-row-meta\">\
                         <span class=\"nvt-task-row-id\">#{short_esc}</span>\
@@ -1557,10 +1648,10 @@ pub fn render_task_list_with_provider(
     let noun = pluralize_tasks_pl(count);
 
     format!(
-        "<div class=\"nvt-widget nvt-widget-task-list\" data-widget=\"task_list\" data-filter=\"{filter}\">\
+        "<div class=\"nvt-widget nvt-widget-task-list\" data-widget=\"task_list\" data-filter=\"{filter}\"{sprint_attr}{sort_attr}>\
             <div class=\"nvt-widget-header\">\
                 <span class=\"nvt-widget-title\">{} {title_esc}</span>\
-                <span class=\"nvt-badge\">{count} {noun} • {filter_label}{prio_badge}</span>\
+                <span class=\"nvt-badge\">{count} {noun} • {filter_label}{prio_badge}{sprint_badge}{sort_badge}</span>\
             </div>\
             <div class=\"nvt-task-list-rows\">{rows_html}</div>\
         </div>",
@@ -1590,6 +1681,28 @@ pub fn render_kanban_with_provider(
         .map(|s| s.trim().to_string())
         .filter(|g| !g.is_empty() && !g.eq_ignore_ascii_case("all") && !g.eq_ignore_ascii_case("wszystkie grupy"));
 
+    let sprint_filter = parse_widget_sprint(params);
+    let sort_param = parse_widget_sort(params);
+    let sprint_attr = sprint_filter
+        .as_deref()
+        .map(|s| format!(" data-sprint=\"{}\"", html_escape(s)))
+        .unwrap_or_default();
+    let sort_attr = sort_param
+        .map(|s| format!(" data-sort=\"{s}\""))
+        .unwrap_or_default();
+    let sprint_badge = sprint_filter
+        .as_deref()
+        .map(|s| {
+            let label = if s.eq_ignore_ascii_case("active") {
+                "aktywny".to_string()
+            } else {
+                html_escape(s)
+            };
+            format!(" • sprint: {label}")
+        })
+        .unwrap_or_default();
+    let sort_badge = format_sort_badge(sort_param);
+
     let default_title = if let Some(ref grp) = group_filter {
         format!("Tablica Kanban • {grp}")
     } else {
@@ -1614,10 +1727,10 @@ pub fn render_kanban_with_provider(
             "Wybierz kontekst projektu, aby wyświetlić tablicę Kanban."
         };
         return format!(
-            "<div class=\"nvt-widget nvt-widget-chart nvt-widget-kanban-embed{compact_cls}\" data-widget=\"kanban\" data-compact=\"{compact_attr}\">\
+            "<div class=\"nvt-widget nvt-widget-chart nvt-widget-kanban-embed{compact_cls}\" data-widget=\"kanban\" data-compact=\"{compact_attr}\"{sprint_attr}{sort_attr}>\
                 <div class=\"nvt-widget-header\">\
                     <span class=\"nvt-widget-title\">{} {title_esc}</span>\
-                    <span class=\"nvt-badge\">Podgląd</span>\
+                    <span class=\"nvt-badge\">Podgląd{sprint_badge}{sort_badge}</span>\
                 </div>\
                 <div class=\"nvt-widget-placeholder\">\
                     <span>{placeholder_msg}</span>\
@@ -1627,14 +1740,41 @@ pub fn render_kanban_with_provider(
         );
     };
 
-    let columns = prov.query_kanban_board(pid, group_filter.as_deref(), limit);
+    let widget_opts = TaskWidgetOptions {
+        sprint: sprint_filter.as_deref(),
+        sort: sort_param,
+    };
+    let mut columns = prov.query_kanban_board_ext(pid, group_filter.as_deref(), limit, &widget_opts);
+
+    if let Some(sort_mode) = sort_param {
+        for col in &mut columns {
+            match sort_mode {
+                "priority" => col.cards.sort_by(|a, b| {
+                    priority_sort_rank(&a.priority)
+                        .cmp(&priority_sort_rank(&b.priority))
+                        .then_with(|| {
+                            let da = a.due_date.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("9999-99-99");
+                            let db = b.due_date.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("9999-99-99");
+                            da.cmp(db)
+                        })
+                }),
+                "due_date" => col.cards.sort_by(|a, b| {
+                    let da = a.due_date.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("9999-99-99");
+                    let db = b.due_date.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("9999-99-99");
+                    da.cmp(db)
+                        .then_with(|| priority_sort_rank(&a.priority).cmp(&priority_sort_rank(&b.priority)))
+                }),
+                _ => {}
+            }
+        }
+    }
 
     if columns.is_empty() {
         return format!(
-            "<div class=\"nvt-widget nvt-widget-chart nvt-widget-kanban-embed{compact_cls}\" data-widget=\"kanban\" data-compact=\"{compact_attr}\">\
+            "<div class=\"nvt-widget nvt-widget-chart nvt-widget-kanban-embed{compact_cls}\" data-widget=\"kanban\" data-compact=\"{compact_attr}\"{sprint_attr}{sort_attr}>\
                 <div class=\"nvt-widget-header\">\
                     <span class=\"nvt-widget-title\">{} {title_esc}</span>\
-                    <span class=\"nvt-badge\">0 kolumn</span>\
+                    <span class=\"nvt-badge\">0 kolumn{sprint_badge}{sort_badge}</span>\
                 </div>\
                 <div class=\"nvt-widget-placeholder\">\
                     <span>Brak kolumn Kanban w tym projekcie.</span>\
@@ -1652,6 +1792,7 @@ pub fn render_kanban_with_provider(
         .date()
         .format("%Y-%m-%d")
         .to_string();
+    let check_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"20 6 9 17 4 12\"/></svg>";
 
     let cols_html: String = columns
         .iter()
@@ -1670,15 +1811,23 @@ pub fn render_kanban_with_provider(
                         let card_short_esc = html_escape(&card.short_id);
                         let card_title_esc = html_escape(&card.title);
                         let (prio_slug, prio_label) = priority_meta(&card.priority);
+                        let card_is_done = card.is_done || col.is_done;
 
                         let mut card_classes = vec!["nvt-kanban-card".to_string()];
                         card_classes.push(format!("nvt-prio-accent-{prio_slug}"));
                         if card.is_active {
                             card_classes.push("is-active".to_string());
                         }
-                        if card.is_done || col.is_done {
+                        if card_is_done {
                             card_classes.push("is-done".to_string());
                         }
+                        let check_cls = if card_is_done {
+                            "nvt-kanban-card-check is-checked"
+                        } else {
+                            "nvt-kanban-card-check"
+                        };
+                        let check_inner = if card_is_done { check_svg } else { "" };
+                        let pressed_attr = if card_is_done { "true" } else { "false" };
 
                         let due_html = if !compact {
                             card.due_date
@@ -1687,8 +1836,7 @@ pub fn render_kanban_with_provider(
                                 .filter(|s| !s.is_empty())
                                 .map(|s| s.get(..10).unwrap_or(s))
                                 .map(|day| {
-                                    let is_overdue = !(card.is_done || col.is_done)
-                                        && day < today_str.as_str();
+                                    let is_overdue = !card_is_done && day < today_str.as_str();
                                     let overdue_cls = if is_overdue { " is-overdue" } else { "" };
                                     format!(
                                         "<span class=\"nvt-kanban-card-due{overdue_cls}\">{}</span>",
@@ -1701,8 +1849,11 @@ pub fn render_kanban_with_provider(
                         };
 
                         format!(
-                            "<div class=\"{}\" data-task-id=\"{card_id_esc}\">\
-                                <div class=\"nvt-kanban-card-title\">{card_title_esc}</div>\
+                            "<div class=\"{}\" data-task-id=\"{card_id_esc}\" data-nvt-action=\"open-task\" role=\"button\" tabindex=\"0\">\
+                                <div class=\"nvt-kanban-card-top\">\
+                                    <button type=\"button\" class=\"{check_cls}\" data-nvt-action=\"toggle-task\" data-task-id=\"{card_id_esc}\" aria-label=\"Przełącz status zadania\" aria-pressed=\"{pressed_attr}\" title=\"Przełącz status ukończenia\">{check_inner}</button>\
+                                    <div class=\"nvt-kanban-card-title\">{card_title_esc}</div>\
+                                </div>\
                                 <div class=\"nvt-kanban-card-meta\">\
                                     <span class=\"nvt-kanban-card-id\">#{card_short_esc}</span>\
                                     <span class=\"nvt-prio-pill nvt-prio-{prio_slug}\">{prio_label}</span>\
@@ -1736,10 +1887,10 @@ pub fn render_kanban_with_provider(
         .collect();
 
     format!(
-        "<div class=\"nvt-widget nvt-widget-chart nvt-widget-kanban-embed{compact_cls}\" data-widget=\"kanban\" data-compact=\"{compact_attr}\">\
+        "<div class=\"nvt-widget nvt-widget-chart nvt-widget-kanban-embed{compact_cls}\" data-widget=\"kanban\" data-compact=\"{compact_attr}\"{sprint_attr}{sort_attr}>\
             <div class=\"nvt-widget-header\">\
                 <span class=\"nvt-widget-title\">{} {title_esc}</span>\
-                <span class=\"nvt-badge\">{total_tasks} {total_noun} • {col_count} kol.</span>\
+                <span class=\"nvt-badge\">{total_tasks} {total_noun} • {col_count} kol.{sprint_badge}{sort_badge}</span>\
             </div>\
             <div class=\"nvt-kanban-embed-grid\">{cols_html}</div>\
         </div>",
@@ -2318,6 +2469,130 @@ mod tests {
         assert!(html.contains("nvt-widget-placeholder"));
         assert!(!html.contains("📌"));
         assert!(!html.contains("Konfiguracja bazy SQLite"));
+    }
+
+    #[test]
+    fn test_task_list_and_kanban_sprint_sort_and_actions() {
+        use super::super::live_data::{KanbanCardPreviewData, KanbanColumnPreviewData, TaskListItemData};
+        use std::sync::Mutex;
+
+        struct MockProvider {
+            captured_sprint: Mutex<Option<String>>,
+            captured_sort: Mutex<Option<String>>,
+        }
+
+        impl NvtLiveDataProvider for MockProvider {
+            fn query_task_list_ext(
+                &self,
+                _query: &TaskListQuery<'_>,
+                opts: &TaskWidgetOptions<'_>,
+            ) -> Vec<TaskListItemData> {
+                *self.captured_sprint.lock().unwrap() = opts.sprint.map(str::to_string);
+                *self.captured_sort.lock().unwrap() = opts.sort.map(str::to_string);
+                vec![
+                    TaskListItemData {
+                        id: "t-low".to_string(),
+                        short_id: "l1".to_string(),
+                        title: "Low Soon".to_string(),
+                        priority: "low".to_string(),
+                        due_date: Some("2026-01-01".to_string()),
+                        is_done: false,
+                        is_active: false,
+                        column_name: "To Do".to_string(),
+                        column_color: "#6366f1".to_string(),
+                    },
+                    TaskListItemData {
+                        id: "t-crit".to_string(),
+                        short_id: "c1".to_string(),
+                        title: "Critical Later".to_string(),
+                        priority: "critical".to_string(),
+                        due_date: Some("2026-12-31".to_string()),
+                        is_done: false,
+                        is_active: false,
+                        column_name: "To Do".to_string(),
+                        column_color: "#6366f1".to_string(),
+                    },
+                ]
+            }
+
+            fn query_kanban_board_ext(
+                &self,
+                _project_id: &str,
+                _group: Option<&str>,
+                _limit: usize,
+                opts: &TaskWidgetOptions<'_>,
+            ) -> Vec<KanbanColumnPreviewData> {
+                *self.captured_sprint.lock().unwrap() = opts.sprint.map(str::to_string);
+                *self.captured_sort.lock().unwrap() = opts.sort.map(str::to_string);
+                vec![KanbanColumnPreviewData {
+                    id: "col-1".to_string(),
+                    name: "To Do".to_string(),
+                    color: "#6366f1".to_string(),
+                    is_done: false,
+                    total_count: 2,
+                    cards: vec![
+                        KanbanCardPreviewData {
+                            id: "k-low".to_string(),
+                            short_id: "kl".to_string(),
+                            column_id: "col-1".to_string(),
+                            title: "Kanban Low".to_string(),
+                            priority: "low".to_string(),
+                            due_date: Some("2026-01-01".to_string()),
+                            is_active: false,
+                            is_done: false,
+                        },
+                        KanbanCardPreviewData {
+                            id: "k-high".to_string(),
+                            short_id: "kh".to_string(),
+                            column_id: "col-1".to_string(),
+                            title: "Kanban High".to_string(),
+                            priority: "high".to_string(),
+                            due_date: Some("2026-12-31".to_string()),
+                            is_active: false,
+                            is_done: false,
+                        },
+                    ],
+                }]
+            }
+        }
+
+        let provider = MockProvider {
+            captured_sprint: Mutex::new(None),
+            captured_sort: Mutex::new(None),
+        };
+
+        // 1. task_list with sprint=active, sort=priority
+        let mut lexer = super::super::lexer::Lexer::new("task_list{sprint=active, sort=priority}");
+        let ast = super::super::parser::Parser::parse(lexer.tokenize());
+        let html = Renderer::render_with_provider(&ast, Some(&provider), Some("proj-1"));
+
+        assert_eq!(provider.captured_sprint.lock().unwrap().as_deref(), Some("active"));
+        assert_eq!(provider.captured_sort.lock().unwrap().as_deref(), Some("priority"));
+        assert!(html.contains("data-sprint=\"active\""));
+        assert!(html.contains("data-sort=\"priority\""));
+        assert!(html.contains("data-nvt-action=\"open-task\""));
+        assert!(html.contains("data-nvt-action=\"toggle-task\""));
+        assert!(html.contains("data-task-id=\"t-crit\""));
+        assert!(html.find("Critical Later").unwrap() < html.find("Low Soon").unwrap());
+
+        // 2. task_list with sort=due_date
+        let mut lexer_due = super::super::lexer::Lexer::new("task_list{sort=due_date}");
+        let ast_due = super::super::parser::Parser::parse(lexer_due.tokenize());
+        let html_due = Renderer::render_with_provider(&ast_due, Some(&provider), Some("proj-1"));
+        assert!(html_due.find("Low Soon").unwrap() < html_due.find("Critical Later").unwrap());
+
+        // 3. kanban with sprint=active, sort=priority
+        let mut lexer_k = super::super::lexer::Lexer::new("kanban{sprint=active, sort=priority}");
+        let ast_k = super::super::parser::Parser::parse(lexer_k.tokenize());
+        let html_k = Renderer::render_with_provider(&ast_k, Some(&provider), Some("proj-1"));
+
+        assert_eq!(provider.captured_sprint.lock().unwrap().as_deref(), Some("active"));
+        assert_eq!(provider.captured_sort.lock().unwrap().as_deref(), Some("priority"));
+        assert!(html_k.contains("data-sprint=\"active\""));
+        assert!(html_k.contains("data-sort=\"priority\""));
+        assert!(html_k.contains("data-nvt-action=\"open-task\""));
+        assert!(html_k.contains("data-nvt-action=\"toggle-task\""));
+        assert!(html_k.find("Kanban High").unwrap() < html_k.find("Kanban Low").unwrap());
     }
 }
 
