@@ -797,8 +797,9 @@ async function initIdeBridge(): Promise<void> {
       }),
       ideApi.onIdeThemeChanged(async (payload) => {
         if (payload.source === 'noven_ide') return;
+        const targetTheme = payload.theme?.trim() || activeTheme();
         await applyThemeSelection(
-          payload.theme,
+          targetTheme,
           payload.accent_color ?? undefined,
           payload.custom_theme_path ?? null,
           false

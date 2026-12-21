@@ -1611,6 +1611,53 @@ impl IdeBridgeState {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum WsEventAction {
+    ThemeChanged(serde_json::Value),
+    DomainEvent(serde_json::Value),
+    Ignore,
+}
+
+/// Classifies an incoming WebSocket JSON frame from Noven App into the IDE Tauri event action.
+/// Suppresses self-originated `theme.changed` echoes (`source == "noven_ide"`), `pong`,
+/// and `connection.established` control messages.
+pub(crate) fn classify_ws_event(raw_text: &str) -> WsEventAction {
+    let Ok(ev) = serde_json::from_str::<serde_json::Value>(raw_text) else {
+        return WsEventAction::Ignore;
+    };
+    let ev_type = ev
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let source = ev
+        .get("source")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+
+    if ev_type == "theme.changed" {
+        if source == "noven_ide" {
+            return WsEventAction::Ignore;
+        }
+        let mut payload = ev
+            .get("payload")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert(
+                "source".to_string(),
+                serde_json::Value::String(source.to_string()),
+            );
+        }
+        return WsEventAction::ThemeChanged(payload);
+    }
+
+    if ev_type != "pong" && ev_type != "connection.established" && !ev_type.is_empty() {
+        return WsEventAction::DomainEvent(ev);
+    }
+
+    WsEventAction::Ignore
+}
+
 pub fn start_ws_listener(app_handle: AppHandle, state: Arc<IdeBridgeState>) {
     {
         let mut running = state.ws_running.lock().unwrap_or_else(|e| e.into_inner());
@@ -1661,40 +1708,15 @@ pub fn start_ws_listener(app_handle: AppHandle, state: Arc<IdeBridgeState>) {
 
                     while let Some(msg_res) = ws_stream.next().await {
                         match msg_res {
-                            Ok(WsMessage::Text(txt)) => {
-                                if let Ok(ev) = serde_json::from_str::<serde_json::Value>(&txt) {
-                                    let ev_type = ev
-                                        .get("type")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or_default();
-                                    let source = ev
-                                        .get("source")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or_default();
-
-                                    if ev_type == "theme.changed" {
-                                        if source == "noven_ide" {
-                                            continue;
-                                        }
-                                        let mut payload = ev
-                                            .get("payload")
-                                            .cloned()
-                                            .unwrap_or_else(|| serde_json::json!({}));
-                                        if let Some(obj) = payload.as_object_mut() {
-                                            obj.insert(
-                                                "source".to_string(),
-                                                serde_json::Value::String(source.to_string()),
-                                            );
-                                        }
-                                        let _ = app_handle.emit("ide:theme-changed", &payload);
-                                    } else if ev_type != "pong"
-                                        && ev_type != "connection.established"
-                                        && !ev_type.is_empty()
-                                    {
-                                        let _ = app_handle.emit("ide:domain-event", &ev);
-                                    }
+                            Ok(WsMessage::Text(txt)) => match classify_ws_event(&txt) {
+                                WsEventAction::ThemeChanged(payload) => {
+                                    let _ = app_handle.emit("ide:theme-changed", &payload);
                                 }
-                            }
+                                WsEventAction::DomainEvent(ev) => {
+                                    let _ = app_handle.emit("ide:domain-event", &ev);
+                                }
+                                WsEventAction::Ignore => {}
+                            },
                             Ok(WsMessage::Close(_)) | Err(_) => break,
                             Ok(_) => {}
                         }
@@ -2325,6 +2347,301 @@ mod tests {
 
         fs::rename(&bak_path, noven_dir.join("data.db.rotated")).unwrap();
         assert!(!bak_path.exists());
+
+        let _ = fs::remove_dir_all(&noven_dir);
+    }
+
+    #[test]
+    fn test_classify_ws_event_theme_echo_and_domain_routing() {
+        // Self-originated theme.changed from noven_ide must be ignored to avoid echo loops
+        let echo = serde_json::json!({
+            "type": "theme.changed",
+            "source": "noven_ide",
+            "payload": { "theme": "obsidian-indigo", "accent_color": "#6366f1" }
+        })
+        .to_string();
+        assert_eq!(classify_ws_event(&echo), WsEventAction::Ignore);
+
+        // External theme.changed from Noven App UI forwards payload with injected source
+        let external = serde_json::json!({
+            "type": "theme.changed",
+            "source": "ui",
+            "payload": { "theme": "nord", "accent_color": "#38bdf8" }
+        })
+        .to_string();
+        match classify_ws_event(&external) {
+            WsEventAction::ThemeChanged(payload) => {
+                assert_eq!(payload["theme"], "nord");
+                assert_eq!(payload["accent_color"], "#38bdf8");
+                assert_eq!(payload["source"], "ui");
+            }
+            other => panic!("Expected ThemeChanged, got {other:?}"),
+        }
+
+        // Missing payload object still emits an object with source injected
+        let minimal = serde_json::json!({ "type": "theme.changed", "source": "api" }).to_string();
+        match classify_ws_event(&minimal) {
+            WsEventAction::ThemeChanged(payload) => {
+                assert_eq!(payload["source"], "api");
+            }
+            other => panic!("Expected ThemeChanged, got {other:?}"),
+        }
+
+        // Control and malformed frames are ignored
+        assert_eq!(
+            classify_ws_event(r#"{"type":"pong","source":"app"}"#),
+            WsEventAction::Ignore
+        );
+        assert_eq!(
+            classify_ws_event(r#"{"type":"connection.established","source":"app"}"#),
+            WsEventAction::Ignore
+        );
+        assert_eq!(classify_ws_event("not-json"), WsEventAction::Ignore);
+
+        // Domain events are forwarded intact
+        let domain = serde_json::json!({
+            "type": "task.moved",
+            "source": "ui",
+            "payload": { "task_id": "t-1", "column_id": "c-done" }
+        })
+        .to_string();
+        match classify_ws_event(&domain) {
+            WsEventAction::DomainEvent(ev) => {
+                assert_eq!(ev["type"], "task.moved");
+                assert_eq!(ev["payload"]["task_id"], "t-1");
+            }
+            other => panic!("Expected DomainEvent, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_flush_outbox_mixed_apply_409_conflict_and_500_retry_retention() {
+        let noven_dir = temp_noven_dir("mixed_flush");
+        let token = "tok_mixed";
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen_idem = Arc::new(Mutex::new(Vec::<(String, Option<String>)>::new()));
+        let seen_clone = Arc::clone(&seen_idem);
+
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let seen_inner = Arc::clone(&seen_clone);
+                tokio::spawn(async move {
+                    let Some((method, path, headers, _body)) = read_http_request(&mut stream).await
+                    else {
+                        return;
+                    };
+                    if path.ends_with("/note-ok") && method == "PUT" {
+                        seen_inner
+                            .lock()
+                            .unwrap()
+                            .push((path.clone(), headers.get("x-idempotency-key").cloned()));
+                        let json = serde_json::json!({ "id": "note-ok", "updated_at": "2026-12-20T10:00:00Z" });
+                        let bytes = serde_json::to_vec(&json).unwrap();
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Idempotent-Replay: true\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            bytes.len()
+                        );
+                        let _ = stream.write_all(head.as_bytes()).await;
+                        let _ = stream.write_all(&bytes).await;
+                    } else if path.ends_with("/note-conflict") && method == "PUT" {
+                        seen_inner
+                            .lock()
+                            .unwrap()
+                            .push((path.clone(), headers.get("x-idempotency-key").cloned()));
+                        write_http_response(
+                            &mut stream,
+                            409,
+                            "Conflict",
+                            &serde_json::json!({ "error": "stale base_updated_at" }),
+                        )
+                        .await;
+                    } else if path.ends_with("/note-conflict") && method == "GET" {
+                        write_http_response(
+                            &mut stream,
+                            200,
+                            "OK",
+                            &serde_json::json!({
+                                "id": "note-conflict",
+                                "content": "Server version during flush",
+                                "updated_at": "2026-12-20T11:00:00Z"
+                            }),
+                        )
+                        .await;
+                    } else if path.ends_with("/note-500") && method == "PUT" {
+                        seen_inner
+                            .lock()
+                            .unwrap()
+                            .push((path.clone(), headers.get("x-idempotency-key").cloned()));
+                        write_http_response(
+                            &mut stream,
+                            500,
+                            "Internal Server Error",
+                            &serde_json::json!({ "error": "db busy" }),
+                        )
+                        .await;
+                    }
+                });
+            }
+        });
+
+        fs::write(noven_dir.join(".api_port"), port.to_string()).unwrap();
+        fs::write(noven_dir.join(".api_token"), token).unwrap();
+
+        let state = IdeBridgeState::with_test_noven_dir(LaunchContext::default(), noven_dir.clone());
+        let outbox_path = state.outbox_file_path_for("proj-mix");
+
+        let mut_ok = OutboxMutation {
+            client_mutation_id: "idem-ok-1".to_string(),
+            base_updated_at: Some("2026-12-20T09:00:00Z".to_string()),
+            op: "update_note".to_string(),
+            endpoint: "/api/projects/proj-mix/notes/note-ok".to_string(),
+            method: "PUT".to_string(),
+            payload: serde_json::json!({ "content": "ok content" }),
+            created_at: "2026-12-20T09:01:00Z".to_string(),
+        };
+        let mut_conflict = OutboxMutation {
+            client_mutation_id: "idem-conf-2".to_string(),
+            base_updated_at: Some("2026-12-20T08:00:00Z".to_string()),
+            op: "update_note".to_string(),
+            endpoint: "/api/projects/proj-mix/notes/note-conflict".to_string(),
+            method: "PUT".to_string(),
+            payload: serde_json::json!({ "content": "offline agent content" }),
+            created_at: "2026-12-20T09:02:00Z".to_string(),
+        };
+        let mut_500 = OutboxMutation {
+            client_mutation_id: "idem-500-3".to_string(),
+            base_updated_at: None,
+            op: "update_note".to_string(),
+            endpoint: "/api/projects/proj-mix/notes/note-500".to_string(),
+            method: "PUT".to_string(),
+            payload: serde_json::json!({ "content": "retry me later" }),
+            created_at: "2026-12-20T09:03:00Z".to_string(),
+        };
+
+        append_mutation_to_path(&outbox_path, &mut_ok).unwrap();
+        append_mutation_to_path(&outbox_path, &mut_conflict).unwrap();
+        append_mutation_to_path(&outbox_path, &mut_500).unwrap();
+        state.save_snapshot_sidecar(
+            "proj-mix",
+            "idem-conf-2",
+            MutationSnapshotSidecar {
+                base_snapshot: Some("base v0".to_string()),
+                disk_snapshot: Some("offline agent content".to_string()),
+                resource_path: Some("docs/mix.nvt".to_string()),
+                entity_type: Some("note".to_string()),
+                entity_id: Some("note-conflict".to_string()),
+            },
+        );
+
+        let flush = state.flush_outbox_impl("proj-mix", None).await.unwrap();
+        assert_eq!(flush.applied_count, 1);
+        assert_eq!(flush.conflict_count, 1);
+        assert_eq!(flush.remaining_count, 1);
+        assert_eq!(flush.conflicts.len(), 1);
+        assert_eq!(flush.conflicts[0].base_snapshot, "base v0");
+        assert_eq!(flush.conflicts[0].sqlite_truth, "Server version during flush");
+        assert_eq!(
+            flush.conflicts[0].server_updated_at.as_deref(),
+            Some("2026-12-20T11:00:00Z")
+        );
+        assert_eq!(flush.sync.outbox_count, 1);
+        assert_eq!(flush.sync.conflict_count, 1);
+        assert!(flush.sync.last_error.as_deref().unwrap_or("").contains("500"));
+
+        // Verify only the 500 mutation remains queued with its original idempotency key
+        let remaining = read_pending_mutations_from_path(&outbox_path).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].client_mutation_id, "idem-500-3");
+
+        // Verify exact idempotency keys were forwarded in order
+        let keys = seen_idem.lock().unwrap();
+        assert_eq!(keys.len(), 3);
+        assert_eq!(keys[0].1.as_deref(), Some("idem-ok-1"));
+        assert_eq!(keys[1].1.as_deref(), Some("idem-conf-2"));
+        assert_eq!(keys[2].1.as_deref(), Some("idem-500-3"));
+
+        // Snapshot sidecar for committed conflict mutation must have been cleaned up
+        assert!(state.read_snapshot_sidecars("proj-mix").is_empty());
+
+        let _ = fs::remove_dir_all(&noven_dir);
+    }
+
+    #[tokio::test]
+    async fn test_idempotent_replay_flag_and_500_enqueues_offline() {
+        let noven_dir = temp_noven_dir("idem_500");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let Some((_method, path, _headers, _body)) = read_http_request(&mut stream).await
+                    else {
+                        return;
+                    };
+                    if path.contains("replay-note") {
+                        let json = serde_json::json!({ "id": "replay-note", "ok": true });
+                        let bytes = serde_json::to_vec(&json).unwrap();
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Idempotent-Replay: true\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            bytes.len()
+                        );
+                        let _ = stream.write_all(head.as_bytes()).await;
+                        let _ = stream.write_all(&bytes).await;
+                    } else {
+                        write_http_response(
+                            &mut stream,
+                            503,
+                            "Service Unavailable",
+                            &serde_json::json!({ "error": "shutting down" }),
+                        )
+                        .await;
+                    }
+                });
+            }
+        });
+
+        fs::write(noven_dir.join(".api_port"), port.to_string()).unwrap();
+        fs::write(noven_dir.join(".api_token"), "tok_idem").unwrap();
+        let state = IdeBridgeState::with_test_noven_dir(LaunchContext::default(), noven_dir.clone());
+
+        let replay_res = state
+            .queue_or_send_mutation_impl(MutationRequest {
+                project_id: "p1".to_string(),
+                op: "update_note".to_string(),
+                method: "PUT".to_string(),
+                endpoint: "/api/projects/p1/notes/replay-note".to_string(),
+                payload: serde_json::json!({ "content": "same" }),
+                base_updated_at: None,
+                base_snapshot: None,
+                disk_snapshot: None,
+                resource_path: None,
+                entity_type: None,
+                entity_id: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(replay_res.status, "applied");
+        assert!(replay_res.replay);
+
+        let queued_res = state
+            .queue_or_send_mutation_impl(MutationRequest {
+                project_id: "p1".to_string(),
+                op: "update_note".to_string(),
+                method: "PUT".to_string(),
+                endpoint: "/api/projects/p1/notes/failing-note".to_string(),
+                payload: serde_json::json!({ "content": "save offline" }),
+                base_updated_at: None,
+                base_snapshot: None,
+                disk_snapshot: None,
+                resource_path: None,
+                entity_type: None,
+                entity_id: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(queued_res.status, "queued");
+        assert_eq!(queued_res.sync.outbox_count, 1);
 
         let _ = fs::remove_dir_all(&noven_dir);
     }

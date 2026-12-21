@@ -288,4 +288,46 @@ mod tests {
 
         let _ = fs::remove_dir_all(&temp_dir);
     }
+
+    #[test]
+    fn test_minimized_flag_combinations_and_missing_value_safety() {
+        // Standalone --minimized stays on welcome mode without crashing
+        let min_only = parse_cli_args(&vec_s(&["noven-ide.exe", "--minimized"]));
+        assert_eq!(min_only, LaunchContext::default());
+
+        // --minimized combined with --project preserves project_id and opens full mode
+        let min_proj = parse_cli_args(&vec_s(&[
+            "noven-ide.exe",
+            "--minimized",
+            "--project",
+            "proj-alpha",
+        ]));
+        assert_eq!(min_proj.initial_mode, "full");
+        assert_eq!(min_proj.project_id.as_deref(), Some("proj-alpha"));
+
+        // --project followed directly by --minimized must NOT swallow --minimized as project_id
+        let missing_proj_val = parse_cli_args(&vec_s(&[
+            "noven-ide.exe",
+            "--project",
+            "--minimized",
+            "--lite",
+            "docs/spec.nvt",
+        ]));
+        assert_eq!(missing_proj_val.project_id, None);
+        assert_eq!(missing_proj_val.lite_path.as_deref(), Some("docs/spec.nvt"));
+        assert_eq!(missing_proj_val.initial_mode, "lite");
+
+        // All three flags together preserve project_id, lite_path, and prefer lite mode
+        let combo = parse_cli_args(&vec_s(&[
+            "noven-ide",
+            "--project=proj-9",
+            "--minimized",
+            "--lite=docs/arch.nvt",
+            "--workspace=C:/Repo/Noven",
+        ]));
+        assert_eq!(combo.initial_mode, "lite");
+        assert_eq!(combo.project_id.as_deref(), Some("proj-9"));
+        assert_eq!(combo.lite_path.as_deref(), Some("docs/arch.nvt"));
+        assert_eq!(combo.workspace_path.as_deref(), Some("C:/Repo/Noven"));
+    }
 }
