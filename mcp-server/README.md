@@ -71,7 +71,7 @@ Opcjonalnie możesz nadpisać wykrywanie katalogu danych, portu/tokenu API lub k
 
 ---
 
-## Dostępne Narzędzia MCP (51 narzędzi)
+## Dostępne Narzędzia MCP (53 narzędzia)
 
 ### System, Schemat i Blokady Współbieżne (`AGENTS.md`)
 - `noven_get_status` — status bazy SQLite, liczba projektów/zadań/notatek/wydarzeń
@@ -81,12 +81,12 @@ Opcjonalnie możesz nadpisać wykrywanie katalogu danych, portu/tokenu API lub k
 - `noven_release_lock` — zwolnienie blokady
 
 ### Projekty i Kolumny Kanban
-- `noven_list_projects`, `noven_get_project`, `noven_create_project`, `noven_update_project`, `noven_set_project_target_date`
+- `noven_list_projects`, `noven_get_project`, `noven_get_project_context`, `noven_create_project`, `noven_update_project`, `noven_set_project_target_date`
 - `noven_list_columns`
 
 ### Zadania (Tasks), Kanban i Planowanie Czasowe
 - `noven_list_tasks`, `noven_get_task`, `noven_get_kanban_board`
-- `noven_create_task`, `noven_update_task`, `noven_move_task`, `noven_schedule_task`, `noven_complete_task`, `noven_delete_task`
+- `noven_create_task`, `noven_update_task`, `noven_move_task`, `noven_schedule_task`, `noven_complete_task`, `noven_delete_task`, `noven_batch_tasks`
 
 ### Kokpit Dnia, Kalendarz i Plan Tygodniowy
 - `noven_get_cockpit` — dzienny raport fokusowy i zadania do wykonania

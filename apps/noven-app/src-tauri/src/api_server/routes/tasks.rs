@@ -16,6 +16,7 @@ use std::str::FromStr;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/projects/:pid/tasks", get(list_tasks).post(create_task))
+        .route("/api/projects/:pid/tasks/batch", post(batch_tasks))
         .route("/api/projects/:pid/tasks/:tid", get(get_task).put(update_task).delete(delete_task))
         .route("/api/projects/:pid/tasks/:tid/move", post(move_task))
         .route("/api/projects/:pid/tasks/:tid/schedule", post(schedule_task_handler))
@@ -167,33 +168,47 @@ pub struct CreateTaskPayload {
     pub source: Option<String>,
 }
 
+async fn resolve_column_id(
+    db: &crate::db::connection::Database,
+    pid: &str,
+    column_id: Option<String>,
+    column_name: Option<String>,
+    fallback_start: bool,
+) -> Result<String, ApiError> {
+    if let Some(cid) = column_id.filter(|s| !s.trim().is_empty()) {
+        Ok(cid)
+    } else if let Some(cname) = column_name.filter(|s| !s.trim().is_empty()) {
+        db.read(|conn| {
+            conn.query_row(
+                "SELECT id FROM kanban_columns WHERE project_id = ?1 AND LOWER(name) = LOWER(?2) LIMIT 1",
+                [pid, &cname],
+                |r| r.get(0),
+            )
+        })
+        .map_err(Into::into)
+    } else if fallback_start {
+        db.read(|conn| {
+            conn.query_row(
+                "SELECT id FROM kanban_columns WHERE project_id = ?1 ORDER BY is_start DESC, sort_order ASC LIMIT 1",
+                [pid],
+                |r| r.get(0),
+            )
+        })
+        .map_err(Into::into)
+    } else {
+        Err(ApiError::BadRequest(
+            "Wymagane target_column_id lub target_column_name".to_string(),
+        ))
+    }
+}
+
 async fn create_task(
     State(state): State<AppState>,
     Path(pid): Path<String>,
     headers: HeaderMap,
     Json(payload): Json<CreateTaskPayload>,
 ) -> Result<impl IntoResponse, ApiError> {
-    // Rozwiąż column_id (jeśli podano column_name lub brak column_id)
-    let column_id = if let Some(col_id) = payload.column_id {
-        col_id
-    } else if let Some(col_name) = payload.column_name {
-        state.db.read(|conn| {
-            conn.query_row(
-                "SELECT id FROM kanban_columns WHERE project_id = ?1 AND LOWER(name) = LOWER(?2) LIMIT 1",
-                [&pid, &col_name],
-                |r| r.get(0),
-            )
-        })?
-    } else {
-        state.db.read(|conn| {
-            conn.query_row(
-                "SELECT id FROM kanban_columns WHERE project_id = ?1 ORDER BY is_start DESC, sort_order ASC LIMIT 1",
-                [&pid],
-                |r| r.get(0),
-            )
-        })?
-    };
-
+    let column_id = resolve_column_id(&state.db, &pid, payload.column_id, payload.column_name, true).await?;
     let source = resolve_request_source(&headers, payload.source.as_deref());
 
     let task = Task {
@@ -389,6 +404,284 @@ async fn complete_task_handler(
     let updated = crate::db::tasks::quick_complete_task(&state.db, &existing.id)?;
     state.event_bus.publish(crate::events::DomainEvent::TaskUpdated(updated.clone()), source);
     Ok(Json(updated))
+}
+
+#[derive(Deserialize)]
+pub struct BatchTasksPayload {
+    pub operations: Vec<BatchTaskOperation>,
+    pub source: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct BatchTaskOperation {
+    pub op: String,
+    pub task_id: Option<String>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub column_id: Option<String>,
+    pub column_name: Option<String>,
+    #[serde(alias = "new_column_id")]
+    pub target_column_id: Option<String>,
+    pub target_column_name: Option<String>,
+    pub sort_order: Option<i32>,
+    pub priority: Option<String>,
+    pub estimated_hours: Option<f64>,
+    pub actual_hours: Option<f64>,
+    pub due_date: Option<String>,
+    pub scheduled_date: Option<String>,
+    pub sprint_id: Option<String>,
+    pub assignee_id: Option<String>,
+    pub base_updated_at: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct BatchTaskItemResult {
+    index: usize,
+    op: String,
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task: Option<Task>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+async fn execute_batch_op(
+    state: &AppState,
+    pid: &str,
+    item: BatchTaskOperation,
+    source: crate::events::Source,
+) -> Result<Task, ApiError> {
+    match item.op.trim().to_ascii_lowercase().as_str() {
+        "create" => {
+            let title = item
+                .title
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .ok_or_else(|| ApiError::BadRequest("Operacja 'create' wymaga pola 'title'".to_string()))?;
+            let column_id = resolve_column_id(
+                &state.db,
+                pid,
+                item.column_id.or(item.target_column_id),
+                item.column_name.or(item.target_column_name),
+                true,
+            )
+            .await?;
+
+            let task = Task {
+                id: uuid::Uuid::new_v4().to_string(),
+                short_id: None,
+                project_id: pid.to_string(),
+                column_id,
+                sprint_id: item.sprint_id.filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("none")),
+                title,
+                description: item.description.unwrap_or_default(),
+                priority: Priority::from_str(item.priority.as_deref().unwrap_or("none"))
+                    .unwrap_or(Priority::None),
+                sort_order: item.sort_order.unwrap_or(0),
+                created_at: String::new(),
+                updated_at: String::new(),
+                completed_at: None,
+                due_date: item.due_date.filter(|s| !s.trim().is_empty()),
+                estimated_hours: item.estimated_hours,
+                actual_hours: item.actual_hours,
+                is_active: false,
+                nvt_source_id: None,
+                nvt_checkbox_id: None,
+                source: source.to_string(),
+                sync_status: "synced".to_string(),
+                assignee_id: item.assignee_id.filter(|s| !s.trim().is_empty()),
+                scheduled_date: item.scheduled_date.filter(|s| !s.trim().is_empty()),
+            };
+
+            TaskService::create_task(&state.db, &state.event_bus, task, source).map_err(Into::into)
+        }
+        "update" => {
+            let tid = item
+                .task_id
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| ApiError::BadRequest("Operacja 'update' wymaga pola 'task_id'".to_string()))?;
+            let mut task = TaskService::get_task(&state.db, &tid)?;
+            if task.project_id != pid {
+                return Err(ApiError::NotFound("Zadanie nie należy do projektu".to_string()));
+            }
+            check_optimistic_timestamp(item.base_updated_at.as_deref(), &task.updated_at, "zadania")?;
+
+            if let Some(t) = item.title {
+                task.title = t;
+            }
+            if let Some(d) = item.description {
+                task.description = d;
+            }
+            if let Some(p) = item.priority {
+                task.priority = Priority::from_str(&p).unwrap_or(Priority::None);
+            }
+            if let Some(s) = item.sprint_id {
+                task.sprint_id = if s.trim().is_empty() || s.eq_ignore_ascii_case("none") {
+                    None
+                } else {
+                    Some(s)
+                };
+            }
+            if let Some(dd) = item.due_date {
+                task.due_date = if dd.trim().is_empty() { None } else { Some(dd) };
+            }
+            if let Some(sd) = item.scheduled_date {
+                task.scheduled_date = if sd.trim().is_empty() { None } else { Some(sd) };
+            }
+            if let Some(eh) = item.estimated_hours {
+                task.estimated_hours = Some(eh);
+            }
+            if let Some(ah) = item.actual_hours {
+                task.actual_hours = Some(ah);
+            }
+            if let Some(aid) = item.assignee_id {
+                task.assignee_id = if aid.trim().is_empty() { None } else { Some(aid) };
+            }
+
+            let target_col_id = if item.column_id.is_some()
+                || item.column_name.is_some()
+                || item.target_column_id.is_some()
+                || item.target_column_name.is_some()
+            {
+                Some(
+                    resolve_column_id(
+                        &state.db,
+                        pid,
+                        item.target_column_id.or(item.column_id),
+                        item.target_column_name.or(item.column_name),
+                        false,
+                    )
+                    .await?,
+                )
+            } else {
+                None
+            };
+
+            let should_move = target_col_id.as_deref().is_some_and(|c| c != task.column_id);
+            let mut updated = TaskService::update_task(&state.db, &state.event_bus, task, source)?;
+            if should_move {
+                if let Some(col_id) = target_col_id {
+                    updated = TaskService::move_task(
+                        &state.db,
+                        &state.event_bus,
+                        &updated.id,
+                        &col_id,
+                        item.sort_order.unwrap_or(updated.sort_order),
+                        source,
+                    )?;
+                }
+            }
+            Ok(updated)
+        }
+        "move" => {
+            let tid = item
+                .task_id
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| ApiError::BadRequest("Operacja 'move' wymaga pola 'task_id'".to_string()))?;
+            let existing = TaskService::get_task(&state.db, &tid)?;
+            if existing.project_id != pid {
+                return Err(ApiError::NotFound("Zadanie nie należy do projektu".to_string()));
+            }
+            let target_col = resolve_column_id(
+                &state.db,
+                pid,
+                item.target_column_id.or(item.column_id),
+                item.target_column_name.or(item.column_name),
+                false,
+            )
+            .await?;
+            TaskService::move_task(
+                &state.db,
+                &state.event_bus,
+                &existing.id,
+                &target_col,
+                item.sort_order.unwrap_or(0),
+                source,
+            )
+            .map_err(Into::into)
+        }
+        "complete" => {
+            let tid = item
+                .task_id
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| ApiError::BadRequest("Operacja 'complete' wymaga pola 'task_id'".to_string()))?;
+            let existing = TaskService::get_task(&state.db, &tid)?;
+            if existing.project_id != pid {
+                return Err(ApiError::NotFound("Zadanie nie należy do projektu".to_string()));
+            }
+            let updated = crate::db::tasks::quick_complete_task(&state.db, &existing.id)?;
+            state.event_bus.publish(
+                crate::events::DomainEvent::TaskUpdated(updated.clone()),
+                source,
+            );
+            Ok(updated)
+        }
+        other => Err(ApiError::BadRequest(format!(
+            "Nieznana operacja batch '{other}' (dozwolone: create, update, move, complete)"
+        ))),
+    }
+}
+
+async fn batch_tasks(
+    State(state): State<AppState>,
+    Path(pid): Path<String>,
+    headers: HeaderMap,
+    Json(payload): Json<BatchTasksPayload>,
+) -> Result<impl IntoResponse, ApiError> {
+    if payload.operations.is_empty() {
+        return Err(ApiError::BadRequest(
+            "Pole 'operations' nie może być puste".to_string(),
+        ));
+    }
+    if payload.operations.len() > 100 {
+        return Err(ApiError::BadRequest(
+            "Maksymalna liczba operacji w jednym żądaniu batch wynosi 100".to_string(),
+        ));
+    }
+
+    let source = resolve_request_source(&headers, payload.source.as_deref());
+    let total = payload.operations.len();
+    let mut results = Vec::with_capacity(total);
+    let mut succeeded = 0usize;
+    let mut failed = 0usize;
+
+    for (index, item) in payload.operations.into_iter().enumerate() {
+        let op_name = item.op.clone();
+        match execute_batch_op(&state, &pid, item, source).await {
+            Ok(task) => {
+                succeeded += 1;
+                results.push(BatchTaskItemResult {
+                    index,
+                    op: op_name,
+                    ok: true,
+                    task_id: Some(task.id.clone()),
+                    task: Some(task),
+                    error: None,
+                });
+            }
+            Err(err) => {
+                failed += 1;
+                results.push(BatchTaskItemResult {
+                    index,
+                    op: op_name,
+                    ok: false,
+                    task_id: None,
+                    task: None,
+                    error: Some(err.to_string()),
+                });
+            }
+        }
+    }
+
+    Ok(Json(serde_json::json!({
+        "project_id": pid,
+        "total": total,
+        "succeeded": succeeded,
+        "failed": failed,
+        "results": results,
+    })))
 }
 
 #[cfg(test)]
@@ -618,5 +911,116 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(unassigned.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn test_batch_tasks_operations_and_partial_errors() {
+        let token = "batch_tasks_tok";
+        let db = Database::new_in_memory().unwrap();
+        let event_bus = EventBus::new(64);
+        let mut rx = event_bus.subscribe();
+        let state = AppState {
+            db,
+            token: token.to_string(),
+            app_handle: None,
+            event_bus,
+        };
+        let app = create_router(state);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let base = format!("http://127.0.0.1:{port}");
+        let client = reqwest::Client::new();
+
+        let proj: serde_json::Value = client
+            .post(format!("{base}/api/projects"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "name": "Batch Proj" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let pid = proj["id"].as_str().unwrap().to_string();
+
+        let cols: Vec<serde_json::Value> = client
+            .get(format!("{base}/api/projects/{pid}/columns"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let done_col_id = cols.iter().find(|c| c["is_done"] == true).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // 1. Batch create two tasks + one invalid op
+        let res1: serde_json::Value = client
+            .post(format!("{base}/api/projects/{pid}/tasks/batch"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({
+                "source": "mcp",
+                "operations": [
+                    { "op": "create", "title": "Batch A", "priority": "high" },
+                    { "op": "create", "title": "Batch B", "priority": "low" },
+                    { "op": "unknown_op" }
+                ]
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+
+        assert_eq!(res1["total"], 3);
+        assert_eq!(res1["succeeded"], 2);
+        assert_eq!(res1["failed"], 1);
+        assert_eq!(res1["results"][0]["ok"], true);
+        assert_eq!(res1["results"][1]["ok"], true);
+        assert_eq!(res1["results"][2]["ok"], false);
+
+        let id_a = res1["results"][0]["task_id"].as_str().unwrap().to_string();
+        let id_b = res1["results"][1]["task_id"].as_str().unwrap().to_string();
+
+        // 2. Batch update + move + complete
+        let res2: serde_json::Value = client
+            .post(format!("{base}/api/projects/{pid}/tasks/batch"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({
+                "operations": [
+                    { "op": "update", "task_id": id_a, "title": "Batch A Updated", "priority": "critical" },
+                    { "op": "move", "task_id": id_a, "target_column_id": done_col_id },
+                    { "op": "complete", "task_id": id_b }
+                ]
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+
+        assert_eq!(res2["succeeded"], 3);
+        assert_eq!(res2["failed"], 0);
+        assert_eq!(res2["results"][0]["task"]["title"], "Batch A Updated");
+        assert_eq!(res2["results"][1]["task"]["column_id"], done_col_id);
+        assert!(res2["results"][2]["task"]["completed_at"].is_string());
+
+        // Verify EventBus received task.created, task.updated, task.moved
+        let mut seen_events = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            seen_events.push(ev.event_type);
+        }
+        assert!(seen_events.contains(&"task.created".to_string()));
+        assert!(seen_events.contains(&"task.updated".to_string()));
+        assert!(seen_events.contains(&"task.moved".to_string()));
     }
 }
