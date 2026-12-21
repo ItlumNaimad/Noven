@@ -39,3 +39,12 @@ export {
   type TodoCodeLensTaskInfo,
   type TodoCodeLensOptions,
 } from './codelens.ts';
+export {
+  createNovenDiagnosticsExtension,
+  updateEditorDiagnostics,
+  countDiagnosticsBySeverity,
+  setEditorDiagnosticsEffect,
+  type EditorDiagnostic,
+  type EditorDiagnosticSeverity,
+  type DiagnosticSeverityCounts,
+} from './diagnostics.ts';
