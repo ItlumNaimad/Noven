@@ -1118,3 +1118,42 @@
   background: var(--accent-subtle);
   color: var(--accent);
 }
+
+.task-card-checklist {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 2px 0 4px;
+}
+
+.task-card-checklist-track {
+  flex: 1;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.task-card-checklist-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--accent);
+  transition: width var(--transition-normal), background-color var(--transition-normal);
+}
+
+.task-card-checklist.is-complete .task-card-checklist-fill {
+  background: var(--success);
+}
+
+.task-card-checklist-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.task-card-checklist.is-complete .task-card-checklist-label {
+  color: var(--success);
+}

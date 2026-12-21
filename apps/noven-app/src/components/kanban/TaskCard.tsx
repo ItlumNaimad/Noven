@@ -5,6 +5,7 @@ import { toastStore } from '../../services/toastStore';
 import { getTeamMember, getInitials } from '../../stores/teamStore';
 import { startDraggingTask, endDraggingTask } from '../../stores/kanbanDragStore';
 import { GitHubBadge } from '../github/GitHubBadge';
+import { getChecklistProgress } from '../../utils/taskFilters';
 
 export interface SourceBadgeMeta {
   label: string;
@@ -93,6 +94,7 @@ export const TaskCard: Component<TaskCardProps> = (props) => {
 
   const member = () => getTeamMember(props.task.assignee_id);
   const sourceMeta = () => getSourceBadgeMeta(props.task.source);
+  const checklist = () => getChecklistProgress(props.task.description);
 
   const isOverdue = () => {
     if (!props.task.due_date || props.task.completed_at) return false;
@@ -288,6 +290,24 @@ export const TaskCard: Component<TaskCardProps> = (props) => {
 
         <Show when={shouldShowDescription()}>
           <div class="task-card-description">{descriptionPreview()}</div>
+        </Show>
+
+        <Show when={checklist().total > 0}>
+          <div
+            class="task-card-checklist"
+            classList={{ 'is-complete': checklist().done === checklist().total }}
+            title={`Postęp checklisty: ${checklist().done} z ${checklist().total} (${checklist().percent}%)`}
+          >
+            <div class="task-card-checklist-track">
+              <div
+                class="task-card-checklist-fill"
+                style={{ width: `${checklist().percent}%` }}
+              />
+            </div>
+            <span class="task-card-checklist-label">
+              {checklist().done}/{checklist().total}
+            </span>
+          </div>
         </Show>
 
         <div class="task-card-footer">

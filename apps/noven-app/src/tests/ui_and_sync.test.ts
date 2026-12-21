@@ -214,3 +214,77 @@ describe('GitHub Projects v2 Warning Formatter', () => {
     expect(info?.actionSummary).toBe('API rate limit exceeded');
   });
 });
+
+import { getChecklistProgress, matchesSourceFilter } from '../utils/taskFilters';
+import { computeLineDiff } from '../utils/lineDiff';
+
+describe('TaskCard Checklist Progress Helper', () => {
+  it('returns 0/0 when description has no checkboxes', () => {
+    expect(getChecklistProgress('')).toEqual({ done: 0, total: 0, percent: 0 });
+    expect(getChecklistProgress('Zwykły opis bez listy')).toEqual({ done: 0, total: 0, percent: 0 });
+  });
+
+  it('counts Markdown and NVT checkboxes accurately and ignores fenced code blocks', () => {
+    const desc = [
+      '# Plan',
+      '- [x] Krok 1',
+      '- [ ] Krok 2',
+      '* [X] Krok 3',
+      '+[x] NVT gotowe',
+      '+[] NVT otwarte',
+      '+[ ] NVT otwarte ze spacją',
+      '```md',
+      '- [x] Nie liczyć w bloku kodu',
+      '```',
+    ].join('\n');
+
+    expect(getChecklistProgress(desc)).toEqual({ done: 3, total: 6, percent: 50 });
+  });
+
+  it('reports 100% when all items are completed', () => {
+    expect(getChecklistProgress('- [x] A\n+[x] B')).toEqual({ done: 2, total: 2, percent: 100 });
+  });
+});
+
+describe('Kanban Source Filter Helper', () => {
+  it('filters UI, AI, MCP, Novus, and NVT sources accurately', () => {
+    expect(matchesSourceFilter('ui', 'all')).toBe(true);
+    expect(matchesSourceFilter(null, 'ui')).toBe(true);
+    expect(matchesSourceFilter('ui', 'ui')).toBe(true);
+    expect(matchesSourceFilter('mcp', 'ui')).toBe(false);
+
+    expect(matchesSourceFilter('mcp', 'mcp')).toBe(true);
+    expect(matchesSourceFilter('mcp', 'ai')).toBe(true);
+    expect(matchesSourceFilter('novus', 'novus')).toBe(true);
+    expect(matchesSourceFilter('novus', 'ai')).toBe(true);
+    expect(matchesSourceFilter('kimi', 'ai')).toBe(true);
+    expect(matchesSourceFilter('antigravity', 'ai')).toBe(true);
+
+    expect(matchesSourceFilter('nvt_editor', 'nvt')).toBe(true);
+    expect(matchesSourceFilter('nvt_repair', 'nvt')).toBe(true);
+    expect(matchesSourceFilter('nvt_editor', 'ai')).toBe(false);
+    expect(matchesSourceFilter('ui', 'ai')).toBe(false);
+  });
+});
+
+describe('External-Edit Line Diff Helper', () => {
+  it('handles identical texts with zero added/removed lines', () => {
+    const res = computeLineDiff('a\nb\nc', 'a\nb\nc');
+    expect(res.added).toBe(0);
+    expect(res.removed).toBe(0);
+    expect(res.unchanged).toBe(3);
+  });
+
+  it('detects added, removed, and modified lines cleanly', () => {
+    const local = 'linia 1\nstara linia\nlinia 3';
+    const remote = 'linia 1\nnowa linia\ndopisana\nlinia 3';
+    const res = computeLineDiff(local, remote);
+
+    expect(res.removed).toBe(1);
+    expect(res.added).toBe(2);
+    expect(res.unchanged).toBe(2);
+    expect(res.entries.some((e) => e.kind === 'removed' && e.text === 'stara linia')).toBe(true);
+    expect(res.entries.some((e) => e.kind === 'added' && e.text === 'nowa linia')).toBe(true);
+    expect(res.entries.some((e) => e.kind === 'added' && e.text === 'dopisana')).toBe(true);
+  });
+});
