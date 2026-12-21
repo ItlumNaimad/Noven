@@ -4,6 +4,21 @@ Wszystkie istotne zmiany w projekcie **Noven** są dokumentowane tutaj według k
 
 ---
 
+## [0.9.5-beta.1] — 2026-12-21 (Sprint 1 Pre-Release — Noven IDE Phase 1 & LSP Foundation, MCP Batch/Context, Interactive NVT & LeSS Pipeline)
+
+### Dodano
+- **Noven IDE Phase 1 & Fundament LSP Phase 2 (`#25`, `#26`):**
+  - Utwardzono most `App ↔ IDE` (`bridge.rs`, `ro_db.rs`, `cli.rs`, `TerminalPanel`, `FullWorkspaceShell`): idempotentne powtórki Outbox, bezpieczna rotacja uchwytów RO SQLite (`.bak` fallback), obsługa konfliktów `409` oraz izolacja testów integracyjnych.
+  - Dodano fundament **LSP (`apps/noven-ide/src-tauri/src/lsp.rs`)**, panel **Problems (`ProblemsPanel.tsx`)** oraz diagnostykę inline w `@noven/editor` (`diagnostics.ts`) z dekodowaniem `Content-Length` i reconnect backoff.
+- **MCP Server v2.2 (53 narzędzia) & REST API (`#27`):**
+  - Dodano `noven_get_project_context` (kompaktowy kontekst projektu dla agentów AI) oraz `noven_batch_tasks` (operacje zbiorcze na zadaniach) w `mcp-server/` i `apps/noven-app/src-tauri/src/api_server/`.
+- **Interaktywne Widgety `.nvt` & UI Kanban/Notatki (`#28`, `#29`):**
+  - Rozszerzono `noven-nvt-core` i `nvt_parser.rs` o interaktywne akcje widgetów `.nvt` oraz dodano wizualny diff linii (`lineDiff.ts`) w banerze zewnętrznych zmian `NoteSplitView` i szybkie filtry tablicy Kanban (`taskFilters.ts`).
+- **LeSS Multi-Agent Pipeline & CI Hardening (`#23`, `#24`, `#30`, `#31`):**
+  - Usunięto wyciek dziedziczonych zmiennych `GIT_*` w `fs_git.rs` (`run_git_command`) oraz `scripts/verify-and-push.mjs`, eliminując ryzyko mutacji `.git/config` podczas testów uruchamianych z hooków Git.
+
+---
+
 ## [0.9.4-beta-0.5] — 2026-12-13 (Pre-Release Milestone — Monorepo, Agentic Productivity & Fundament Noven IDE)
 
 > **Status kamienia milowego:** Wersja kodowa / dokumentacyjna przed publikacją kolejnego publicznego GitHub Release — celem jest domknięcie fundamentów monorepo i ergonomii wieloagentowej przed ukończeniem wstępnego **Noven IDE (`@noven/ide`)**.

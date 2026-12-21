@@ -2,7 +2,7 @@
   "name": "noven-monorepo",
   "description": "Noven Ecosystem Monorepo — Noven App, Noven IDE, Shared Packages & Services",
   "private": true,
-  "version": "0.9.4",
+  "version": "0.9.5",
   "type": "module",
   "workspaces": [
     "apps/*",
