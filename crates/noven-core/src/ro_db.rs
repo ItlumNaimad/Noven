@@ -59,6 +59,13 @@ impl OfflineDbReader {
             "PRAGMA query_only = ON;
              PRAGMA busy_timeout = 2000;",
         )?;
+        // Force SQLite to validate the database header immediately so corrupt/truncated
+        // primary files fail fast and trigger the data.db.bak fallback.
+        conn.query_row("SELECT 1 FROM sqlite_master LIMIT 1", [], |_| Ok(()))
+            .or_else(|err| match err {
+                rusqlite::Error::QueryReturnedNoRows => Ok(()),
+                other => Err(other),
+            })?;
         Ok(conn)
     }
 
@@ -523,6 +530,88 @@ mod tests {
         assert!(json_val.get("tasks_summary").is_some());
         assert!(json_val.get("notes_index").is_some());
         assert!(json_val.get("active_locks").is_some());
+
+        reader.close().unwrap();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_corrupt_primary_db_falls_back_to_valid_bak() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "noven_rodb_corrupt_{}_{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("data.db");
+        let bak_path = temp_dir.join("data.db.bak");
+
+        // Write invalid non-SQLite bytes to primary data.db
+        std::fs::write(&db_path, b"corrupted-not-a-sqlite-database-header").unwrap();
+
+        {
+            let conn = Connection::open(&bak_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE projects (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, short_desc TEXT, icon_path TEXT,
+                    color TEXT, detailed_doc TEXT, has_sprints INTEGER, created_at TEXT,
+                    updated_at TEXT, last_opened_at TEXT, sort_order INTEGER, is_archived INTEGER,
+                    cover_image TEXT, project_dir TEXT, target_date TEXT
+                );
+                INSERT INTO projects (id, name, color) VALUES ('p-recovered', 'Recovered Project', '#22c55e');",
+            )
+            .unwrap();
+        }
+
+        let reader =
+            OfflineDbReader::open_at(&db_path).expect("Should fall back to valid .bak on corrupt db");
+        assert_eq!(reader.source_path(), bak_path.as_path());
+        let projects = reader.list_projects().unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].id, "p-recovered");
+
+        reader.close().unwrap();
+
+        // Corrupt primary with no backup must return an error
+        let _ = std::fs::remove_file(&bak_path);
+        assert!(OfflineDbReader::open_at(&db_path).is_err());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_primary_db_preferred_over_bak_when_both_valid() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "noven_rodb_prefer_{}_{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("data.db");
+        let bak_path = temp_dir.join("data.db.bak");
+
+        for (path, pid, name) in [
+            (&db_path, "p-primary", "Primary Project"),
+            (&bak_path, "p-bak", "Stale Backup"),
+        ] {
+            let conn = Connection::open(path).unwrap();
+            conn.execute_batch(&format!(
+                "CREATE TABLE projects (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, short_desc TEXT, icon_path TEXT,
+                    color TEXT, detailed_doc TEXT, has_sprints INTEGER, created_at TEXT,
+                    updated_at TEXT, last_opened_at TEXT, sort_order INTEGER, is_archived INTEGER,
+                    cover_image TEXT, project_dir TEXT, target_date TEXT
+                );
+                INSERT INTO projects (id, name, color) VALUES ('{pid}', '{name}', '#6366f1');"
+            ))
+            .unwrap();
+        }
+
+        let reader = OfflineDbReader::open_at(&db_path).unwrap();
+        assert_eq!(reader.source_path(), db_path.as_path());
+        let projects = reader.list_projects().unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].id, "p-primary");
 
         reader.close().unwrap();
         let _ = std::fs::remove_dir_all(&temp_dir);

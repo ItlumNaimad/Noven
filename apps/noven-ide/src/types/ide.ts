@@ -331,3 +331,62 @@ export interface AgentActivityItem {
   message: string;
   kind: 'edit' | 'lock' | 'sync' | 'conflict';
 }
+
+export type LspTransport =
+  | {
+      kind: 'stdio';
+      command: string;
+      args?: string[];
+      cwd?: string | null;
+    }
+  | {
+      kind: 'tcp';
+      host?: string;
+      port?: number;
+    };
+
+export interface LspSessionConfig {
+  session_id?: string | null;
+  language: string;
+  root_uri?: string | null;
+  transport: LspTransport;
+}
+
+export type LspSessionStatus = 'starting' | 'connected' | 'reconnecting' | 'stopped' | 'error';
+
+export interface LspSessionInfo {
+  session_id: string;
+  language: string;
+  transport_kind: 'stdio' | 'tcp' | string;
+  endpoint: string;
+  status: LspSessionStatus;
+  retry_attempt: number;
+  last_error?: string | null;
+  diagnostics_count: number;
+  started_at: string;
+}
+
+export type LspDiagnosticSeverity = 'error' | 'warning' | 'info' | 'hint';
+
+export interface LspDiagnostic {
+  uri: string;
+  file_path: string;
+  severity: LspDiagnosticSeverity;
+  line: number;
+  col: number;
+  end_line: number;
+  end_col: number;
+  message: string;
+  source?: string | null;
+  code?: string | null;
+  session_id?: string | null;
+}
+
+export interface LspDiagnosticsEvent {
+  session_id: string;
+  uri: string;
+  file_path: string;
+  diagnostics: LspDiagnostic[];
+}
+
+export type ProblemsSeverityFilter = 'all' | 'error' | 'warning' | 'info';

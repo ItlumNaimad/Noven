@@ -34,7 +34,11 @@ import ShieldAlert from 'lucide-solid/icons/shield-alert';
 import Unlock from 'lucide-solid/icons/lock-open';
 import X from 'lucide-solid/icons/x';
 import Zap from 'lucide-solid/icons/zap';
-import { NovenEditor, createNovenTodoCodeLensExtension } from '@noven/editor';
+import {
+  NovenEditor,
+  createNovenDiagnosticsExtension,
+  createNovenTodoCodeLensExtension,
+} from '@noven/editor';
 import { ideApi } from '../services/ideApi';
 import { editorStore } from '../stores/editorStore';
 import { ideStore } from '../stores/ideStore';
@@ -195,6 +199,26 @@ export const FullWorkspaceShell: Component = () => {
       },
     })
   );
+
+  const activeTabDiagnostics = createMemo(() => {
+    const tab = activeTab();
+    if (!tab || (tab.kind ?? 'editor') !== 'editor') return [];
+    return ideStore.diagnosticsForPath(tab.path).map((d) => ({
+      line: d.line,
+      col: d.col,
+      endLine: d.end_line,
+      endCol: d.end_col,
+      severity: d.severity,
+      message: d.message,
+      source: d.source ?? undefined,
+      code: d.code ?? undefined,
+    }));
+  });
+
+  const editorExtraExtensions = createMemo(() => [
+    codeLensExtension(),
+    createNovenDiagnosticsExtension(activeTabDiagnostics()),
+  ]);
 
   const findLockForPath = (path: string): LockEntry | null => {
     const norm = normalizePathKey(path);
@@ -829,7 +853,7 @@ export const FullWorkspaceShell: Component = () => {
                         lineNumbers={true}
                         fontSize={editorStore.fontSize()}
                         fontFamily={editorStore.fontFamily()}
-                        extraExtensions={codeLensExtension()}
+                        extraExtensions={editorExtraExtensions()}
                         onChange={(nextVal) => editorStore.updateTabContent(tab().id, nextVal)}
                       />
                     </div>

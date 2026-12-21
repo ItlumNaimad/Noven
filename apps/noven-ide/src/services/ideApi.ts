@@ -11,6 +11,10 @@ import type {
   IdeThemeChangedEvent,
   LaunchContext,
   LockEntry,
+  LspDiagnostic,
+  LspDiagnosticsEvent,
+  LspSessionConfig,
+  LspSessionInfo,
   MutationBridgeResult,
   MutationRequest,
   NvtPreviewResult,
@@ -492,6 +496,64 @@ export const ideApi = {
     await invokeTauri<void>('pty_kill', { sessionId }, () => undefined);
   },
 
+  // LSP Supervisor (Phase 2 foundation)
+  async lspStartSession(config: LspSessionConfig): Promise<LspSessionInfo> {
+    const fallbackId = config.session_id ?? `lsp-${config.language}-${Date.now()}`;
+    return invokeTauri<LspSessionInfo>('lsp_start_session', { config }, () => ({
+      session_id: fallbackId,
+      language: config.language,
+      transport_kind: config.transport.kind,
+      endpoint:
+        config.transport.kind === 'tcp'
+          ? `${config.transport.host ?? '127.0.0.1'}:${config.transport.port ?? 6005}`
+          : config.transport.command,
+      status: 'starting',
+      retry_attempt: 0,
+      last_error: null,
+      diagnostics_count: 0,
+      started_at: new Date().toISOString(),
+    }));
+  },
+
+  async lspStopSession(sessionId: string): Promise<boolean> {
+    return invokeTauri<boolean>('lsp_stop_session', { sessionId }, () => true);
+  },
+
+  async lspListSessions(): Promise<LspSessionInfo[]> {
+    return invokeTauri<LspSessionInfo[]>('lsp_list_sessions', undefined, () => []);
+  },
+
+  async lspGetDiagnostics(filePath?: string | null): Promise<LspDiagnostic[]> {
+    return invokeTauri<LspDiagnostic[]>(
+      'lsp_get_diagnostics',
+      { filePath: filePath ?? null },
+      () => []
+    );
+  },
+
+  async lspPublishMockDiagnostics(
+    sessionId: string,
+    uri: string,
+    diagnostics: LspDiagnostic[]
+  ): Promise<LspDiagnosticsEvent> {
+    const normalizedPath = uri.replace(/^file:\/\/\/?/i, '');
+    return invokeTauri<LspDiagnosticsEvent>(
+      'lsp_publish_mock_diagnostics',
+      { sessionId, uri, diagnostics },
+      () => ({
+        session_id: sessionId,
+        uri,
+        file_path: normalizedPath,
+        diagnostics: diagnostics.map((d) => ({
+          ...d,
+          uri,
+          file_path: d.file_path || normalizedPath,
+          session_id: sessionId,
+        })),
+      })
+    );
+  },
+
   // Tauri Event Subscriptions
   onIdeCliOpen(handler: (payload: IdeCliOpenEvent) => void): Promise<UnlistenFn> {
     return listenTauri<IdeCliOpenEvent>('ide:cli-open', handler);
@@ -517,5 +579,13 @@ export const ideApi = {
     handler: (payload: IdeConnectionChangedEvent) => void
   ): Promise<UnlistenFn> {
     return listenTauri<IdeConnectionChangedEvent>('ide:connection-changed', handler);
+  },
+
+  onLspDiagnostics(handler: (payload: LspDiagnosticsEvent) => void): Promise<UnlistenFn> {
+    return listenTauri<LspDiagnosticsEvent>('lsp:diagnostics', handler);
+  },
+
+  onLspStatus(handler: (payload: LspSessionInfo) => void): Promise<UnlistenFn> {
+    return listenTauri<LspSessionInfo>('lsp:status', handler);
   },
 };

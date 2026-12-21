@@ -1,4 +1,5 @@
 import { type Component, Show, createMemo } from 'solid-js';
+import AlertCircle from 'lucide-solid/icons/circle-alert';
 import AlertTriangle from 'lucide-solid/icons/triangle-alert';
 import Atom from 'lucide-solid/icons/atom';
 import CheckCircle2 from 'lucide-solid/icons/circle-check';
@@ -25,6 +26,7 @@ export const StatusBar: Component = () => {
   const git = createMemo(() => ideStore.gitStatus());
   const activePreview = createMemo(() => editorStore.nvtPreview());
   const sprint = createMemo(() => ideStore.projectContext()?.active_sprint ?? null);
+  const diagCounts = createMemo(() => ideStore.diagnosticCounts());
 
   return (
     <footer class="ide-statusbar" data-testid="ide-statusbar">
@@ -79,6 +81,30 @@ export const StatusBar: Component = () => {
             </span>
           )}
         </Show>
+
+        <button
+          type="button"
+          class="statusbar-item statusbar-btn statusbar-diagnostics"
+          classList={{
+            'is-error': diagCounts().error > 0,
+            'is-warning': diagCounts().error === 0 && diagCounts().warning > 0,
+          }}
+          data-testid="statusbar-diagnostics"
+          onClick={() => {
+            if (ideStore.mode() === 'full') {
+              ideStore.setBottomTab('problems');
+            }
+          }}
+          title="Open Problems / Diagnostics panel"
+        >
+          <AlertCircle size={11} />
+          <span>{diagCounts().error}</span>
+          <AlertTriangle size={11} />
+          <span>{diagCounts().warning}</span>
+          <Show when={diagCounts().info > 0}>
+            <span class="statusbar-diag-info">{diagCounts().info} info</span>
+          </Show>
+        </button>
 
         <Show when={ideStore.todoItems().length > 0}>
           <button

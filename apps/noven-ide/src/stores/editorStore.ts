@@ -40,6 +40,7 @@ export interface SaveTabResult {
 export interface PendingJumpLine {
   tabId: string;
   line: number;
+  col?: number;
   seq: number;
 }
 
@@ -168,19 +169,21 @@ function registerEditorView(tabId: string, view: EditorView | null): void {
   activeEditorView = { tabId, view };
   const jump = pendingJumpLine();
   if (jump && jump.tabId === tabId) {
-    applyJumpToView(view, jump.line);
+    applyJumpToView(view, jump.line, jump.col);
     setPendingJumpLine(null);
   }
 }
 
-function applyJumpToView(view: EditorView, lineNumber: number): void {
+function applyJumpToView(view: EditorView, lineNumber: number, colNumber = 1): void {
   try {
     const totalLines = view.state.doc.lines;
     const clamped = Math.max(1, Math.min(totalLines, Math.floor(lineNumber)));
     const lineInfo = view.state.doc.line(clamped);
+    const colOffset = Math.max(0, Math.min(lineInfo.length, Math.floor((colNumber || 1) - 1)));
+    const pos = lineInfo.from + colOffset;
     view.dispatch({
-      selection: EditorSelection.single(lineInfo.from),
-      effects: EditorView.scrollIntoView(lineInfo.from, { y: 'center' }),
+      selection: EditorSelection.single(pos),
+      effects: EditorView.scrollIntoView(pos, { y: 'center' }),
     });
     view.focus();
   } catch {
@@ -514,7 +517,7 @@ function closeTab(tabId: string, minTabs = 0): void {
   clearSession(tabId);
 }
 
-async function jumpToLine(filePath: string, line: number): Promise<void> {
+async function jumpToLine(filePath: string, line: number, col = 1): Promise<void> {
   const normTarget = normalizePath(filePath).toLowerCase();
   let targetTab = tabs().find(
     (t) => (t.kind ?? 'editor') === 'editor' && normalizePath(t.path).toLowerCase() === normTarget
@@ -533,10 +536,10 @@ async function jumpToLine(filePath: string, line: number): Promise<void> {
   }
 
   jumpSeq += 1;
-  setPendingJumpLine({ tabId: targetTab.id, line, seq: jumpSeq });
+  setPendingJumpLine({ tabId: targetTab.id, line, col, seq: jumpSeq });
 
   if (activeEditorView && activeEditorView.tabId === targetTab.id) {
-    applyJumpToView(activeEditorView.view, line);
+    applyJumpToView(activeEditorView.view, line, col);
     setPendingJumpLine(null);
   }
 }

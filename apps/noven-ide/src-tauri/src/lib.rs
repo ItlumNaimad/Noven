@@ -2,6 +2,7 @@ pub mod bridge;
 pub mod cli;
 pub mod diff_locks;
 pub mod fs_git;
+pub mod lsp;
 pub mod nvt_live;
 pub mod pty;
 
@@ -14,6 +15,7 @@ use bridge::{
 use cli::LaunchContext;
 use diff_locks::ThreeWayDiffResult;
 use fs_git::{TodoNovenItem, WorkspaceGitStatus, WorkspaceTreeNode, WorkspaceWriteResult};
+use lsp::{LspDiagnostic, LspDiagnosticsEvent, LspSessionConfig, LspSessionInfo, LspSupervisor};
 use noven_core::{locks, outbox, paths, source::Source, LockEntry, Project};
 use pty::{PtyManager, PtyOutputEvent};
 use serde::{Deserialize, Serialize};
@@ -427,6 +429,48 @@ pub mod commands {
     pub fn pty_kill(session_id: String, pty: State<'_, PtyManager>) -> Result<(), String> {
         pty.kill_session(&session_id)
     }
+
+    #[tauri::command]
+    pub fn lsp_start_session(
+        config: LspSessionConfig,
+        app: AppHandle,
+        supervisor: State<'_, Arc<LspSupervisor>>,
+    ) -> Result<LspSessionInfo, String> {
+        supervisor.start_session(config, Some(app))
+    }
+
+    #[tauri::command]
+    pub fn lsp_stop_session(
+        session_id: String,
+        app: AppHandle,
+        supervisor: State<'_, Arc<LspSupervisor>>,
+    ) -> Result<bool, String> {
+        Ok(supervisor.stop_session(&session_id, Some(&app)))
+    }
+
+    #[tauri::command]
+    pub fn lsp_list_sessions(supervisor: State<'_, Arc<LspSupervisor>>) -> Vec<LspSessionInfo> {
+        supervisor.list_sessions()
+    }
+
+    #[tauri::command]
+    pub fn lsp_get_diagnostics(
+        file_path: Option<String>,
+        supervisor: State<'_, Arc<LspSupervisor>>,
+    ) -> Vec<LspDiagnostic> {
+        supervisor.get_diagnostics(file_path.as_deref())
+    }
+
+    #[tauri::command]
+    pub fn lsp_publish_mock_diagnostics(
+        session_id: String,
+        uri: String,
+        diagnostics: Vec<LspDiagnostic>,
+        app: AppHandle,
+        supervisor: State<'_, Arc<LspSupervisor>>,
+    ) -> LspDiagnosticsEvent {
+        supervisor.publish_mock_diagnostics(&session_id, &uri, diagnostics, Some(&app))
+    }
 }
 
 pub fn run() {
@@ -435,6 +479,7 @@ pub fn run() {
     let bridge_state = Arc::new(IdeBridgeState::new(initial_launch));
     let setup_bridge = Arc::clone(&bridge_state);
     let pty_manager = PtyManager::new();
+    let lsp_supervisor = Arc::new(LspSupervisor::new());
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -459,6 +504,7 @@ pub fn run() {
         }))
         .manage(bridge_state)
         .manage(pty_manager)
+        .manage(lsp_supervisor)
         .setup(move |app| {
             bridge::start_ws_listener(app.handle().clone(), Arc::clone(&setup_bridge));
             Ok(())
@@ -498,6 +544,11 @@ pub fn run() {
             commands::pty_write,
             commands::pty_resize,
             commands::pty_kill,
+            commands::lsp_start_session,
+            commands::lsp_stop_session,
+            commands::lsp_list_sessions,
+            commands::lsp_get_diagnostics,
+            commands::lsp_publish_mock_diagnostics,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Noven IDE tauri application");

@@ -296,6 +296,7 @@ export async function resetIdeStoresForTest(): Promise<void> {
   ideStore.setExplorerTab('files');
   ideStore.setActiveActivityPanel('explorer');
   ideStore.setBottomTab('terminal');
+  ideStore.clearDiagnostics();
   ideStore.resetPomodoro();
   ideStore.setMode('welcome');
 
