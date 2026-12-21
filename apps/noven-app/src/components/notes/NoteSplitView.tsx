@@ -67,9 +67,12 @@ import { InsertImageModal } from './InsertImageModal';
 import { CustomSlashCommandsModal } from './CustomSlashCommandsModal';
 import { NvtAutocomplete, type AutocompleteItem } from './NvtAutocomplete';
 import { CreateEventModal } from '../cockpit/CreateEventModal';
+import { TaskModal } from '../kanban/TaskModal';
+import type { Task } from '../../types/kanban';
 import { cockpitService } from '../../services/cockpitService';
 import type { CalendarEvent, CockpitProjectSummary } from '../../types/cockpit';
 import { formatEventTimeRange } from '../../utils/calendarLayout';
+import { computeLineDiff } from '../../utils/lineDiff';
 import { getAllSlashCommands } from '../../stores/customCommandsStore';
 import { sprints, loadSprints } from '../../stores/sprintStore';
 import { getCaretCoordinates } from '../../lib/caretPosition';
@@ -146,6 +149,9 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
   const [successMsg, setSuccessMsg] = createSignal(false);
   const [saveError, setSaveError] = createSignal<string | null>(null);
   const [externalUpdatePending, setExternalUpdatePending] = createSignal(false);
+  const [pendingRemoteNote, setPendingRemoteNote] = createSignal<{ title: string; content: string } | null>(null);
+  const [isDiffPreviewOpen, setIsDiffPreviewOpen] = createSignal(false);
+  const [editingPreviewTask, setEditingPreviewTask] = createSignal<Task | null>(null);
   const [isUploadingImage, setIsUploadingImage] = createSignal(false);
 
   // Modale i panele
@@ -544,6 +550,8 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
       setLastSavedTitle(remoteTitle);
       setLastSavedContent(remoteContent);
       setExternalUpdatePending(false);
+      setPendingRemoteNote(null);
+      setIsDiffPreviewOpen(false);
       undoStack.reset(remoteContent, 0, 0);
       syncUndoSignals();
       setNvtRefreshNonce((n) => n + 1);
@@ -597,10 +605,13 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
           setLastSavedTitle(remoteTitle);
           setLastSavedContent(remoteContent);
           setExternalUpdatePending(false);
+          setPendingRemoteNote(null);
+          setIsDiffPreviewOpen(false);
           undoStack.reset(remoteContent, 0, 0);
           syncUndoSignals();
           setNvtRefreshNonce((n) => n + 1);
         } else {
+          setPendingRemoteNote({ title: remoteTitle, content: remoteContent });
           setExternalUpdatePending(true);
         }
       } catch (err) {
@@ -795,6 +806,8 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
     setSuccessMsg(false);
     setSaveError(null);
     setExternalUpdatePending(false);
+    setPendingRemoteNote(null);
+    setIsDiffPreviewOpen(false);
     setIsAutocompleteOpen(false);
 
     try {
@@ -1754,7 +1767,51 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
       return;
     }
 
-    // 2. Checkbox zadania
+    // 2a. Akcje interaktywne w live widgetach task_list{} / kanban{} (data-nvt-action)
+    const toggleBtn = target.closest('[data-nvt-action="toggle-task"]') as HTMLElement | null;
+    if (toggleBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const taskId = toggleBtn.getAttribute('data-task-id');
+      if (taskId) {
+        try {
+          await invoke('quick_complete_task', { taskId });
+          await fetchProjectTasks();
+          setNvtRefreshNonce((n) => n + 1);
+          props.onSave?.();
+        } catch (err) {
+          console.error('Failed to toggle live widget task:', err);
+          toastStore.error('Nie udało się zmienić statusu zadania');
+        }
+      }
+      return;
+    }
+
+    const openTaskEl = target.closest('[data-nvt-action="open-task"]') as HTMLElement | null;
+    if (openTaskEl) {
+      e.preventDefault();
+      const taskId = openTaskEl.getAttribute('data-task-id');
+      if (taskId) {
+        let found = projectTasks().find((t) => t.id === taskId) as Task | undefined;
+        if (!found && props.projectId) {
+          try {
+            const list = await invoke<Task[]>('list_tasks', { projectId: props.projectId });
+            setProjectTasks(list || []);
+            found = (list || []).find((t) => t.id === taskId);
+          } catch (err) {
+            console.error('Failed to load tasks for preview TaskModal:', err);
+          }
+        }
+        if (found) {
+          setEditingPreviewTask(found);
+        } else {
+          toastStore.warning('Nie znaleziono zadania w projekcie');
+        }
+      }
+      return;
+    }
+
+    // 2b. Checkbox zadania inline (@task{})
     const checkboxContainer = target.closest('.nvt-checkbox') as HTMLElement | null;
     if (!checkboxContainer) return;
 
@@ -2032,6 +2089,13 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
       toastStore.success(`Wstawiono odnośnik do notatki: ${linkToInsert}`);
     }
   };
+
+  // Diff zewnętrznej aktualizacji (lokalny bufor vs wersja z dysku)
+  const externalDiff = createMemo(() => {
+    const remote = pendingRemoteNote();
+    if (!remote) return null;
+    return computeLineDiff(content(), remote.content);
+  });
 
   // Statystyki dokumentu (Live Telemetry & Meta)
   const wordsCount = createMemo(() => {
@@ -2705,27 +2769,92 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
         >
           <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
             <AlertTriangle size={14} style={{ color: 'var(--warning)', 'flex-shrink': 0 }} />
-            <span>Notatka została zaktualizowana zewnętrznie (np. przez AI/MCP).</span>
+            <span>
+              Notatka została zaktualizowana zewnętrznie (np. przez AI/MCP).
+              <Show when={externalDiff()}>
+                {(diff) => (
+                  <span style={{ 'margin-left': '8px', 'font-family': 'var(--font-mono)', 'font-size': '11px', opacity: 0.85 }}>
+                    <span style={{ color: 'var(--error)' }}>-{diff().removed}</span>
+                    {' / '}
+                    <span style={{ color: 'var(--success)' }}>+{diff().added}</span>
+                  </span>
+                )}
+              </Show>
+            </span>
           </div>
           <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-shrink': 0 }}>
+            <Show when={pendingRemoteNote()}>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                style={{ 'font-size': '11px', padding: '3px 9px' }}
+                onClick={() => setIsDiffPreviewOpen((v) => !v)}
+              >
+                {isDiffPreviewOpen() ? 'Ukryj różnice' : 'Pokaż różnice'}
+              </button>
+            </Show>
             <button
               type="button"
               class="btn btn-primary btn-sm"
               style={{ 'font-size': '11px', padding: '3px 10px' }}
               onClick={reloadNoteFromBackend}
             >
-              Przeładuj najnowszą wersję
+              Przeładuj z dysku
             </button>
             <button
               type="button"
               class="btn btn-ghost btn-sm"
               style={{ 'font-size': '11px', padding: '3px 8px' }}
-              onClick={() => setExternalUpdatePending(false)}
+              onClick={() => {
+                setExternalUpdatePending(false);
+                setPendingRemoteNote(null);
+                setIsDiffPreviewOpen(false);
+              }}
             >
-              Zignoruj
+              Zachowaj lokalną
             </button>
           </div>
         </div>
+
+        <Show when={isDiffPreviewOpen() && pendingRemoteNote() && externalDiff()}>
+          <div class="nvt-external-diff-panel" data-testid="nvt-external-diff-panel">
+            <div class="nvt-external-diff-header">
+              <span>
+                Porównanie: <strong>- lokalna (edytor)</strong> vs <strong>+ dysk (zewnętrzna)</strong>
+                <Show when={pendingRemoteNote()!.title !== title()}>
+                  <span style={{ 'margin-left': '10px', color: 'var(--warning)' }}>
+                    Tytuł: „{title()}” → „{pendingRemoteNote()!.title}”
+                  </span>
+                </Show>
+              </span>
+              <span class="nvt-external-diff-stats">
+                <span class="nvt-external-diff-stat-removed">-{externalDiff()!.removed}</span>
+                <span class="nvt-external-diff-stat-added">+{externalDiff()!.added}</span>
+              </span>
+            </div>
+            <div class="nvt-external-diff-body">
+              <For each={externalDiff()!.entries}>
+                {(entry) => (
+                  <div
+                    class="nvt-external-diff-line"
+                    classList={{
+                      'is-removed': entry.kind === 'removed',
+                      'is-added': entry.kind === 'added',
+                      'is-same': entry.kind === 'same',
+                    }}
+                  >
+                    <span class="nvt-external-diff-ln">{entry.localLine ?? ''}</span>
+                    <span class="nvt-external-diff-ln">{entry.remoteLine ?? ''}</span>
+                    <span class="nvt-external-diff-sign">
+                      {entry.kind === 'removed' ? '-' : entry.kind === 'added' ? '+' : ' '}
+                    </span>
+                    <span>{entry.text || ' '}</span>
+                  </div>
+                )}
+              </For>
+            </div>
+          </div>
+        </Show>
       </Show>
 
       {/* 3. Edytor i Podgląd */}
@@ -3057,6 +3186,31 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
             </div>
           </Show>
         </div>
+      </Show>
+      <Show when={editingPreviewTask()}>
+        {(task) => (
+          <TaskModal
+            task={task()}
+            onClose={() => setEditingPreviewTask(null)}
+            onSave={async (updatedTask) => {
+              try {
+                await invoke('update_task', { task: updatedTask });
+                setEditingPreviewTask(null);
+                await fetchProjectTasks();
+                setNvtRefreshNonce((n) => n + 1);
+                props.onSave?.();
+                toastStore.success('Zaktualizowano atom zadania');
+              } catch (err) {
+                console.error('Failed to update task from NVT preview:', err);
+                toastStore.error('Błąd aktualizacji zadania');
+              }
+            }}
+            onOpenNote={(noteId) => {
+              setEditingPreviewTask(null);
+              props.onNavigateNote?.(noteId);
+            }}
+          />
+        )}
       </Show>
     </div>
   );

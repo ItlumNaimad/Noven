@@ -47,6 +47,12 @@ pub struct TaskListQuery<'a> {
     pub limit: usize,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct TaskWidgetOptions<'a> {
+    pub sprint: Option<&'a str>,
+    pub sort: Option<&'a str>,
+}
+
 #[derive(Debug, Clone)]
 pub struct TaskListItemData {
     pub id: String,
@@ -129,6 +135,14 @@ pub trait NvtLiveDataProvider {
         Vec::new()
     }
 
+    fn query_task_list_ext(
+        &self,
+        query: &TaskListQuery<'_>,
+        _opts: &TaskWidgetOptions<'_>,
+    ) -> Vec<TaskListItemData> {
+        self.query_task_list(query)
+    }
+
     fn query_kanban_board(
         &self,
         _project_id: &str,
@@ -136,6 +150,16 @@ pub trait NvtLiveDataProvider {
         _limit: usize,
     ) -> Vec<KanbanColumnPreviewData> {
         Vec::new()
+    }
+
+    fn query_kanban_board_ext(
+        &self,
+        project_id: &str,
+        group: Option<&str>,
+        limit: usize,
+        _opts: &TaskWidgetOptions<'_>,
+    ) -> Vec<KanbanColumnPreviewData> {
+        self.query_kanban_board(project_id, group, limit)
     }
 
     fn get_calendar_event(&self, _query: &str) -> Option<CalendarEventData> {

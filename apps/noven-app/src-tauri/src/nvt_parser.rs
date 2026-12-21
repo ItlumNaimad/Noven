@@ -7,7 +7,7 @@ use noven_nvt_core::ast::AstNode;
 use noven_nvt_core::live_data::{
     BurndownPointData, BurndownSeriesData, CalendarEventData, ColumnDistributionPoint,
     DailyCompletedPoint, KanbanCardPreviewData, KanbanColumnPreviewData, NvtLiveDataProvider,
-    SprintProgressData, TaskListItemData, TaskListQuery, VelocityPointData,
+    SprintProgressData, TaskListItemData, TaskListQuery, TaskWidgetOptions, VelocityPointData,
 };
 use noven_nvt_core::renderer::{format_short_id, Renderer};
 use std::collections::HashMap;
@@ -141,6 +141,14 @@ impl<'a> NvtLiveDataProvider for DbNvtLiveDataProvider<'a> {
     }
 
     fn query_task_list(&self, query: &TaskListQuery<'_>) -> Vec<TaskListItemData> {
+        self.query_task_list_ext(query, &TaskWidgetOptions::default())
+    }
+
+    fn query_task_list_ext(
+        &self,
+        query: &TaskListQuery<'_>,
+        opts: &TaskWidgetOptions<'_>,
+    ) -> Vec<TaskListItemData> {
         self.0
             .read(|conn| {
                 let mut sql = String::from(
@@ -163,6 +171,28 @@ impl<'a> NvtLiveDataProvider for DbNvtLiveDataProvider<'a> {
                 if let Some(pid) = query.project_id {
                     sql.push_str(" AND t.project_id = ?");
                     sql_params.push(Box::new(pid.to_string()));
+                }
+
+                if let Some(sp) = opts.sprint.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all")) {
+                    if sp.eq_ignore_ascii_case("active") {
+                        sql.push_str(
+                            " AND EXISTS (
+                                SELECT 1 FROM sprints s
+                                WHERE s.id = t.sprint_id AND s.is_active = 1
+                                  AND (t.project_id = s.project_id)
+                            )",
+                        );
+                    } else {
+                        sql.push_str(
+                            " AND EXISTS (
+                                SELECT 1 FROM sprints s
+                                WHERE s.id = t.sprint_id
+                                  AND (s.id = ? OR LOWER(s.name) = LOWER(?))
+                            )",
+                        );
+                        sql_params.push(Box::new(sp.to_string()));
+                        sql_params.push(Box::new(sp.to_string()));
+                    }
                 }
 
                 match query.filter {
@@ -204,21 +234,38 @@ impl<'a> NvtLiveDataProvider for DbNvtLiveDataProvider<'a> {
                     sql_params.push(Box::new(grp.to_string()));
                 }
 
-                sql.push_str(
-                    " ORDER BY is_done ASC,
-                        CASE LOWER(COALESCE(t.priority, 'none'))
-                            WHEN 'critical' THEN 0
-                            WHEN 'high' THEN 1
-                            WHEN 'medium' THEN 2
-                            WHEN 'low' THEN 3
-                            ELSE 4
-                        END ASC,
-                        CASE WHEN t.due_date IS NULL OR trim(t.due_date) = '' THEN 1 ELSE 0 END ASC,
-                        t.due_date ASC,
-                        t.sort_order ASC,
-                        t.created_at DESC
-                      LIMIT ?",
-                );
+                let order_clause = match opts.sort {
+                    Some("due_date") => {
+                        " ORDER BY is_done ASC,
+                            CASE WHEN t.due_date IS NULL OR trim(t.due_date) = '' THEN 1 ELSE 0 END ASC,
+                            t.due_date ASC,
+                            CASE LOWER(COALESCE(t.priority, 'none'))
+                                WHEN 'critical' THEN 0
+                                WHEN 'high' THEN 1
+                                WHEN 'medium' THEN 2
+                                WHEN 'low' THEN 3
+                                ELSE 4
+                            END ASC,
+                            t.sort_order ASC,
+                            t.created_at DESC"
+                    }
+                    _ => {
+                        " ORDER BY is_done ASC,
+                            CASE LOWER(COALESCE(t.priority, 'none'))
+                                WHEN 'critical' THEN 0
+                                WHEN 'high' THEN 1
+                                WHEN 'medium' THEN 2
+                                WHEN 'low' THEN 3
+                                ELSE 4
+                            END ASC,
+                            CASE WHEN t.due_date IS NULL OR trim(t.due_date) = '' THEN 1 ELSE 0 END ASC,
+                            t.due_date ASC,
+                            t.sort_order ASC,
+                            t.created_at DESC"
+                    }
+                };
+                sql.push_str(order_clause);
+                sql.push_str(" LIMIT ?");
                 sql_params.push(Box::new(query.limit as i64));
 
                 let param_refs: Vec<&dyn rusqlite::ToSql> =
@@ -255,6 +302,16 @@ impl<'a> NvtLiveDataProvider for DbNvtLiveDataProvider<'a> {
         project_id: &str,
         group: Option<&str>,
         limit: usize,
+    ) -> Vec<KanbanColumnPreviewData> {
+        self.query_kanban_board_ext(project_id, group, limit, &TaskWidgetOptions::default())
+    }
+
+    fn query_kanban_board_ext(
+        &self,
+        project_id: &str,
+        group: Option<&str>,
+        limit: usize,
+        opts: &TaskWidgetOptions<'_>,
     ) -> Vec<KanbanColumnPreviewData> {
         self.0
             .read(|conn| {
@@ -300,6 +357,28 @@ impl<'a> NvtLiveDataProvider for DbNvtLiveDataProvider<'a> {
                 let mut sql_params: Vec<Box<dyn rusqlite::ToSql>> =
                     vec![Box::new(project_id.to_string())];
 
+                if let Some(sp) = opts.sprint.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all")) {
+                    if sp.eq_ignore_ascii_case("active") {
+                        task_sql.push_str(
+                            " AND EXISTS (
+                                SELECT 1 FROM sprints s
+                                WHERE s.id = t.sprint_id AND s.is_active = 1
+                                  AND s.project_id = t.project_id
+                            )",
+                        );
+                    } else {
+                        task_sql.push_str(
+                            " AND EXISTS (
+                                SELECT 1 FROM sprints s
+                                WHERE s.id = t.sprint_id
+                                  AND (s.id = ? OR LOWER(s.name) = LOWER(?))
+                            )",
+                        );
+                        sql_params.push(Box::new(sp.to_string()));
+                        sql_params.push(Box::new(sp.to_string()));
+                    }
+                }
+
                 if let Some(grp) = group {
                     task_sql.push_str(
                         " AND EXISTS (
@@ -312,7 +391,38 @@ impl<'a> NvtLiveDataProvider for DbNvtLiveDataProvider<'a> {
                     sql_params.push(Box::new(grp.to_string()));
                 }
 
-                task_sql.push_str(" ORDER BY t.sort_order ASC, t.created_at DESC");
+                let order_clause = match opts.sort {
+                    Some("priority") => {
+                        " ORDER BY
+                            CASE LOWER(COALESCE(t.priority, 'none'))
+                                WHEN 'critical' THEN 0
+                                WHEN 'high' THEN 1
+                                WHEN 'medium' THEN 2
+                                WHEN 'low' THEN 3
+                                ELSE 4
+                            END ASC,
+                            CASE WHEN t.due_date IS NULL OR trim(t.due_date) = '' THEN 1 ELSE 0 END ASC,
+                            t.due_date ASC,
+                            t.sort_order ASC,
+                            t.created_at DESC"
+                    }
+                    Some("due_date") => {
+                        " ORDER BY
+                            CASE WHEN t.due_date IS NULL OR trim(t.due_date) = '' THEN 1 ELSE 0 END ASC,
+                            t.due_date ASC,
+                            CASE LOWER(COALESCE(t.priority, 'none'))
+                                WHEN 'critical' THEN 0
+                                WHEN 'high' THEN 1
+                                WHEN 'medium' THEN 2
+                                WHEN 'low' THEN 3
+                                ELSE 4
+                            END ASC,
+                            t.sort_order ASC,
+                            t.created_at DESC"
+                    }
+                    _ => " ORDER BY t.sort_order ASC, t.created_at DESC",
+                };
+                task_sql.push_str(order_clause);
 
                 let param_refs: Vec<&dyn rusqlite::ToSql> =
                     sql_params.iter().map(|p| p.as_ref()).collect();
@@ -559,5 +669,44 @@ mod tests {
         assert!(html.contains("nvt-prio-accent-critical"));
         assert!(html.contains("nvt-kanban-card"));
         assert!(html.contains("is-done"));
+    }
+
+    #[test]
+    fn test_task_list_and_kanban_sprint_active_filter_with_db() {
+        let db = seed_widget_test_db();
+        db.write(|conn| {
+            conn.execute(
+                "INSERT INTO sprints (id, project_id, name, goal, start_date, end_date, is_active, is_completed, created_at)
+                 VALUES
+                    ('sp-active', 'proj-nvt', 'Sprint Active', 'Ship', '2026-10-01', '2026-10-14', 1, 0, '2026-10-01'),
+                    ('sp-old', 'proj-nvt', 'Sprint Old', 'Done', '2026-09-01', '2026-09-14', 0, 1, '2026-09-01')",
+                [],
+            )?;
+            conn.execute("UPDATE tasks SET sprint_id = 'sp-active' WHERE id = 'task-2'", [])?;
+            conn.execute("UPDATE tasks SET sprint_id = 'sp-old' WHERE id = 'task-1'", [])?;
+            Ok(())
+        })
+        .unwrap();
+
+        let mut lexer = Lexer::new("task_list{sprint=active, sort=due_date}");
+        let ast = Parser::parse(lexer.tokenize());
+        let html = render_with_db(&ast, Some(&db), Some("proj-nvt"));
+
+        assert!(html.contains("#t102"));
+        assert!(!html.contains("#t101"));
+        assert!(!html.contains("#t103"));
+        assert!(html.contains("data-sprint=\"active\""));
+        assert!(html.contains("data-sort=\"due_date\""));
+        assert!(html.contains("data-nvt-action=\"toggle-task\""));
+        assert!(html.contains("data-nvt-action=\"open-task\""));
+
+        let mut lexer_k = Lexer::new("kanban{sprint=active, sort=priority}");
+        let ast_k = Parser::parse(lexer_k.tokenize());
+        let html_k = render_with_db(&ast_k, Some(&db), Some("proj-nvt"));
+
+        assert!(html_k.contains("#t102"));
+        assert!(!html_k.contains("#t101"));
+        assert!(html_k.contains("data-sprint=\"active\""));
+        assert!(html_k.contains("data-sort=\"priority\""));
     }
 }

@@ -14,6 +14,7 @@ import { MemberWorkloadWidget } from './MemberWorkloadWidget';
 import { toastStore } from '../../services/toastStore';
 import { loadTeamMembers } from '../../stores/teamStore';
 import { draggedTaskId, startDraggingTask, clearDraggingTaskImmediate } from '../../stores/kanbanDragStore';
+import { matchesSourceFilter, type TaskSourceFilter } from '../../utils/taskFilters';
 import '../../styles/kanban.css';
 
 export const KanbanBoard: Component<{
@@ -28,6 +29,7 @@ export const KanbanBoard: Component<{
   const [editingTask, setEditingTask] = createSignal<Task | null>(null);
   const [searchQuery, setSearchQuery] = createSignal<string>('');
   const [selectedPriority, setSelectedPriority] = createSignal<string>('all');
+  const [selectedSource, setSelectedSource] = createSignal<TaskSourceFilter>('all');
 
   // Modal tworzenia zadania
   const [isCreateTaskModalOpen, setIsCreateTaskModalOpen] = createSignal(false);
@@ -54,6 +56,7 @@ export const KanbanBoard: Component<{
     if (props.projectId) {
       setSearchQuery('');
       setSelectedPriority('all');
+      setSelectedSource('all');
       setEditingTask(null);
       fetchData();
     }
@@ -209,14 +212,18 @@ export const KanbanBoard: Component<{
     }
   };
 
-  // Filtrowanie zadań po zapytaniu i priorytecie
+  // Filtrowanie zadań po zapytaniu, priorytecie i źródle
   const filteredTasks = () => {
     return tasks().filter(t => {
       // 1. Filtr priorytetu
       if (selectedPriority() !== 'all' && t.priority !== selectedPriority()) {
         return false;
       }
-      // 2. Filtr wyszukiwania
+      // 2. Filtr źródła (UI / AI / MCP / Novus / NVT)
+      if (!matchesSourceFilter(t.source, selectedSource())) {
+        return false;
+      }
+      // 3. Filtr wyszukiwania
       const q = searchQuery().trim().toLowerCase();
       if (!q) return true;
       const matchTitle = t.title.toLowerCase().includes(q);
@@ -235,6 +242,8 @@ export const KanbanBoard: Component<{
         onSearchChange={setSearchQuery}
         selectedPriority={selectedPriority()}
         onSelectPriority={setSelectedPriority}
+        selectedSource={selectedSource()}
+        onSelectSource={setSelectedSource}
         onQuickTask={() => openCreateTaskModal()}
         onOpenGitHubModal={() => setIsGitHubModalOpen(true)}
         onOpenConflicts={() => setIsConflictModalOpen(true)}

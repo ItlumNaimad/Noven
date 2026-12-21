@@ -277,6 +277,72 @@ export async function handleToolCall(name, args = {}) {
     case 'noven_get_project':
       return await callNovenApi(`/api/projects/${encodeURIComponent(args.project_id)}`);
 
+    case 'noven_get_project_context': {
+      const ctx = await callNovenApi(
+        `/api/projects/${encodeURIComponent(args.project_id)}/context`
+      );
+      if (!ctx || ctx.error) return ctx;
+
+      const urgentLimit = Math.max(1, Math.min(10, Number(args.urgent_limit ?? 5) || 5));
+      const notesLimit = Math.max(1, Math.min(10, Number(args.notes_limit ?? 5) || 5));
+
+      const topUrgent = Array.isArray(ctx.top_urgent_tasks)
+        ? ctx.top_urgent_tasks.slice(0, urgentLimit)
+        : [];
+
+      const recentNotes = Array.isArray(ctx.recent_notes)
+        ? ctx.recent_notes.slice(0, notesLimit)
+        : Array.isArray(ctx.notes_index)
+          ? [...ctx.notes_index]
+              .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+              .slice(0, notesLimit)
+              .map((n) => ({
+                id: n.id,
+                title: n.title,
+                folder: n.folder ?? null,
+                updated_at: n.updated_at ?? null,
+              }))
+          : [];
+
+      return {
+        project: ctx.project
+          ? {
+              id: ctx.project.id,
+              name: ctx.project.name,
+              has_sprints: Boolean(ctx.project.has_sprints),
+              target_date: ctx.project.target_date ?? null,
+              project_dir: ctx.project.project_dir ?? null,
+            }
+          : null,
+        active_sprint: ctx.active_sprint
+          ? {
+              id: ctx.active_sprint.id,
+              name: ctx.active_sprint.name,
+              goal: ctx.active_sprint.goal ?? '',
+              start_date: ctx.active_sprint.start_date,
+              end_date: ctx.active_sprint.end_date,
+            }
+          : null,
+        columns: Array.isArray(ctx.columns)
+          ? ctx.columns.map((c) => ({
+              id: c.id,
+              name: c.name,
+              is_done: Boolean(c.is_done),
+              tasks_count: c.tasks_count ?? 0,
+            }))
+          : [],
+        tasks_summary: {
+          total: ctx.tasks_summary?.total ?? 0,
+          open: ctx.tasks_summary?.open ?? 0,
+          done: ctx.tasks_summary?.done ?? 0,
+          overdue: ctx.tasks_summary?.overdue ?? 0,
+        },
+        top_urgent_tasks: topUrgent,
+        recent_notes: recentNotes,
+        active_locks_count: Array.isArray(ctx.active_locks) ? ctx.active_locks.length : 0,
+      };
+    }
+
     case 'noven_create_project':
       return await callNovenApi('/api/projects', {
         method: 'POST',
@@ -384,6 +450,18 @@ export async function handleToolCall(name, args = {}) {
       return await callNovenApi(
         `/api/projects/${encodeURIComponent(args.project_id)}/tasks/${encodeURIComponent(args.task_id)}`,
         { method: 'DELETE' }
+      );
+
+    case 'noven_batch_tasks':
+      return await callNovenApi(
+        `/api/projects/${encodeURIComponent(args.project_id)}/tasks/batch`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            operations: Array.isArray(args.operations) ? args.operations : [],
+            source: 'mcp',
+          }),
+        }
       );
 
     // --- CALENDAR EVENTS & COCKPIT ---

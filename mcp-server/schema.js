@@ -65,6 +65,25 @@ export const TOOLS = [
     },
   },
   {
+    name: 'noven_get_project_context',
+    description: 'Zwraca kompaktową migawkę kontekstu projektu (oszczędzającą tokeny): aktywny sprint, liczby zadań w kolumnach, top pilne zadania, ostatnie notatki oraz liczbę blokad.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'ID projektu' },
+        urgent_limit: {
+          type: 'number',
+          description: 'Maksymalna liczba pilnych zadań w migawce (domyślnie 5, max 10)',
+        },
+        notes_limit: {
+          type: 'number',
+          description: 'Maksymalna liczba ostatnich notatek w migawce (domyślnie 5, max 10)',
+        },
+      },
+      required: ['project_id'],
+    },
+  },
+  {
     name: 'noven_create_project',
     description: 'Tworzy nowy projekt w aplikacji Noven z opcjonalnym powiązaniem z lokalnym katalogiem Vault i terminem oddania.',
     inputSchema: {
@@ -276,6 +295,51 @@ export const TOOLS = [
         task_id: { type: 'string', description: 'ID zadania do usunięcia' },
       },
       required: ['project_id', 'task_id'],
+    },
+  },
+  {
+    name: 'noven_batch_tasks',
+    description: 'Wykonuje wsadowe operacje na zadaniach (create, update, move, complete) w jednym wywołaniu API ze zbiorczym raportem wyników per element oraz emisją zdarzeń EventBus.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'ID projektu' },
+        operations: {
+          type: 'array',
+          description: 'Lista operacji (max 100): każda wymaga pola op oraz odpowiednich pól zadania',
+          items: {
+            type: 'object',
+            properties: {
+              op: {
+                type: 'string',
+                enum: ['create', 'update', 'move', 'complete'],
+                description: 'Rodzaj operacji',
+              },
+              task_id: { type: 'string', description: 'ID lub short_id zadania (wymagane dla update/move/complete)' },
+              title: { type: 'string', description: 'Tytuł zadania (wymagane dla create)' },
+              description: { type: 'string', description: 'Opis zadania' },
+              column_id: { type: 'string', description: 'ID kolumny docelowej' },
+              column_name: { type: 'string', description: 'Nazwa kolumny docelowej' },
+              target_column_id: { type: 'string', description: 'ID kolumny docelowej dla move' },
+              target_column_name: { type: 'string', description: 'Nazwa kolumny docelowej dla move' },
+              sort_order: { type: 'number', description: 'Opcjonalna kolejność w kolumnie' },
+              priority: {
+                type: 'string',
+                enum: ['none', 'low', 'medium', 'high', 'critical'],
+              },
+              estimated_hours: { type: 'number' },
+              actual_hours: { type: 'number' },
+              due_date: { type: 'string' },
+              scheduled_date: { type: 'string' },
+              sprint_id: { type: 'string' },
+              assignee_id: { type: 'string' },
+              base_updated_at: { type: 'string' },
+            },
+            required: ['op'],
+          },
+        },
+      },
+      required: ['project_id', 'operations'],
     },
   },
 

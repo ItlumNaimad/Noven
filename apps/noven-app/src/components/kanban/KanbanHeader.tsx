@@ -3,6 +3,7 @@ import { Atom, Flame, Plus, Search, RefreshCw, AlertTriangle } from 'lucide-soli
 import { githubStore } from '../../stores/githubStore';
 import type { Task } from '../../types/kanban';
 import { activeSprint } from '../../stores/sprintStore';
+import { TASK_SOURCE_FILTER_OPTIONS, type TaskSourceFilter } from '../../utils/taskFilters';
 
 interface KanbanHeaderProps {
   projectId: string;
@@ -11,6 +12,8 @@ interface KanbanHeaderProps {
   onSearchChange?: (query: string) => void;
   selectedPriority?: string;
   onSelectPriority?: (priority: string) => void;
+  selectedSource?: TaskSourceFilter;
+  onSelectSource?: (source: TaskSourceFilter) => void;
   onQuickTask?: () => void;
   onOpenGitHubModal?: () => void;
   onOpenConflicts?: () => void;
@@ -150,6 +153,30 @@ export const KanbanHeader: Component<KanbanHeaderProps> = (props) => {
             }}
           </For>
         </div>
+
+        <Show when={props.onSelectSource}>
+          <div class="kanban-header-priority-group kanban-header-source-group">
+            <span class="kanban-header-priority-label">Źródło:</span>
+            <For each={TASK_SOURCE_FILTER_OPTIONS}>
+              {(opt) => {
+                const isSelected = () => (props.selectedSource || 'all') === opt.id;
+                return (
+                  <button
+                    type="button"
+                    classList={{
+                      'kanban-header-priority-chip': true,
+                      'kanban-header-source-chip': true,
+                      active: isSelected(),
+                    }}
+                    onClick={() => props.onSelectSource?.(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
 
         {/* Quick Search */}
         <div class="kanban-header-search">

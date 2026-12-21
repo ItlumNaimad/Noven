@@ -9,8 +9,9 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { assertResourceUnlocked } from './index.js';
+import { assertResourceUnlocked, handleToolCall } from './index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -72,6 +73,100 @@ try {
   process.exit(1);
 }
 
+// Bezpośredni test noven_get_project_context i noven_batch_tasks na lokalnym mock serwerze HTTP
+const mockRequests = [];
+const mockServer = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (chunk) => { body += chunk; });
+  req.on('end', () => {
+    mockRequests.push({ method: req.method, url: req.url, body: body ? JSON.parse(body) : null });
+    res.setHeader('Content-Type', 'application/json');
+    if (req.method === 'GET' && req.url === '/api/projects/p-1/context') {
+      res.end(JSON.stringify({
+        project: { id: 'p-1', name: 'Noven Test', has_sprints: true, target_date: '2026-12-31', project_dir: '/tmp/p1', color: '#fff' },
+        active_sprint: { id: 'sp-1', name: 'Sprint 1', goal: 'MVP', start_date: '2026-12-01', end_date: '2026-12-14' },
+        columns: [{ id: 'c1', name: 'To Do', is_done: false, tasks_count: 3, color: '#6366f1' }],
+        tasks_summary: { total: 3, open: 2, done: 1, overdue: 1, by_id: { huge: { title: 'should be trimmed' } } },
+        top_urgent_tasks: [
+          { id: 't1', short_id: 'a1', title: 'Urgent 1', priority: 'critical', is_overdue: true },
+          { id: 't2', short_id: 'a2', title: 'Urgent 2', priority: 'high', is_overdue: false },
+          { id: 't3', short_id: 'a3', title: 'Urgent 3', priority: 'low', is_overdue: false },
+        ],
+        recent_notes: [
+          { id: 'n1', title: 'Note 1', folder: 'docs', updated_at: '2026-12-20T10:00:00Z' },
+          { id: 'n2', title: 'Note 2', folder: null, updated_at: '2026-12-19T10:00:00Z' },
+        ],
+        notes_index: [{ id: 'n1', title: 'Note 1', content_hash: 'abc' }],
+        active_locks: [{ resource: 'docs/' }],
+      }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/api/projects/p-1/tasks/batch') {
+      res.end(JSON.stringify({
+        project_id: 'p-1',
+        total: 2,
+        succeeded: 2,
+        failed: 0,
+        results: [
+          { index: 0, op: 'create', ok: true, task_id: 't-new' },
+          { index: 1, op: 'complete', ok: true, task_id: 't-old' },
+        ],
+      }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end(JSON.stringify({ error: 'Not found' }));
+  });
+});
+
+await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
+const mockPort = mockServer.address().port;
+const prevPort = process.env.NOVEN_API_PORT;
+const prevToken = process.env.NOVEN_API_TOKEN;
+try {
+  process.env.NOVEN_API_PORT = String(mockPort);
+  process.env.NOVEN_API_TOKEN = 'test-token';
+
+  const ctx = await handleToolCall('noven_get_project_context', {
+    project_id: 'p-1',
+    urgent_limit: 2,
+    notes_limit: 1,
+  });
+  assert.equal(ctx.project?.id, 'p-1');
+  assert.equal(ctx.active_sprint?.name, 'Sprint 1');
+  assert.equal(ctx.tasks_summary?.overdue, 1);
+  assert.equal('by_id' in ctx.tasks_summary, false, 'compact snapshot must omit by_id');
+  assert.equal('notes_index' in ctx, false, 'compact snapshot must omit notes_index');
+  assert.equal(ctx.top_urgent_tasks.length, 2);
+  assert.equal(ctx.recent_notes.length, 1);
+  assert.equal(ctx.active_locks_count, 1);
+
+  const batchRes = await handleToolCall('noven_batch_tasks', {
+    project_id: 'p-1',
+    operations: [
+      { op: 'create', title: 'Nowe zadanie', priority: 'high' },
+      { op: 'complete', task_id: 't-old' },
+    ],
+  });
+  assert.equal(batchRes.succeeded, 2);
+  assert.equal(batchRes.failed, 0);
+  const batchReq = mockRequests.find((r) => r.url === '/api/projects/p-1/tasks/batch');
+  assert.equal(batchReq?.body?.source, 'mcp');
+  assert.equal(batchReq?.body?.operations?.length, 2);
+  console.log('  ✅ [PASS] Bezpośredni test noven_get_project_context (compact snapshot) i noven_batch_tasks (source=mcp)');
+} catch (err) {
+  console.error('  ❌ [FAIL] Bezpośredni test noven_get_project_context / noven_batch_tasks:', err);
+  mockServer.close();
+  cleanupTempDir();
+  process.exit(1);
+} finally {
+  if (prevPort === undefined) delete process.env.NOVEN_API_PORT;
+  else process.env.NOVEN_API_PORT = prevPort;
+  if (prevToken === undefined) delete process.env.NOVEN_API_TOKEN;
+  else process.env.NOVEN_API_TOKEN = prevToken;
+  mockServer.close();
+}
+
 const proc = spawn('node', [serverPath], {
   stdio: ['pipe', 'pipe', 'inherit'],
   env: {
@@ -119,11 +214,13 @@ const tests = [
     },
     verify: (res) => {
       const tools = res.result?.tools;
-      if (Array.isArray(tools) && tools.length >= 40) {
-        console.log(`  ✅ [PASS] Załadowano ${tools.length} narzędzi MCP (wymagane min. 40)`);
+      if (Array.isArray(tools) && tools.length >= 53) {
+        console.log(`  ✅ [PASS] Załadowano ${tools.length} narzędzi MCP (wymagane min. 53)`);
         const sampleTools = [
           'noven_get_status',
+          'noven_get_project_context',
           'noven_create_task',
+          'noven_batch_tasks',
           'noven_list_tasks',
           'noven_schedule_task',
           'noven_complete_task',
@@ -145,13 +242,18 @@ const tests = [
         const allPresent = sampleTools.every((t) => tools.some((tool) => tool.name === t));
         const listNotesSchema = tools.find((t) => t.name === 'noven_list_notes')?.inputSchema?.properties;
         const listTasksSchema = tools.find((t) => t.name === 'noven_list_tasks')?.inputSchema?.properties;
+        const contextSchema = tools.find((t) => t.name === 'noven_get_project_context')?.inputSchema?.properties;
+        const batchSchema = tools.find((t) => t.name === 'noven_batch_tasks')?.inputSchema?.properties;
         const hasNewSchemas =
           Boolean(listNotesSchema?.include_content) &&
           Boolean(listTasksSchema?.priority) &&
           Boolean(listTasksSchema?.status) &&
           Boolean(listTasksSchema?.overdue) &&
           Boolean(listTasksSchema?.search) &&
-          Boolean(listTasksSchema?.assignee_id);
+          Boolean(listTasksSchema?.assignee_id) &&
+          Boolean(contextSchema?.project_id) &&
+          Boolean(batchSchema?.project_id) &&
+          Boolean(batchSchema?.operations);
         if (allPresent && hasNewSchemas) {
           console.log('  ✅ [PASS] Wszystkie kluczowe narzędzia (zadania, planowanie, sprinty, kalendarz, kokpit, notatki, wyszukiwanie, vault, git) są obecne w schemacie');
           return true;
