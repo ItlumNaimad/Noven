@@ -10,6 +10,10 @@ import type {
   IdeMode,
   IdeStatusResponse,
   LockEntry,
+  LspDiagnostic,
+  LspDiagnosticsEvent,
+  LspSessionConfig,
+  LspSessionInfo,
   ProjectContext,
   RecentWorkspace,
   SyncConflictRecord,
@@ -121,6 +125,10 @@ const [conflicts, setConflicts] = createSignal<SyncConflictRecord[]>([]);
 const [agentActivity, setAgentActivity] = createSignal<AgentActivityItem[]>([]);
 const [outputLogs, setOutputLogs] = createSignal<string[]>([]);
 
+// LSP sessions & diagnostics (Phase 2 foundation)
+const [lspSessions, setLspSessions] = createSignal<LspSessionInfo[]>([]);
+const [diagnosticsByFile, setDiagnosticsByFile] = createSignal<Record<string, LspDiagnostic[]>>({});
+
 // Layout panels & HUD state
 const [bottomTab, setBottomTab] = createSignal<BottomPanelTab>('terminal');
 const [showContextHud, setShowContextHud] = createSignal<boolean>(true);
@@ -144,6 +152,109 @@ let bridgeInitialized = false;
 let unlistenFns: Array<() => void> = [];
 
 const hasConflicts = createMemo(() => conflicts().length > 0);
+
+const diagnostics = createMemo<LspDiagnostic[]>(() => {
+  const all = Object.values(diagnosticsByFile()).flat();
+  return all.sort(
+    (a, b) =>
+      a.file_path.localeCompare(b.file_path) || a.line - b.line || a.col - b.col
+  );
+});
+
+const diagnosticCounts = createMemo(() => {
+  let error = 0;
+  let warning = 0;
+  let info = 0;
+  for (const d of diagnostics()) {
+    if (d.severity === 'error') error += 1;
+    else if (d.severity === 'warning') warning += 1;
+    else info += 1;
+  }
+  return {
+    error,
+    warning,
+    info,
+    total: error + warning + info,
+  };
+});
+
+function diagnosticsForPath(filePath: string): LspDiagnostic[] {
+  const key = normalizeResource(filePath);
+  return diagnosticsByFile()[key] ?? [];
+}
+
+function applyDiagnosticsEvent(event: LspDiagnosticsEvent): void {
+  const key = normalizeResource(event.file_path || event.uri);
+  setDiagnosticsByFile((prev) => {
+    const next = { ...prev };
+    if (event.diagnostics.length === 0) {
+      delete next[key];
+    } else {
+      next[key] = event.diagnostics;
+    }
+    return next;
+  });
+}
+
+function upsertLspSession(session: LspSessionInfo): void {
+  setLspSessions((prev) => {
+    if (session.status === 'stopped') {
+      return prev.filter((s) => s.session_id !== session.session_id);
+    }
+    const idx = prev.findIndex((s) => s.session_id === session.session_id);
+    if (idx >= 0) {
+      const next = [...prev];
+      next[idx] = session;
+      return next;
+    }
+    return [...prev, session];
+  });
+}
+
+async function startLspSession(config: LspSessionConfig): Promise<LspSessionInfo | null> {
+  try {
+    const info = await ideApi.lspStartSession(config);
+    upsertLspSession(info);
+    appendOutputLog(`[LSP] Started ${info.language} (${info.transport_kind} ${info.endpoint})`);
+    return info;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendOutputLog(`[LSP] Start failed: ${msg}`);
+    return null;
+  }
+}
+
+async function stopLspSession(sessionId: string): Promise<boolean> {
+  try {
+    const ok = await ideApi.lspStopSession(sessionId);
+    setLspSessions((prev) => prev.filter((s) => s.session_id !== sessionId));
+    setDiagnosticsByFile((prev) => {
+      const next: Record<string, LspDiagnostic[]> = {};
+      for (const [k, list] of Object.entries(prev)) {
+        const filtered = list.filter((d) => d.session_id !== sessionId);
+        if (filtered.length > 0) next[k] = filtered;
+      }
+      return next;
+    });
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+async function publishMockDiagnostics(
+  sessionId: string,
+  uri: string,
+  items: LspDiagnostic[]
+): Promise<LspDiagnosticsEvent> {
+  const ev = await ideApi.lspPublishMockDiagnostics(sessionId, uri, items);
+  applyDiagnosticsEvent(ev);
+  return ev;
+}
+
+function clearDiagnostics(): void {
+  setDiagnosticsByFile({});
+}
 
 function logActivity(
   actor: string,
@@ -825,6 +936,15 @@ async function initIdeBridge(): Promise<void> {
           last_error: conn.error ?? null,
         });
       }),
+      ideApi.onLspDiagnostics((payload) => {
+        applyDiagnosticsEvent(payload);
+      }),
+      ideApi.onLspStatus((session) => {
+        upsertLspSession(session);
+        if (session.status === 'error' && session.last_error) {
+          appendOutputLog(`[LSP:${session.language}] ${session.last_error}`);
+        }
+      }),
     ]);
     unlistenFns = unsubs;
   };
@@ -910,6 +1030,17 @@ export const ideStore = {
   hasConflicts,
   agentActivity,
   outputLogs,
+
+  // LSP sessions & diagnostics
+  lspSessions,
+  diagnostics,
+  diagnosticCounts,
+  diagnosticsForPath,
+  startLspSession,
+  stopLspSession,
+  publishMockDiagnostics,
+  applyDiagnosticsEvent,
+  clearDiagnostics,
 
   // Layout & HUD state
   bottomTab,

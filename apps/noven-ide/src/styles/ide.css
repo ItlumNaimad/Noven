@@ -2264,3 +2264,166 @@ button {
   background: var(--accent, #6366f1);
   color: #ffffff;
 }
+
+/* Issue #26: LSP Diagnostics markers & ProblemsPanel */
+.cm-noven-diag--error {
+  text-decoration: underline wavy #ef4444;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+
+.cm-noven-diag--warning {
+  text-decoration: underline wavy #f59e0b;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+
+.cm-noven-diag--info,
+.cm-noven-diag--hint {
+  text-decoration: underline dotted #38bdf8;
+  text-underline-offset: 2px;
+}
+
+.cm-noven-diag-line--error {
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.cm-noven-diag-line--warning {
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.cm-noven-diag-gutters {
+  width: 14px;
+  font-size: 10px;
+}
+
+.cm-noven-diag-gutter--error {
+  color: #ef4444;
+}
+
+.cm-noven-diag-gutter--warning {
+  color: #f59e0b;
+}
+
+.cm-noven-diag-gutter--info,
+.cm-noven-diag-gutter--hint {
+  color: #38bdf8;
+}
+
+.problems-panel-root {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.problems-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  flex-shrink: 0;
+}
+
+.problems-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  border: 1px solid transparent;
+}
+
+.problems-filter-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-secondary, #1f1f22);
+}
+
+.problems-filter-btn.is-active {
+  background: var(--bg-secondary, #1f1f22);
+  border-color: var(--border, #2a2a3a);
+  color: var(--text-primary);
+}
+
+.problems-filter-btn--error.is-active {
+  color: #f87171;
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.problems-filter-btn--warning.is-active {
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.problems-filter-btn--info.is-active {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.problems-list-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.problem-row--error {
+  color: #fca5a5;
+}
+
+.problem-row--warning {
+  color: #fcd34d;
+}
+
+.problem-row--info {
+  color: #bae6fd;
+}
+
+.problem-severity-badge {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.problem-severity-badge--error {
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+}
+
+.problem-severity-badge--warning {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+}
+
+.problem-severity-badge--info {
+  background: rgba(56, 189, 248, 0.18);
+  color: #38bdf8;
+}
+
+.statusbar-diagnostics {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+}
+
+.statusbar-diagnostics.is-error {
+  color: #f87171;
+}
+
+.statusbar-diagnostics.is-warning {
+  color: #fbbf24;
+}
+
+.statusbar-diag-info {
+  color: #38bdf8;
+  margin-left: 2px;
+}

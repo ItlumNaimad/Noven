@@ -9,9 +9,7 @@ import {
   onMount,
 } from 'solid-js';
 import AlertTriangle from 'lucide-solid/icons/triangle-alert';
-import FileCode from 'lucide-solid/icons/file-code';
 import GitBranch from 'lucide-solid/icons/git-branch';
-import GitCompare from 'lucide-solid/icons/git-compare';
 import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import ScrollText from 'lucide-solid/icons/scroll-text';
 import TerminalIcon from 'lucide-solid/icons/square-terminal';
@@ -22,6 +20,7 @@ import { ideApi, isTauriRuntime } from '../services/ideApi';
 import { editorStore } from '../stores/editorStore';
 import { ideStore } from '../stores/ideStore';
 import type { BottomPanelTab } from '../types/ide';
+import { ProblemsPanel } from './ProblemsPanel';
 
 export const TerminalPanel: Component = () => {
   let xtermHostRef: HTMLDivElement | undefined;
@@ -38,7 +37,10 @@ export const TerminalPanel: Component = () => {
   const [ptyReady, setPtyReady] = createSignal(false);
 
   const problemsCount = createMemo(
-    () => ideStore.todoItems().length + ideStore.conflicts().length
+    () =>
+      ideStore.diagnosticCounts().total +
+      ideStore.todoItems().length +
+      ideStore.conflicts().length
   );
 
   const buildXtermTheme = () => {
@@ -280,54 +282,7 @@ export const TerminalPanel: Component = () => {
         </div>
 
         <Show when={ideStore.bottomTab() === 'problems'}>
-          <div class="bottom-pane bottom-pane--scroll" data-testid="problems-panel">
-            <Show
-              when={problemsCount() > 0}
-              fallback={
-                <div class="bottom-empty">
-                  No active TODO(@noven) items or sync conflicts in this workspace.
-                </div>
-              }
-            >
-              <For each={ideStore.conflicts()}>
-                {(conflict) => (
-                  <button
-                    type="button"
-                    class="problem-row problem-row--conflict"
-                    onClick={() => editorStore.openConflictTab(conflict)}
-                  >
-                    <GitCompare size={13} />
-                    <span class="problem-title">
-                      Sync Conflict: {conflict.resource_path ?? conflict.endpoint}
-                    </span>
-                    <span class="problem-meta">Open IDE-05 3-Way Diff</span>
-                  </button>
-                )}
-              </For>
-              <For each={ideStore.todoItems()}>
-                {(todo) => (
-                  <button
-                    type="button"
-                    class="problem-row"
-                    onClick={() => {
-                      if (todo.task_id) {
-                        ideStore.setSelectedAtomId(todo.task_id);
-                        ideStore.setShowContextHud(true);
-                      }
-                      void editorStore.jumpToLine(todo.file_path, todo.line);
-                    }}
-                  >
-                    <FileCode size={13} />
-                    <span class="problem-title">{todo.title}</span>
-                    <span class="problem-meta">
-                      {todo.rel_path ?? todo.file_path}:{todo.line}
-                      {todo.task_id ? ` • #${todo.task_id}` : ''}
-                    </span>
-                  </button>
-                )}
-              </For>
-            </Show>
-          </div>
+          <ProblemsPanel />
         </Show>
 
         <Show when={ideStore.bottomTab() === 'output'}>
