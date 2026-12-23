@@ -3,7 +3,6 @@ import { THEMES, themeManager } from '@noven/ui-tokens';
 import { ideApi } from '../services/ideApi';
 import { editorStore } from './editorStore';
 import type {
-  ActiveThemeResponse,
   ActivityPanel,
   AgentActivityItem,
   BottomPanelTab,

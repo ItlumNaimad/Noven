@@ -6,7 +6,7 @@ import Bug from 'lucide-solid/icons/bug';
 import CircleDot from 'lucide-solid/icons/circle-dot';
 import Play from 'lucide-solid/icons/play';
 import Square from 'lucide-solid/icons/square';
-import Trash2 from 'lucide-solid/icons/trash-2';
+import X from 'lucide-solid/icons/x';
 import { editorStore } from '../stores/editorStore';
 import { ideStore } from '../stores/ideStore';
 import type { DapSessionConfig } from '../types/ide';
@@ -216,7 +216,7 @@ export const DebugPanel: Component = () => {
                   aria-label={`Remove breakpoint ${shortFileName(bp.file_path)}:${bp.line}`}
                   onClick={() => void ideStore.toggleBreakpoint(bp.file_path, bp.line)}
                 >
-                  <Trash2 size={11} />
+                  <X size={11} />
                 </button>
               </div>
             )}
