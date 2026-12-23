@@ -266,6 +266,133 @@ impl Renderer {
             AstNode::Callout { kind, title, options, content } => {
                 let callout_opts = super::options::parse_callout_options(options);
 
+                if kind == "decision" {
+                    let raw_status = callout_opts
+                        .status
+                        .as_deref()
+                        .unwrap_or("proposed")
+                        .trim()
+                        .to_ascii_lowercase();
+                    let (status_key, status_label) = match raw_status.as_str() {
+                        "accepted" | "approved" => ("accepted", "Zaakceptowano"),
+                        "rejected" | "declined" => ("rejected", "Odrzucono"),
+                        _ => ("proposed", "Zaproponowano"),
+                    };
+                    let eff_title = if !title.is_empty() {
+                        title.clone()
+                    } else if let Some(ref l) = callout_opts.label {
+                        l.clone()
+                    } else {
+                        "Decyzja (ADR)".to_string()
+                    };
+                    let owner_html = callout_opts
+                        .owner
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|o| format!("<span class=\"nvt-decision-meta\">Owner: {}</span>", html_escape(o)))
+                        .unwrap_or_default();
+                    let date_html = callout_opts
+                        .date
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|d| format!("<span class=\"nvt-decision-meta\">{}</span>", html_escape(d)))
+                        .unwrap_or_default();
+                    let id_attr = callout_opts
+                        .id
+                        .as_deref()
+                        .map(|id| format!(" id=\"{}\"", html_escape(id)))
+                        .unwrap_or_default();
+                    let body_html = content
+                        .iter()
+                        .map(|n| Self::render_with_provider(n, provider, project_id))
+                        .collect::<String>();
+
+                    return format!(
+                        "<div class=\"nvt-callout nvt-callout-decision nvt-decision-card nvt-decision-status--{status_key}\" data-decision-status=\"{status_key}\"{id_attr}>\
+                            <div class=\"nvt-callout-header nvt-decision-header\">\
+                                <div class=\"nvt-callout-header-left\">\
+                                    <span class=\"nvt-callout-icon\">{}</span>\
+                                    <span class=\"nvt-callout-title\">{}</span>\
+                                </div>\
+                                <div class=\"nvt-decision-meta-group\">\
+                                    {owner_html}\
+                                    {date_html}\
+                                    <span class=\"nvt-decision-status-pill nvt-decision-status--{status_key}\">{status_label}</span>\
+                                </div>\
+                            </div>\
+                            <div class=\"nvt-callout-body\">{body_html}</div>\
+                        </div>",
+                        Self::render_icon_svg("pin"),
+                        html_escape(&eff_title),
+                    );
+                }
+
+                if kind == "proposal" {
+                    let action_key = callout_opts
+                        .action
+                        .as_deref()
+                        .unwrap_or("create_tasks")
+                        .trim()
+                        .to_ascii_lowercase();
+                    let eff_title = if !title.is_empty() {
+                        title.clone()
+                    } else if let Some(ref l) = callout_opts.label {
+                        l.clone()
+                    } else {
+                        "Propozycja".to_string()
+                    };
+                    let owner_html = callout_opts
+                        .owner
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|o| format!("<span class=\"nvt-decision-meta\">{}</span>", html_escape(o)))
+                        .unwrap_or_default();
+                    let id_attr = callout_opts
+                        .id
+                        .as_deref()
+                        .map(|id| format!(" id=\"{}\"", html_escape(id)))
+                        .unwrap_or_default();
+                    let body_html = content
+                        .iter()
+                        .map(|n| Self::render_with_provider(n, provider, project_id))
+                        .collect::<String>();
+                    let extracted_tasks = extract_proposal_task_titles(content);
+                    let tasks_json = serde_json::to_string(&extracted_tasks).unwrap_or_else(|_| "[]".to_string());
+                    let escaped_tasks = html_escape(&tasks_json);
+                    let action_btn_html = if action_key == "create_tasks" {
+                        let count_label = if extracted_tasks.is_empty() {
+                            "Zastosuj propozycję".to_string()
+                        } else {
+                            format!("Zastosuj propozycję ({})", extracted_tasks.len())
+                        };
+                        format!(
+                            "<button type=\"button\" class=\"nvt-proposal-apply-btn\" data-nvt-action=\"apply-proposal\" data-proposal-action=\"create_tasks\" data-proposal-tasks=\"{escaped_tasks}\">{count_label}</button>"
+                        )
+                    } else {
+                        String::new()
+                    };
+
+                    return format!(
+                        "<div class=\"nvt-callout nvt-callout-proposal nvt-proposal-card\" data-proposal-action=\"{}\"{id_attr}>\
+                            <div class=\"nvt-callout-header nvt-proposal-header\">\
+                                <div class=\"nvt-callout-header-left\">\
+                                    <span class=\"nvt-callout-icon\">{}</span>\
+                                    <span class=\"nvt-callout-title\">{}</span>\
+                                    {owner_html}\
+                                </div>\
+                                {action_btn_html}\
+                            </div>\
+                            <div class=\"nvt-callout-body\">{body_html}</div>\
+                        </div>",
+                        html_escape(&action_key),
+                        Self::render_icon_svg("sparkles"),
+                        html_escape(&eff_title),
+                    );
+                }
+
                 let is_trace = kind == "trace";
                 let is_collapsible = is_trace
                     || kind == "details"
@@ -581,6 +708,47 @@ fn render_inlines_with_provider(
     project_id: Option<&str>,
 ) -> String {
     nodes.iter().map(|n| Renderer::render_with_provider(n, provider, project_id)).collect::<String>()
+}
+
+fn collect_plain_text(nodes: &[AstNode], out: &mut String) {
+    for node in nodes {
+        match node {
+            AstNode::Text(t) => out.push_str(t),
+            AstNode::InlineCode(c) => out.push_str(c),
+            AstNode::Bold(ch)
+            | AstNode::Italic(ch)
+            | AstNode::Strikethrough(ch)
+            | AstNode::Underline(ch)
+            | AstNode::SizePlus(_, ch)
+            | AstNode::SizeMinus(_, ch)
+            | AstNode::ColoredText { content: ch, .. }
+            | AstNode::TextAlign { content: ch, .. }
+            | AstNode::Paragraph(ch) => collect_plain_text(ch, out),
+            AstNode::LineBreak => out.push(' '),
+            _ => {}
+        }
+    }
+}
+
+fn extract_proposal_task_titles(nodes: &[AstNode]) -> Vec<String> {
+    let mut items = Vec::new();
+    for node in nodes {
+        match node {
+            AstNode::List(children) | AstNode::EnumList(children) => {
+                items.extend(extract_proposal_task_titles(children));
+            }
+            AstNode::ListItem(ch) | AstNode::EnumItem(_, ch) | AstNode::Checkbox { content: ch, .. } => {
+                let mut text = String::new();
+                collect_plain_text(ch, &mut text);
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    items.push(trimmed.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    items
 }
 
 pub fn html_escape(text: &str) -> String {
@@ -2593,6 +2761,35 @@ mod tests {
         assert!(html_k.contains("data-nvt-action=\"open-task\""));
         assert!(html_k.contains("data-nvt-action=\"toggle-task\""));
         assert!(html_k.find("Kanban High").unwrap() < html_k.find("Kanban Low").unwrap());
+    }
+
+    #[test]
+    fn test_decision_and_proposal_directives_render() {
+        let decision_src = "decision{status=accepted, owner=Damian, label=\"ADR-010: Single Writer\"}\nUżywamy jednego połączenia write SQLite.\ndecision{}";
+        let mut lexer = super::super::lexer::Lexer::new(decision_src);
+        let ast = super::super::parser::Parser::parse(lexer.tokenize());
+        let html = Renderer::render(&ast);
+        assert!(html.contains("nvt-decision-card"));
+        assert!(html.contains("nvt-decision-status--accepted"));
+        assert!(html.contains("Zaakceptowano"));
+        assert!(html.contains("Owner: Damian"));
+        assert!(html.contains("ADR-010: Single Writer"));
+
+        let rejected_src = "decision{status=rejected}\nPorzucony pomysł.\n}";
+        let mut lexer_r = super::super::lexer::Lexer::new(rejected_src);
+        let html_r = Renderer::render(&super::super::parser::Parser::parse(lexer_r.tokenize()));
+        assert!(html_r.contains("nvt-decision-status--rejected"));
+        assert!(html_r.contains("Odrzucono"));
+
+        let proposal_src = "proposal{action=create_tasks, label=\"Zadania ze spotkania\"}\n- Zaprojektować API\n- Dopisać testy E2E\nproposal{}";
+        let mut lexer_p = super::super::lexer::Lexer::new(proposal_src);
+        let html_p = Renderer::render(&super::super::parser::Parser::parse(lexer_p.tokenize()));
+        assert!(html_p.contains("nvt-proposal-card"));
+        assert!(html_p.contains("data-nvt-action=\"apply-proposal\""));
+        assert!(html_p.contains("data-proposal-action=\"create_tasks\""));
+        assert!(html_p.contains("Zaprojektować API"));
+        assert!(html_p.contains("Dopisać testy E2E"));
+        assert!(html_p.contains("Zastosuj propozycję (2)"));
     }
 }
 

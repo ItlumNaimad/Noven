@@ -15,6 +15,7 @@ import {
 } from 'lucide-solid';
 import { ProjectProgressCards } from './ProjectProgressCards';
 import { TodayTasksSection } from './TodayTasksSection';
+import { MorningBriefingCard } from './MorningBriefingCard';
 import { WeeklyPlannerView } from './WeeklyPlannerView';
 import { CalendarEventsView } from './CalendarEventsView';
 import { CreateEventModal } from './CreateEventModal';
@@ -32,6 +33,7 @@ import {
   shiftDateDays,
   splitDateTime,
 } from '../../utils/calendarLayout';
+import type { SuggestedFocusBlock } from '../../utils/morningBriefing';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { DailyCockpitData, CalendarEvent, DaySchedule } from '../../types/cockpit';
@@ -79,6 +81,9 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
   const [showProjectsSection, setShowProjectsSection] = createSignal<boolean>(
     readPref<boolean>('showProjectsSection', true)
   );
+  const [showBriefingCard, setShowBriefingCard] = createSignal<boolean>(
+    readPref<boolean>('showBriefingCard', true)
+  );
   const [showUpcomingWidget, setShowUpcomingWidget] = createSignal<boolean>(
     readPref<boolean>('showUpcomingWidget', true)
   );
@@ -101,6 +106,7 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
 
   createEffect(() => writePref('activeSubTab', activeSubTab()));
   createEffect(() => writePref('showProjectsSection', showProjectsSection()));
+  createEffect(() => writePref('showBriefingCard', showBriefingCard()));
   createEffect(() => writePref('showUpcomingWidget', showUpcomingWidget()));
   createEffect(() => writePref('showUrgentWidget', showUrgentWidget()));
 
@@ -303,6 +309,29 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
     } catch (e: any) {
       console.error('Failed to time-block task:', e);
       toastStore.error(`Błąd planowania bloku czasu: ${e}`);
+    }
+  };
+
+  const handleApplyFocusBlock = async (block: SuggestedFocusBlock) => {
+    try {
+      await cockpitService.scheduleTask(block.task.id, block.date);
+      await cockpitService.createCalendarEvent({
+        title: `Focus: ${block.task.title}`,
+        description: block.task.description || '',
+        event_date: `${block.date}T${block.startTime}`,
+        end_date: `${block.date}T${block.endTime}`,
+        event_type: 'event',
+        project_id: block.task.project_id || null,
+        color: block.projectColor || '#6366f1',
+        all_day: false,
+        location: '',
+      });
+      toastStore.success(
+        `Zaplanowano blok fokusu „${block.task.title}” (${block.startTime}–${block.endTime})`
+      );
+      await fetchCockpit();
+    } catch (e: any) {
+      toastStore.error(`Nie udało się zastosować bloku fokusu: ${e?.message || e}`);
     }
   };
 
@@ -510,6 +539,16 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
         <Switch>
           {/* 1. MÓJ DZIEŃ (Progresy Projektów + Zadania na Dziś + Collapsible Widżety) */}
           <Match when={activeSubTab() === 'my_day'}>
+            <MorningBriefingCard
+              tasks={allTasks()}
+              events={allEvents()}
+              projects={cockpitData()!.projects}
+              expanded={showBriefingCard()}
+              onToggleExpanded={() => setShowBriefingCard((v) => !v)}
+              onOpenTask={openInspectTask}
+              onApplyFocusBlock={handleApplyFocusBlock}
+            />
+
             {/* Top: Projects Progress & Deadlines (collapsible) */}
             <section>
               <div class="cockpit-section-header">

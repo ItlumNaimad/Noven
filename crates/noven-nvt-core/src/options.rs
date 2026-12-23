@@ -10,6 +10,10 @@ pub struct CalloutOptions {
     pub badge: Option<String>,
     pub collapsed: Option<bool>,
     pub collapsible: Option<bool>,
+    pub status: Option<String>,
+    pub owner: Option<String>,
+    pub action: Option<String>,
+    pub date: Option<String>,
 }
 
 pub fn parse_callout_options(input: &str) -> CalloutOptions {
@@ -69,6 +73,10 @@ pub fn parse_callout_options(input: &str) -> CalloutOptions {
                     opts.collapsible = Some(true);
                     opts.collapsed = Some(val.to_lowercase() == "false");
                 }
+                "status" | "state" => opts.status = Some(val),
+                "owner" | "author" | "lead" => opts.owner = Some(val),
+                "action" | "apply" => opts.action = Some(val),
+                "date" | "decided_at" => opts.date = Some(val),
                 _ => {}
             }
         } else {
@@ -109,5 +117,18 @@ mod tests {
         assert_eq!(opts.border.as_deref(), Some("#f59e0b"));
         assert_eq!(opts.color.as_deref(), Some("#92400e"));
         assert_eq!(opts.padding.as_deref(), Some("16"));
+    }
+
+    #[test]
+    fn test_parse_decision_and_proposal_options() {
+        let decision = parse_callout_options(r#"label="ADR-007", status=accepted, owner="Damian", date=2026-12-23"#);
+        assert_eq!(decision.label.as_deref(), Some("ADR-007"));
+        assert_eq!(decision.status.as_deref(), Some("accepted"));
+        assert_eq!(decision.owner.as_deref(), Some("Damian"));
+        assert_eq!(decision.date.as_deref(), Some("2026-12-23"));
+
+        let proposal = parse_callout_options(r#"action=create_tasks, label="Plan sprintu""#);
+        assert_eq!(proposal.action.as_deref(), Some("create_tasks"));
+        assert_eq!(proposal.label.as_deref(), Some("Plan sprintu"));
     }
 }

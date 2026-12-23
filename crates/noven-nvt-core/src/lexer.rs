@@ -445,10 +445,12 @@ impl<'a> Lexer<'a> {
                     continue;
                 }
 
-                // Callout boxes: note{...}, warn{...}, error{...}, tip{...}, box{...}, trace{...}, details{...}, collapse{...}
+                // Callout boxes: note{...}, warn{...}, error{...}, tip{...}, box{...}, trace{...}, details{...}, collapse{...}, decision{...}, proposal{...}
                 let callout_prefix = [
                     "@trace{", "@note{", "@warn{", "@error{", "@tip{", "@box{", "@callout{", "@details{", "@collapse{",
-                    "note{", "warn{", "error{", "tip{", "box{", "callout{", "trace{", "details{", "collapse{"
+                    "@decision{", "@proposal{",
+                    "note{", "warn{", "error{", "tip{", "box{", "callout{", "trace{", "details{", "collapse{",
+                    "decision{", "proposal{"
                 ]
                     .into_iter()
                     .find(|prefix| after_ws.starts_with(prefix));
@@ -567,7 +569,9 @@ impl<'a> Lexer<'a> {
 
                         let is_nested_callout_open = [
                             "@note{", "@warn{", "@error{", "@tip{", "@box{", "@callout{", "@trace{", "@details{", "@collapse{",
-                            "note{", "warn{", "error{", "tip{", "box{", "callout{", "trace{", "details{", "collapse{"
+                            "@decision{", "@proposal{",
+                            "note{", "warn{", "error{", "tip{", "box{", "callout{", "trace{", "details{", "collapse{",
+                            "decision{", "proposal{"
                         ]
                             .iter()
                             .any(|p| line_trimmed.starts_with(p));
@@ -585,6 +589,8 @@ impl<'a> Lexer<'a> {
                             || line_trimmed == "trace{}"
                             || line_trimmed == "details{}"
                             || line_trimmed == "collapse{}"
+                            || line_trimmed == "decision{}"
+                            || line_trimmed == "proposal{}"
                             || line_trimmed == "@note{}"
                             || line_trimmed == "@warn{}"
                             || line_trimmed == "@error{}"
@@ -593,7 +599,9 @@ impl<'a> Lexer<'a> {
                             || line_trimmed == "@callout{}"
                             || line_trimmed == "@trace{}"
                             || line_trimmed == "@details{}"
-                            || line_trimmed == "@collapse{}";
+                            || line_trimmed == "@collapse{}"
+                            || line_trimmed == "@decision{}"
+                            || line_trimmed == "@proposal{}";
 
                         if is_closing {
                             if callout_depth > 1 {
