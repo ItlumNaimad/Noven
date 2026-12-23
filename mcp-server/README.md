@@ -71,10 +71,11 @@ Opcjonalnie możesz nadpisać wykrywanie katalogu danych, portu/tokenu API lub k
 
 ---
 
-## Dostępne Narzędzia MCP (54 narzędzia)
+## Dostępne Narzędzia MCP (55 narzędzi)
 
 ### System, Schemat i Blokady Współbieżne (`AGENTS.md`)
 - `noven_get_status` — status bazy SQLite, liczba projektów/zadań/notatek/wydarzeń
+- `noven_get_active_context` — aktywny widok UI, projekt, notatka i zadanie w otwartej aplikacji Noven
 - `noven_inspect_schema` — podgląd tabel i kolumn bazy danych
 - `noven_list_locks` — lista aktywnych blokad (TTL locks) agentów AI
 - `noven_acquire_lock` — rezerwacja pliku/zakresu przez agenta AI

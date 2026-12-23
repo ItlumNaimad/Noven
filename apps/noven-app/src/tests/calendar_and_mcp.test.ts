@@ -279,6 +279,7 @@ describe('Noven MCP Server Tooling Contract', () => {
 
     const expectedTools = [
       'noven_get_status',
+      'noven_get_active_context',
       'noven_inspect_schema',
       'noven_list_locks',
       'noven_acquire_lock',

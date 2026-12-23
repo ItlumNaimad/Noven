@@ -11,3 +11,4 @@ pub mod github;
 pub mod errors;
 pub mod events;
 pub mod services;
+pub mod context;

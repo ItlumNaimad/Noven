@@ -11,6 +11,10 @@ import { getContrastTextColor } from '../utils/colorContrast';
 import { cockpitService } from '../services/cockpitService';
 import { githubStore } from '../stores/githubStore';
 import { getRelationBadgeState } from '../utils/taskFilters';
+import {
+  classifyCockpitSyncChannel,
+  toAiActivityBanner,
+} from '../services/activeContextService';
 
 describe('Confirm Store (Custom Modal Replacement)', () => {
   beforeEach(() => {
@@ -327,5 +331,32 @@ describe('Task Relations Badge State (IDEA-003)', () => {
       subtasksComplete: true,
       openBlockers: 0,
     });
+  });
+});
+
+describe('Active Context AI Activity & Selective Live-Sync Channels (IDEA-004, IDEA-007, IDEA-008)', () => {
+  it('ignores local ui echoes and theme events for AI activity indicator', () => {
+    expect(toAiActivityBanner(null)).toBeNull();
+    expect(toAiActivityBanner({ type: 'task.updated', source: 'ui' })).toBeNull();
+    expect(toAiActivityBanner({ type: 'task.updated', source: 'UI' })).toBeNull();
+    expect(toAiActivityBanner({ type: 'theme.changed', source: 'mcp' })).toBeNull();
+
+    const banner = toAiActivityBanner({
+      type: 'task.created',
+      source: 'mcp',
+      timestamp: '2026-12-23T19:00:00Z',
+    });
+    expect(banner?.sourceLabel).toBe('AI · MCP');
+    expect(banner?.actionLabel).toBe('utworzył zadanie');
+  });
+
+  it('classifies DailyCockpit sync events strictly into calendar vs tasks channels', () => {
+    expect(classifyCockpitSyncChannel('calendar-updated')).toBe('calendar');
+    expect(classifyCockpitSyncChannel('task-created')).toBe('tasks');
+    expect(classifyCockpitSyncChannel('task-updated')).toBe('tasks');
+    expect(classifyCockpitSyncChannel('task-moved')).toBe('tasks');
+    expect(classifyCockpitSyncChannel('task-deleted')).toBe('tasks');
+    expect(classifyCockpitSyncChannel('task-relations-updated')).toBe('tasks');
+    expect(classifyCockpitSyncChannel('note-updated')).toBeNull();
   });
 });

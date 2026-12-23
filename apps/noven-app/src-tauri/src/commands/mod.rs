@@ -13,6 +13,7 @@ pub mod sync_commands;
 pub mod pdf_commands;
 pub mod calendar_commands;
 pub mod github_commands;
+pub mod context_commands;
 
 use tauri::generate_handler;
 
@@ -130,5 +131,7 @@ pub fn get_handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         github_commands::get_github_project_v2_statuses,
         github_commands::get_github_conflicts,
         github_commands::resolve_github_conflict,
+        context_commands::set_active_ui_context,
+        context_commands::get_active_ui_context,
     ]
 }

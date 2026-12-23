@@ -21,6 +21,7 @@ import { CreateEventModal } from './CreateEventModal';
 import { TaskModal } from '../kanban/TaskModal';
 import { QuickTaskModal } from '../kanban/QuickTaskModal';
 import { cockpitService } from '../../services/cockpitService';
+import { classifyCockpitSyncChannel } from '../../services/activeContextService';
 import { toastStore } from '../../services/toastStore';
 import {
   formatEventTimeRange,
@@ -103,19 +104,36 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
   createEffect(() => writePref('showUpcomingWidget', showUpcomingWidget()));
   createEffect(() => writePref('showUrgentWidget', showUrgentWidget()));
 
-  const fetchCockpit = async () => {
-    setIsLoading(true);
+  const fetchCalendarChannels = async () => {
     try {
-      const [data, eventsList, weekData, tasksList] = await Promise.all([
-        cockpitService.getCockpitData(),
+      const [eventsList, weekData] = await Promise.all([
         cockpitService.listCalendarEvents(),
         cockpitService.getWeekSchedule(weekStart()),
+      ]);
+      setAllEvents(eventsList);
+      setWeekSchedule(weekData);
+    } catch (e) {
+      console.error('Failed to refresh calendar channels:', e);
+    }
+  };
+
+  const fetchTaskChannels = async () => {
+    try {
+      const [data, tasksList] = await Promise.all([
+        cockpitService.getCockpitData(),
         invoke<Task[]>('list_all_tasks').catch(() => [] as Task[]),
       ]);
       setCockpitData(data);
-      setAllEvents(eventsList);
-      setWeekSchedule(weekData);
       setAllTasks(tasksList || []);
+    } catch (e) {
+      console.error('Failed to refresh task channels:', e);
+    }
+  };
+
+  const fetchCockpit = async () => {
+    setIsLoading(true);
+    try {
+      await Promise.all([fetchTaskChannels(), fetchCalendarChannels()]);
     } catch (e: any) {
       console.error('Failed to load cockpit data:', e);
       toastStore.error('Nie udało się załadować danych Kokpitu Dnia');
@@ -142,20 +160,33 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
     fetchCockpit();
 
     let disposed = false;
-    let refreshTimer: number | undefined;
+    let taskRefreshTimer: number | undefined;
+    let calendarRefreshTimer: number | undefined;
     const unlisteners: Array<() => void> = [];
 
-    const scheduleRefresh = () => {
+    const scheduleChannelRefresh = (channel: 'tasks' | 'calendar') => {
       if (disposed) return;
-      if (refreshTimer !== undefined) {
-        window.clearTimeout(refreshTimer);
-      }
-      refreshTimer = window.setTimeout(() => {
-        refreshTimer = undefined;
-        if (!disposed) {
-          fetchCockpit();
+      if (channel === 'calendar') {
+        if (calendarRefreshTimer !== undefined) {
+          window.clearTimeout(calendarRefreshTimer);
         }
-      }, 250);
+        calendarRefreshTimer = window.setTimeout(() => {
+          calendarRefreshTimer = undefined;
+          if (!disposed) {
+            void fetchCalendarChannels();
+          }
+        }, 250);
+      } else {
+        if (taskRefreshTimer !== undefined) {
+          window.clearTimeout(taskRefreshTimer);
+        }
+        taskRefreshTimer = window.setTimeout(() => {
+          taskRefreshTimer = undefined;
+          if (!disposed) {
+            void fetchTaskChannels();
+          }
+        }, 250);
+      }
     };
 
     const syncEvents = [
@@ -163,12 +194,16 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
       'task-updated',
       'task-moved',
       'task-deleted',
+      'task-relations-updated',
       'calendar-updated',
     ] as const;
 
     for (const eventName of syncEvents) {
       listen(eventName, () => {
-        scheduleRefresh();
+        const channel = classifyCockpitSyncChannel(eventName);
+        if (channel) {
+          scheduleChannelRefresh(channel);
+        }
       })
         .then((unlisten) => {
           if (disposed) {
@@ -182,8 +217,11 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
 
     onCleanup(() => {
       disposed = true;
-      if (refreshTimer !== undefined) {
-        window.clearTimeout(refreshTimer);
+      if (taskRefreshTimer !== undefined) {
+        window.clearTimeout(taskRefreshTimer);
+      }
+      if (calendarRefreshTimer !== undefined) {
+        window.clearTimeout(calendarRefreshTimer);
       }
       for (const unlisten of unlisteners) {
         unlisten();

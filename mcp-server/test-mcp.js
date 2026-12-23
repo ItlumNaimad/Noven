@@ -133,6 +133,16 @@ const mockServer = http.createServer((req, res) => {
       res.end(JSON.stringify({ deleted: 1 }));
       return;
     }
+    if (req.method === 'GET' && req.url === '/api/context/active') {
+      res.end(JSON.stringify({
+        project_id: 'p-1',
+        active_view: 'notes',
+        active_note_id: 'n-1',
+        active_task_id: null,
+        updated_at: '2026-12-23T19:00:00Z',
+      }));
+      return;
+    }
     res.statusCode = 404;
     res.end(JSON.stringify({ error: 'Not found' }));
   });
@@ -194,7 +204,12 @@ try {
     relation_id: 'r-2',
   });
   assert.equal(relDel.deleted, 1);
-  console.log('  ✅ [PASS] Bezpośredni test noven_get_project_context, noven_batch_tasks i noven_manage_task_relations');
+
+  const activeCtx = await handleToolCall('noven_get_active_context', {});
+  assert.equal(activeCtx.project_id, 'p-1');
+  assert.equal(activeCtx.active_view, 'notes');
+  assert.equal(activeCtx.active_note_id, 'n-1');
+  console.log('  ✅ [PASS] Bezpośredni test noven_get_project_context, noven_batch_tasks, noven_manage_task_relations i noven_get_active_context');
 } catch (err) {
   console.error('  ❌ [FAIL] Bezpośredni test noven_get_project_context / noven_batch_tasks:', err);
   mockServer.close();
@@ -259,6 +274,7 @@ const tests = [
         console.log(`  ✅ [PASS] Załadowano ${tools.length} narzędzi MCP (wymagane min. 53)`);
         const sampleTools = [
           'noven_get_status',
+          'noven_get_active_context',
           'noven_get_project_context',
           'noven_create_task',
           'noven_batch_tasks',

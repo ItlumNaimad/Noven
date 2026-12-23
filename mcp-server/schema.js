@@ -10,6 +10,11 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: {} },
   },
   {
+    name: 'noven_get_active_context',
+    description: 'Pobiera aktywny kontekst UI aplikacji Noven (aktualnie otwarty projekt, widok/zakładka, notatka oraz zadanie) bez konieczności ręcznego kopiowania ID.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
     name: 'noven_inspect_schema',
     description: 'Pobiera bezpiecznie strukturę schematu tabel i kolumn bazy SQLite projektu (zastępuje blokowane zapytania PRAGMA).',
     inputSchema: { type: 'object', properties: {} },

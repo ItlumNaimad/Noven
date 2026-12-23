@@ -807,6 +807,7 @@ mod tests {
             token: token.to_string(),
             app_handle: None,
             event_bus: EventBus::new(64),
+            active_context: crate::context::ActiveContextStore::new(),
         };
         let app = create_router(state);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1032,6 +1033,7 @@ mod tests {
             token: token.to_string(),
             app_handle: None,
             event_bus,
+            active_context: crate::context::ActiveContextStore::new(),
         };
         let app = create_router(state);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1143,6 +1145,7 @@ mod tests {
             token: token.to_string(),
             app_handle: None,
             event_bus,
+            active_context: crate::context::ActiveContextStore::new(),
         };
         let app = create_router(state);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

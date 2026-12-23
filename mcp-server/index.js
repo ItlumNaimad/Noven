@@ -252,6 +252,9 @@ export async function handleToolCall(name, args = {}) {
     case 'noven_get_status':
       return await callNovenApi('/api/status');
 
+    case 'noven_get_active_context':
+      return await callNovenApi('/api/context/active');
+
     case 'noven_inspect_schema':
       return await callNovenApi('/api/system/schema');
 
