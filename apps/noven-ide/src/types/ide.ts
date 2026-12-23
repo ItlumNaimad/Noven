@@ -8,7 +8,7 @@ export type BottomPanelTab = 'terminal' | 'problems' | 'output' | 'git';
 
 export type ExplorerTab = 'files' | 'noven';
 
-export type ActivityPanel = 'explorer' | 'search' | 'git' | 'kanban';
+export type ActivityPanel = 'explorer' | 'search' | 'git' | 'debug' | 'kanban';
 
 export type IdeTabKind = 'editor' | 'kanban' | 'conflict';
 
@@ -390,3 +390,82 @@ export interface LspDiagnosticsEvent {
 }
 
 export type ProblemsSeverityFilter = 'all' | 'error' | 'warning' | 'info';
+
+// DAP Debugger (Issue #32)
+export type DapTransport =
+  | {
+      kind: 'stdio';
+      command: string;
+      args?: string[];
+      cwd?: string | null;
+    }
+  | {
+      kind: 'tcp';
+      host?: string;
+      port?: number;
+    };
+
+export interface DapSessionConfig {
+  session_id?: string | null;
+  name?: string;
+  adapter: string;
+  program?: string | null;
+  cwd?: string | null;
+  transport: DapTransport;
+}
+
+export type DapSessionStatus = 'starting' | 'running' | 'stopped' | 'terminated' | 'error';
+
+export type DapStepAction = 'continue' | 'next' | 'stepIn' | 'stepOut';
+
+export interface DapSessionInfo {
+  session_id: string;
+  name: string;
+  adapter: string;
+  transport_kind: 'stdio' | 'tcp' | string;
+  endpoint: string;
+  status: DapSessionStatus;
+  last_error?: string | null;
+  started_at: string;
+}
+
+export interface DapBreakpoint {
+  file_path: string;
+  line: number;
+  verified: boolean;
+  condition?: string | null;
+}
+
+export interface DapStackFrame {
+  id: number;
+  name: string;
+  file_path?: string | null;
+  line: number;
+  column: number;
+}
+
+export interface DapVariable {
+  name: string;
+  value: string;
+  var_type?: string | null;
+  variables_reference: number;
+}
+
+export interface DapOutputEvent {
+  session_id: string;
+  category: string;
+  output: string;
+  timestamp: string;
+}
+
+export interface DapStateSnapshot {
+  session_id?: string | null;
+  status: DapSessionStatus;
+  active_thread_id?: number | null;
+  stop_reason?: string | null;
+  active_frame?: DapStackFrame | null;
+  call_stack: DapStackFrame[];
+  variables: DapVariable[];
+  breakpoints: Record<string, DapBreakpoint[]>;
+  last_error?: string | null;
+}

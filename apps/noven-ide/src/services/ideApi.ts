@@ -3,6 +3,12 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { NvThemeV1 } from '@noven/ui-tokens';
 import type {
   ActiveThemeResponse,
+  DapBreakpoint,
+  DapOutputEvent,
+  DapSessionConfig,
+  DapSessionInfo,
+  DapStateSnapshot,
+  DapStepAction,
   FlushOutboxResult,
   IdeCliOpenEvent,
   IdeConnectionChangedEvent,
@@ -587,5 +593,85 @@ export const ideApi = {
 
   onLspStatus(handler: (payload: LspSessionInfo) => void): Promise<UnlistenFn> {
     return listenTauri<LspSessionInfo>('lsp:status', handler);
+  },
+
+  // DAP Debugger Bridge (Issue #32)
+  async dapStartSession(config: DapSessionConfig): Promise<DapSessionInfo> {
+    const fallbackId = config.session_id ?? `dap-${config.adapter}-${Date.now()}`;
+    return invokeTauri<DapSessionInfo>('dap_start_session', { config }, () => ({
+      session_id: fallbackId,
+      name: config.name ?? `${config.adapter} Debug`,
+      adapter: config.adapter,
+      transport_kind: config.transport.kind,
+      endpoint:
+        config.transport.kind === 'tcp'
+          ? `${config.transport.host ?? '127.0.0.1'}:${config.transport.port ?? 6006}`
+          : config.transport.command,
+      status: 'starting',
+      last_error: null,
+      started_at: new Date().toISOString(),
+    }));
+  },
+
+  async dapStopSession(sessionId: string): Promise<boolean> {
+    return invokeTauri<boolean>('dap_stop_session', { sessionId }, () => true);
+  },
+
+  async dapListSessions(): Promise<DapSessionInfo[]> {
+    return invokeTauri<DapSessionInfo[]>('dap_list_sessions', undefined, () => []);
+  },
+
+  async dapSetBreakpoints(filePath: string, lines: number[]): Promise<DapBreakpoint[]> {
+    return invokeTauri<DapBreakpoint[]>(
+      'dap_set_breakpoints',
+      { filePath, lines },
+      () =>
+        Array.from(new Set(lines.filter((l) => l > 0)))
+          .sort((a, b) => a - b)
+          .map((line) => ({
+            file_path: filePath,
+            line,
+            verified: true,
+            condition: null,
+          }))
+    );
+  },
+
+  async dapStepAction(sessionId: string | null, action: DapStepAction): Promise<boolean> {
+    return invokeTauri<boolean>(
+      'dap_step_action',
+      { sessionId, action },
+      () => true
+    );
+  },
+
+  async dapGetState(): Promise<DapStateSnapshot> {
+    return invokeTauri<DapStateSnapshot>('dap_get_state', undefined, () => ({
+      session_id: null,
+      status: 'terminated',
+      active_thread_id: null,
+      stop_reason: null,
+      active_frame: null,
+      call_stack: [],
+      variables: [],
+      breakpoints: {},
+      last_error: null,
+    }));
+  },
+
+  async dapGetOutputs(): Promise<DapOutputEvent[]> {
+    return invokeTauri<DapOutputEvent[]>('dap_get_outputs', undefined, () => []);
+  },
+
+  async dapApplyMockState(snapshot: DapStateSnapshot): Promise<DapStateSnapshot> {
+    return invokeTauri<DapStateSnapshot>('dap_apply_mock_state', { snapshot }, () => snapshot);
+  },
+
+  onDapState(handler: (payload: DapStateSnapshot) => void): Promise<UnlistenFn> {
+    return listenTauri<DapStateSnapshot>('dap:state', handler);
+  },
+
+  onDapOutput(handler: (payload: DapOutputEvent) => void): Promise<UnlistenFn> {
+    return listenTauri<DapOutputEvent>('dap:output', handler);
   },
 };
