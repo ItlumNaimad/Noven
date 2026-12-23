@@ -2427,3 +2427,314 @@ button {
   color: #38bdf8;
   margin-left: 2px;
 }
+
+/* DAP Debugger & Breakpoint Gutters (Issue #32) */
+.cm-noven-bp-gutters {
+  width: 16px;
+  cursor: pointer;
+}
+
+.cm-noven-bp-marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.cm-noven-bp-marker--verified {
+  color: #ef4444;
+}
+
+.cm-noven-bp-marker--unverified {
+  color: #9ca3af;
+}
+
+.cm-noven-debug-active-line {
+  background: rgba(245, 158, 11, 0.16) !important;
+  box-shadow: inset 2px 0 0 #f59e0b;
+}
+
+.debug-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.debug-status-pill {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+
+.debug-status-pill--stopped {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+}
+
+.debug-status-pill--running {
+  background: rgba(52, 211, 153, 0.2);
+  color: #34d399;
+}
+
+.debug-status-pill--error {
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+}
+
+.debug-preset-row {
+  padding: 6px 8px 4px;
+}
+
+.debug-preset-select {
+  width: 100%;
+  background: var(--bg-surface, #1b1b22);
+  color: var(--text-primary, #e4e1e6);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 11px;
+}
+
+.debug-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px 8px;
+  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+}
+
+.debug-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+  background: var(--bg-surface, #1e1e26);
+  color: var(--text-primary, #e4e1e6);
+  cursor: pointer;
+}
+
+.debug-tool-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.debug-tool-btn--stop {
+  color: #f87171;
+}
+
+.debug-stop-banner {
+  margin: 6px 8px 0;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.14);
+  color: #fcd34d;
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+
+.debug-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px;
+  gap: 4px;
+}
+
+.debug-row-jump,
+.debug-stack-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  color: var(--text-primary, #e4e1e6);
+  font-size: 12px;
+  text-align: left;
+  padding: 3px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.debug-row-jump:hover,
+.debug-stack-row:hover {
+  background: rgba(99, 102, 241, 0.12);
+}
+
+.debug-row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.debug-row-meta {
+  color: var(--text-muted, #94a3b8);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.debug-row-remove {
+  background: transparent;
+  border: none;
+  color: var(--text-muted, #94a3b8);
+  cursor: pointer;
+  padding: 2px;
+}
+
+.debug-bp-icon--verified {
+  color: #ef4444;
+  flex-shrink: 0;
+}
+
+.debug-bp-icon--unverified {
+  color: #9ca3af;
+  flex-shrink: 0;
+}
+
+.debug-var-row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 2px 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.debug-var-name {
+  color: #a5b4fc;
+}
+
+.debug-var-sep {
+  color: var(--text-muted, #94a3b8);
+}
+
+.debug-var-value {
+  color: #86efac;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.debug-output-box {
+  margin: 2px 8px 8px;
+  padding: 6px;
+  border-radius: 5px;
+  background: rgba(15, 15, 22, 0.8);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  max-height: 110px;
+  overflow-y: auto;
+}
+
+.debug-output-line--stderr {
+  color: #fca5a5;
+}
+
+/* Tier-1 Toolchain Pack Cards (Issue #33) */
+.panel-heading--split {
+  justify-content: space-between;
+}
+
+.panel-heading-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pack-row--rich {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.pack-row-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.row-tag--ready {
+  background: rgba(52, 211, 153, 0.16);
+  color: #34d399;
+}
+
+.row-tag--partial {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+
+.row-tag--missing {
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+}
+
+.pack-tool-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pack-tool-chip {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.pack-tool-chip.is-ok {
+  background: rgba(52, 211, 153, 0.14);
+  color: #6ee7b7;
+}
+
+.pack-tool-chip.is-missing {
+  background: rgba(148, 163, 184, 0.12);
+  color: #94a3b8;
+}
+
+.pack-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pack-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary, #e4e1e6);
+  cursor: pointer;
+}
+
+.pack-action-btn:hover {
+  background: rgba(99, 102, 241, 0.18);
+  border-color: rgba(99, 102, 241, 0.4);
+}
+
+.pack-feedback {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(99, 102, 241, 0.12);
+  color: #c7d2fe;
+  font-size: 11px;
+  font-family: var(--font-mono);
+}

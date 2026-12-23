@@ -8,6 +8,7 @@ import {
   onCleanup,
 } from 'solid-js';
 import Atom from 'lucide-solid/icons/atom';
+import Bug from 'lucide-solid/icons/bug';
 import ChevronDown from 'lucide-solid/icons/chevron-down';
 import ChevronRight from 'lucide-solid/icons/chevron-right';
 import Code2 from 'lucide-solid/icons/code-xml';
@@ -36,6 +37,7 @@ import X from 'lucide-solid/icons/x';
 import Zap from 'lucide-solid/icons/zap';
 import {
   NovenEditor,
+  createNovenDebugExtension,
   createNovenDiagnosticsExtension,
   createNovenTodoCodeLensExtension,
 } from '@noven/editor';
@@ -45,6 +47,7 @@ import { ideStore } from '../stores/ideStore';
 import type { LiteTab, LockEntry, WorkspaceTreeNode } from '../types/ide';
 import { ConflictDiffView } from './ConflictDiffView';
 import { ContextHudPanel } from './ContextHudPanel';
+import { DebugPanel } from './DebugPanel';
 import { KanbanTabView } from './KanbanTabView';
 import { StatusBar } from './StatusBar';
 import { TerminalPanel } from './TerminalPanel';
@@ -215,10 +218,39 @@ export const FullWorkspaceShell: Component = () => {
     }));
   });
 
-  const editorExtraExtensions = createMemo(() => [
-    codeLensExtension(),
-    createNovenDiagnosticsExtension(activeTabDiagnostics()),
-  ]);
+  const activeTabBreakpoints = createMemo(() => {
+    const tab = activeTab();
+    if (!tab || (tab.kind ?? 'editor') !== 'editor') return [];
+    return ideStore.breakpointsForPath(tab.path).map((bp) => ({
+      line: bp.line,
+      verified: bp.verified,
+      condition: bp.condition ?? undefined,
+    }));
+  });
+
+  const activeTabDebugLine = createMemo(() => {
+    const tab = activeTab();
+    if (!tab || (tab.kind ?? 'editor') !== 'editor') return null;
+    return ideStore.activeDebugLineForPath(tab.path);
+  });
+
+  const editorExtraExtensions = createMemo(() => {
+    const tab = activeTab();
+    const tabPath = tab && (tab.kind ?? 'editor') === 'editor' ? tab.path : null;
+    return [
+      codeLensExtension(),
+      createNovenDiagnosticsExtension(activeTabDiagnostics()),
+      createNovenDebugExtension({
+        initialBreakpoints: activeTabBreakpoints(),
+        initialDebugLine: activeTabDebugLine(),
+        onToggleBreakpoint: tabPath
+          ? (line) => {
+              void ideStore.toggleBreakpoint(tabPath, line);
+            }
+          : undefined,
+      }),
+    ];
+  });
 
   const findLockForPath = (path: string): LockEntry | null => {
     const norm = normalizePathKey(path);
@@ -368,6 +400,18 @@ export const FullWorkspaceShell: Component = () => {
               <Show when={ideStore.conflicts().length > 0}>
                 <span class="activity-badge">{ideStore.conflicts().length}</span>
               </Show>
+            </button>
+
+            <button
+              type="button"
+              class="activity-btn"
+              classList={{ 'is-active': ideStore.activeActivityPanel() === 'debug' }}
+              data-testid="activity-debug"
+              onClick={() => ideStore.setActiveActivityPanel('debug')}
+              title="Run & Debug (DAP)"
+              aria-label="Debugger"
+            >
+              <Bug size={18} />
             </button>
 
             <button
@@ -616,6 +660,10 @@ export const FullWorkspaceShell: Component = () => {
                 </For>
               </Show>
             </div>
+          </Show>
+
+          <Show when={ideStore.activeActivityPanel() === 'debug'}>
+            <DebugPanel />
           </Show>
 
           {/* Pinned ACTIVE ISKRA ATOMS card */}

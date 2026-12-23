@@ -6,6 +6,13 @@ import type {
   ActivityPanel,
   AgentActivityItem,
   BottomPanelTab,
+  CmakeCompileCommandsResult,
+  DapBreakpoint,
+  DapOutputEvent,
+  DapSessionConfig,
+  DapSessionInfo,
+  DapStateSnapshot,
+  DapStepAction,
   ExplorerTab,
   IdeMode,
   IdeStatusResponse,
@@ -16,10 +23,12 @@ import type {
   LspSessionInfo,
   ProjectContext,
   RecentWorkspace,
+  ScaffoldStarterResult,
   SyncConflictRecord,
   SyncStatusState,
   ThemeDescriptor,
   Tier1Pack,
+  Tier1PackStatus,
   TodoNovenItem,
   WorkspaceGitStatus,
   WorkspaceTreeNode,
@@ -113,6 +122,8 @@ const [recentWorkspaces, setRecentWorkspaces] = createSignal<RecentWorkspace[]>(
   DEFAULT_RECENT_WORKSPACES
 );
 const [tier1Packs] = createSignal<Tier1Pack[]>(DEFAULT_TIER1_PACKS);
+const [tier1PackStatuses, setTier1PackStatuses] = createSignal<Tier1PackStatus[]>([]);
+const [tier1Detecting, setTier1Detecting] = createSignal<boolean>(false);
 const [ideStatus, setIdeStatus] = createSignal<IdeStatusResponse | null>(null);
 const [projectContext, setProjectContext] = createSignal<ProjectContext | null>(null);
 
@@ -128,6 +139,23 @@ const [outputLogs, setOutputLogs] = createSignal<string[]>([]);
 // LSP sessions & diagnostics (Phase 2 foundation)
 const [lspSessions, setLspSessions] = createSignal<LspSessionInfo[]>([]);
 const [diagnosticsByFile, setDiagnosticsByFile] = createSignal<Record<string, LspDiagnostic[]>>({});
+
+// DAP Debugger state (Issue #32)
+const INITIAL_DAP_STATE: DapStateSnapshot = {
+  session_id: null,
+  status: 'terminated',
+  active_thread_id: null,
+  stop_reason: null,
+  active_frame: null,
+  call_stack: [],
+  variables: [],
+  breakpoints: {},
+  last_error: null,
+};
+const [dapSessions, setDapSessions] = createSignal<DapSessionInfo[]>([]);
+const [dapState, setDapState] = createSignal<DapStateSnapshot>({ ...INITIAL_DAP_STATE });
+const [dapOutputs, setDapOutputs] = createSignal<DapOutputEvent[]>([]);
+const MAX_DAP_OUTPUTS = 200;
 
 // Layout panels & HUD state
 const [bottomTab, setBottomTab] = createSignal<BottomPanelTab>('terminal');
@@ -254,6 +282,174 @@ async function publishMockDiagnostics(
 
 function clearDiagnostics(): void {
   setDiagnosticsByFile({});
+}
+
+function breakpointsForPath(filePath: string): DapBreakpoint[] {
+  const key = normalizeResource(filePath);
+  const all = dapState().breakpoints;
+  if (all[key]) return all[key];
+  const matchedKey = Object.keys(all).find((k) => normalizeResource(k) === key);
+  return matchedKey ? all[matchedKey] : [];
+}
+
+function activeDebugLineForPath(filePath: string): number | null {
+  const frame = dapState().active_frame;
+  if (!frame || !frame.file_path || dapState().status !== 'stopped') return null;
+  if (normalizeResource(frame.file_path) !== normalizeResource(filePath)) return null;
+  return frame.line;
+}
+
+function applyDapState(snapshot: DapStateSnapshot): void {
+  setDapState(snapshot);
+  if (snapshot.session_id) {
+    setDapSessions((prev) =>
+      prev.map((s) =>
+        s.session_id === snapshot.session_id
+          ? { ...s, status: snapshot.status, last_error: snapshot.last_error ?? null }
+          : s
+      )
+    );
+  }
+}
+
+function appendDapOutput(entry: DapOutputEvent): void {
+  setDapOutputs((prev) => [...prev, entry].slice(-MAX_DAP_OUTPUTS));
+}
+
+async function startDapSession(config: DapSessionConfig): Promise<DapSessionInfo | null> {
+  try {
+    const info = await ideApi.dapStartSession(config);
+    setDapSessions((prev) => {
+      const idx = prev.findIndex((s) => s.session_id === info.session_id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = info;
+        return next;
+      }
+      return [...prev, info];
+    });
+    setDapState((prev) => ({
+      ...prev,
+      session_id: info.session_id,
+      status: info.status,
+      last_error: null,
+    }));
+    appendOutputLog(`[DAP] Started ${info.adapter} (${info.transport_kind} ${info.endpoint})`);
+    return info;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendOutputLog(`[DAP] Start failed: ${msg}`);
+    return null;
+  }
+}
+
+async function stopDapSession(sessionId?: string | null): Promise<boolean> {
+  const target = sessionId ?? dapState().session_id;
+  if (!target) return false;
+  try {
+    const ok = await ideApi.dapStopSession(target);
+    setDapSessions((prev) => prev.filter((s) => s.session_id !== target));
+    setDapState((prev) => ({
+      ...prev,
+      status: 'terminated',
+      active_thread_id: null,
+      stop_reason: null,
+      active_frame: null,
+      call_stack: [],
+      variables: [],
+    }));
+    appendOutputLog(`[DAP] Stopped session ${target}`);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+async function dapStepAction(action: DapStepAction): Promise<boolean> {
+  try {
+    return await ideApi.dapStepAction(dapState().session_id ?? null, action);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendOutputLog(`[DAP] Step ${action} failed: ${msg}`);
+    return false;
+  }
+}
+
+async function setBreakpointsForFile(filePath: string, lines: number[]): Promise<DapBreakpoint[]> {
+  const key = normalizeResource(filePath);
+  const synced = await ideApi.dapSetBreakpoints(filePath, lines);
+  setDapState((prev) => {
+    const nextBps = { ...prev.breakpoints };
+    if (synced.length === 0) {
+      delete nextBps[key];
+    } else {
+      nextBps[key] = synced;
+    }
+    return { ...prev, breakpoints: nextBps };
+  });
+  return synced;
+}
+
+async function toggleBreakpoint(filePath: string, line: number): Promise<DapBreakpoint[]> {
+  const existing = breakpointsForPath(filePath).map((bp) => bp.line);
+  const nextLines = existing.includes(line)
+    ? existing.filter((l) => l !== line)
+    : [...existing, line].sort((a, b) => a - b);
+  return setBreakpointsForFile(filePath, nextLines);
+}
+
+async function applyMockDapState(snapshot: DapStateSnapshot): Promise<DapStateSnapshot> {
+  const result = await ideApi.dapApplyMockState(snapshot);
+  applyDapState(result);
+  return result;
+}
+
+function resetDapState(): void {
+  setDapSessions([]);
+  setDapState({ ...INITIAL_DAP_STATE, breakpoints: {} });
+  setDapOutputs([]);
+}
+
+async function detectTier1Toolchains(): Promise<Tier1PackStatus[]> {
+  setTier1Detecting(true);
+  try {
+    const statuses = await ideApi.detectTier1Toolchains();
+    if (statuses.length > 0) {
+      setTier1PackStatuses(statuses);
+    }
+    appendOutputLog(`[Toolchains] Detected ${statuses.length} Tier-1 pack(s)`);
+    return statuses;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendOutputLog(`[Toolchains] Detection failed: ${msg}`);
+    return tier1PackStatuses();
+  } finally {
+    setTier1Detecting(false);
+  }
+}
+
+async function runCmakeCompileCommands(
+  projectDir: string,
+  buildDir?: string | null,
+  generator?: string | null
+): Promise<CmakeCompileCommandsResult> {
+  const res = await ideApi.generateCmakeCompileCommands(projectDir, buildDir, generator);
+  appendOutputLog(
+    res.ok
+      ? `[CMake] Generated ${res.compile_commands_path}`
+      : `[CMake] Failed: ${res.error ?? res.command_line}`
+  );
+  return res;
+}
+
+async function scaffoldTier1Starter(
+  templateId: string,
+  targetDir: string,
+  projectName?: string | null
+): Promise<ScaffoldStarterResult> {
+  const res = await ideApi.scaffoldTier1Starter(templateId, targetDir, projectName);
+  appendOutputLog(`[Catalyst] Scaffolded ${res.template_id} at ${res.target_dir}`);
+  return res;
 }
 
 function logActivity(
@@ -945,6 +1141,12 @@ async function initIdeBridge(): Promise<void> {
           appendOutputLog(`[LSP:${session.language}] ${session.last_error}`);
         }
       }),
+      ideApi.onDapState((snapshot) => {
+        applyDapState(snapshot);
+      }),
+      ideApi.onDapOutput((entry) => {
+        appendDapOutput(entry);
+      }),
     ]);
     unlistenFns = unsubs;
   };
@@ -1017,6 +1219,11 @@ export const ideStore = {
   recentWorkspaces,
   setRecentWorkspaces,
   tier1Packs,
+  tier1PackStatuses,
+  tier1Detecting,
+  detectTier1Toolchains,
+  runCmakeCompileCommands,
+  scaffoldTier1Starter,
   ideStatus,
   projectContext,
   setProjectContext,
@@ -1041,6 +1248,22 @@ export const ideStore = {
   publishMockDiagnostics,
   applyDiagnosticsEvent,
   clearDiagnostics,
+
+  // DAP Debugger
+  dapSessions,
+  dapState,
+  dapOutputs,
+  breakpointsForPath,
+  activeDebugLineForPath,
+  applyDapState,
+  appendDapOutput,
+  startDapSession,
+  stopDapSession,
+  dapStepAction,
+  setBreakpointsForFile,
+  toggleBreakpoint,
+  applyMockDapState,
+  resetDapState,
 
   // Layout & HUD state
   bottomTab,

@@ -48,3 +48,13 @@ export {
   type EditorDiagnosticSeverity,
   type DiagnosticSeverityCounts,
 } from './diagnostics.ts';
+export {
+  createNovenDebugExtension,
+  updateEditorBreakpoints,
+  updateEditorDebugLine,
+  toggleBreakpointLine,
+  setEditorBreakpointsEffect,
+  setEditorDebugLineEffect,
+  type EditorBreakpoint,
+  type NovenDebugExtensionOptions,
+} from './debug.ts';
