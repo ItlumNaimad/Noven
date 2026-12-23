@@ -6,6 +6,7 @@ pub mod fs_git;
 pub mod lsp;
 pub mod nvt_live;
 pub mod pty;
+pub mod toolchains;
 
 pub use nvt_live::NvtPreviewResult;
 
@@ -23,6 +24,9 @@ use fs_git::{TodoNovenItem, WorkspaceGitStatus, WorkspaceTreeNode, WorkspaceWrit
 use lsp::{LspDiagnostic, LspDiagnosticsEvent, LspSessionConfig, LspSessionInfo, LspSupervisor};
 use noven_core::{locks, outbox, paths, source::Source, LockEntry, Project};
 use pty::{PtyManager, PtyOutputEvent};
+use toolchains::{
+    CmakeCompileCommandsResult, ScaffoldStarterResult, Tier1PackDefinition, Tier1PackStatus,
+};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::sync::Arc;
@@ -538,6 +542,56 @@ pub mod commands {
     ) -> DapStateSnapshot {
         dap.apply_mock_state(snapshot, Some(&app))
     }
+
+    #[tauri::command]
+    pub fn list_tier1_packs() -> Vec<Tier1PackDefinition> {
+        toolchains::tier1_pack_registry()
+    }
+
+    #[tauri::command]
+    pub async fn detect_tier1_toolchains() -> Vec<Tier1PackStatus> {
+        tokio::task::spawn_blocking(toolchains::detect_tier1_toolchains_impl)
+            .await
+            .unwrap_or_default()
+    }
+
+    #[tauri::command]
+    pub async fn generate_cmake_compile_commands(
+        project_dir: String,
+        build_dir: Option<String>,
+        generator: Option<String>,
+    ) -> CmakeCompileCommandsResult {
+        tokio::task::spawn_blocking(move || {
+            toolchains::generate_cmake_compile_commands_impl(
+                &project_dir,
+                build_dir.as_deref(),
+                generator.as_deref(),
+            )
+        })
+        .await
+        .unwrap_or_else(|e| CmakeCompileCommandsResult {
+            ok: false,
+            command_line: "cmake".to_string(),
+            args: Vec::new(),
+            compile_commands_path: String::new(),
+            stdout: String::new(),
+            stderr: String::new(),
+            error: Some(format!("Task join error: {e}")),
+        })
+    }
+
+    #[tauri::command]
+    pub fn scaffold_tier1_starter(
+        template_id: String,
+        target_dir: String,
+        project_name: Option<String>,
+    ) -> Result<ScaffoldStarterResult, String> {
+        toolchains::scaffold_tier1_starter_impl(
+            &template_id,
+            &target_dir,
+            project_name.as_deref(),
+        )
+    }
 }
 
 pub fn run() {
@@ -626,6 +680,10 @@ pub fn run() {
             commands::dap_get_state,
             commands::dap_get_outputs,
             commands::dap_apply_mock_state,
+            commands::list_tier1_packs,
+            commands::detect_tier1_toolchains,
+            commands::generate_cmake_compile_commands,
+            commands::scaffold_tier1_starter,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Noven IDE tauri application");
