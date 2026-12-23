@@ -4,6 +4,22 @@ Wszystkie istotne zmiany w projekcie **Noven** są dokumentowane tutaj według k
 
 ---
 
+## [0.9.6-beta.1] — 2026-12-23 (Sprint 2 Pre-Release — Noven IDE DAP & Tier-1 Packs, Task Relations, Active AI Context & Morning Briefing)
+
+### Dodano
+- **Noven IDE DAP Bridge & Tier-1 Language Packs (`#32`, `#33`):**
+  - Dodano most debugowania **DAP (`apps/noven-ide/src-tauri/src/dap.rs`)**, panel **Debug (`DebugPanel.tsx`)** oraz obsługę breakpointów i debugowania inline w `@noven/editor` (`debug.ts`).
+  - Rozbudowano detekcję i obsługę **Tier-1 toolchains (`toolchains.rs`)** w *Catalyst Welcome* i `FullWorkspaceShell` wraz z testami jednostkowymi.
+- **Relacje Zadań & Active AI Context (`#34`, `#35`):**
+  - Wprowadzono relacje między zadaniami w SQLite (`task_relations.rs`), API serwera, komendach Tauri oraz UI (`TaskModal`, `TaskCard`, `KanbanBoard`) wraz z narzędziem MCP `noven_manage_task_relations`.
+  - Dodano **Active Context (`context.rs`, `activeContextService.ts`)** śledzący bieżący kontekst pracy użytkownika w aplikacji oraz narzędzie MCP `noven_get_active_context` (**55 narzędzi MCP**).
+- **Poranny Briefing & Dyrektywy `.nvt` (`#36`):**
+  - Dodano kartę **Morning Briefing (`MorningBriefingCard.tsx`, `morningBriefing.ts`)** w *Kokpicie Dnia* oraz rozszerzono `noven-nvt-core` (`lexer.rs`, `options.rs`, `renderer.rs`) o nowe dyrektywy i renderowanie.
+- **Sprint 2 Autonomous Release (`#37`):**
+  - Zmergowano gałęzie Team 1 i Team 2, podbito wersję monorepo do `0.9.6` (`v0.9.6-beta.1`) i zaktualizowano opis wydania w `.github/workflows/release.yml`.
+
+---
+
 ## [0.9.5-beta.1] — 2026-12-21 (Sprint 1 Pre-Release — Noven IDE Phase 1 & LSP Foundation, MCP Batch/Context, Interactive NVT & LeSS Pipeline)
 
 ### Dodano
