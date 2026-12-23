@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { NvThemeV1 } from '@noven/ui-tokens';
 import type {
   ActiveThemeResponse,
+  CmakeCompileCommandsResult,
   DapBreakpoint,
   DapOutputEvent,
   DapSessionConfig,
@@ -27,11 +28,14 @@ import type {
   ProjectContextBridgeResult,
   ProjectSummary,
   PtyOutputEvent,
+  ScaffoldStarterResult,
   SyncConflictRecord,
   SyncStatusState,
   ThemeDescriptor,
   ThreeWayDiffLine,
   ThreeWayDiffResult,
+  Tier1PackDefinition,
+  Tier1PackStatus,
   TodoNovenItem,
   WorkspaceGitStatus,
   WorkspaceTreeNode,
@@ -673,5 +677,60 @@ export const ideApi = {
 
   onDapOutput(handler: (payload: DapOutputEvent) => void): Promise<UnlistenFn> {
     return listenTauri<DapOutputEvent>('dap:output', handler);
+  },
+
+  // Tier-1 Language Packs & Toolchains (Issue #33)
+  async listTier1Packs(): Promise<Tier1PackDefinition[]> {
+    return invokeTauri<Tier1PackDefinition[]>('list_tier1_packs', undefined, () => []);
+  },
+
+  async detectTier1Toolchains(): Promise<Tier1PackStatus[]> {
+    return invokeTauri<Tier1PackStatus[]>('detect_tier1_toolchains', undefined, () => []);
+  },
+
+  async generateCmakeCompileCommands(
+    projectDir: string,
+    buildDir?: string | null,
+    generator?: string | null
+  ): Promise<CmakeCompileCommandsResult> {
+    return invokeTauri<CmakeCompileCommandsResult>(
+      'generate_cmake_compile_commands',
+      {
+        projectDir,
+        buildDir: buildDir ?? null,
+        generator: generator ?? null,
+      },
+      () => ({
+        ok: false,
+        command_line: `cmake -S ${projectDir} -B ${buildDir ?? `${projectDir}/build`} -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`,
+        args: ['-S', projectDir, '-B', buildDir ?? `${projectDir}/build`, '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'],
+        compile_commands_path: `${buildDir ?? `${projectDir}/build`}/compile_commands.json`,
+        stdout: '',
+        stderr: '',
+        error: 'Tauri runtime unavailable',
+      })
+    );
+  },
+
+  async scaffoldTier1Starter(
+    templateId: string,
+    targetDir: string,
+    projectName?: string | null
+  ): Promise<ScaffoldStarterResult> {
+    return invokeTauri<ScaffoldStarterResult>(
+      'scaffold_tier1_starter',
+      {
+        templateId,
+        targetDir,
+        projectName: projectName ?? null,
+      },
+      () => ({
+        template_id: templateId,
+        project_name: projectName ?? templateId,
+        target_dir: targetDir,
+        nvt_doc_path: `${targetDir}/00-Starter.nvt`,
+        files_created: [`${targetDir}/00-Starter.nvt`],
+      })
+    );
   },
 };

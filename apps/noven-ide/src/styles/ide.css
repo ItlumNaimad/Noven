@@ -2642,3 +2642,99 @@ button {
 .debug-output-line--stderr {
   color: #fca5a5;
 }
+
+/* Tier-1 Toolchain Pack Cards (Issue #33) */
+.panel-heading--split {
+  justify-content: space-between;
+}
+
+.panel-heading-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pack-row--rich {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.pack-row-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.row-tag--ready {
+  background: rgba(52, 211, 153, 0.16);
+  color: #34d399;
+}
+
+.row-tag--partial {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+
+.row-tag--missing {
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+}
+
+.pack-tool-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pack-tool-chip {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.pack-tool-chip.is-ok {
+  background: rgba(52, 211, 153, 0.14);
+  color: #6ee7b7;
+}
+
+.pack-tool-chip.is-missing {
+  background: rgba(148, 163, 184, 0.12);
+  color: #94a3b8;
+}
+
+.pack-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pack-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary, #e4e1e6);
+  cursor: pointer;
+}
+
+.pack-action-btn:hover {
+  background: rgba(99, 102, 241, 0.18);
+  border-color: rgba(99, 102, 241, 0.4);
+}
+
+.pack-feedback {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(99, 102, 241, 0.12);
+  color: #c7d2fe;
+  font-size: 11px;
+  font-family: var(--font-mono);
+}

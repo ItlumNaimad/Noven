@@ -7,6 +7,7 @@ import type {
   ActivityPanel,
   AgentActivityItem,
   BottomPanelTab,
+  CmakeCompileCommandsResult,
   DapBreakpoint,
   DapOutputEvent,
   DapSessionConfig,
@@ -23,10 +24,12 @@ import type {
   LspSessionInfo,
   ProjectContext,
   RecentWorkspace,
+  ScaffoldStarterResult,
   SyncConflictRecord,
   SyncStatusState,
   ThemeDescriptor,
   Tier1Pack,
+  Tier1PackStatus,
   TodoNovenItem,
   WorkspaceGitStatus,
   WorkspaceTreeNode,
@@ -120,6 +123,8 @@ const [recentWorkspaces, setRecentWorkspaces] = createSignal<RecentWorkspace[]>(
   DEFAULT_RECENT_WORKSPACES
 );
 const [tier1Packs] = createSignal<Tier1Pack[]>(DEFAULT_TIER1_PACKS);
+const [tier1PackStatuses, setTier1PackStatuses] = createSignal<Tier1PackStatus[]>([]);
+const [tier1Detecting, setTier1Detecting] = createSignal<boolean>(false);
 const [ideStatus, setIdeStatus] = createSignal<IdeStatusResponse | null>(null);
 const [projectContext, setProjectContext] = createSignal<ProjectContext | null>(null);
 
@@ -404,6 +409,48 @@ function resetDapState(): void {
   setDapSessions([]);
   setDapState({ ...INITIAL_DAP_STATE, breakpoints: {} });
   setDapOutputs([]);
+}
+
+async function detectTier1Toolchains(): Promise<Tier1PackStatus[]> {
+  setTier1Detecting(true);
+  try {
+    const statuses = await ideApi.detectTier1Toolchains();
+    if (statuses.length > 0) {
+      setTier1PackStatuses(statuses);
+    }
+    appendOutputLog(`[Toolchains] Detected ${statuses.length} Tier-1 pack(s)`);
+    return statuses;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendOutputLog(`[Toolchains] Detection failed: ${msg}`);
+    return tier1PackStatuses();
+  } finally {
+    setTier1Detecting(false);
+  }
+}
+
+async function runCmakeCompileCommands(
+  projectDir: string,
+  buildDir?: string | null,
+  generator?: string | null
+): Promise<CmakeCompileCommandsResult> {
+  const res = await ideApi.generateCmakeCompileCommands(projectDir, buildDir, generator);
+  appendOutputLog(
+    res.ok
+      ? `[CMake] Generated ${res.compile_commands_path}`
+      : `[CMake] Failed: ${res.error ?? res.command_line}`
+  );
+  return res;
+}
+
+async function scaffoldTier1Starter(
+  templateId: string,
+  targetDir: string,
+  projectName?: string | null
+): Promise<ScaffoldStarterResult> {
+  const res = await ideApi.scaffoldTier1Starter(templateId, targetDir, projectName);
+  appendOutputLog(`[Catalyst] Scaffolded ${res.template_id} at ${res.target_dir}`);
+  return res;
 }
 
 function logActivity(
@@ -1173,6 +1220,11 @@ export const ideStore = {
   recentWorkspaces,
   setRecentWorkspaces,
   tier1Packs,
+  tier1PackStatuses,
+  tier1Detecting,
+  detectTier1Toolchains,
+  runCmakeCompileCommands,
+  scaffoldTier1Starter,
   ideStatus,
   projectContext,
   setProjectContext,

@@ -469,3 +469,53 @@ export interface DapStateSnapshot {
   breakpoints: Record<string, DapBreakpoint[]>;
   last_error?: string | null;
 }
+
+// Tier-1 Language Packs & Toolchains (Issue #33)
+export interface Tier1PackDefinition {
+  id: string;
+  name: string;
+  display_name: string;
+  languages: string[];
+  file_extensions: string[];
+  lsp_transport: string;
+  dap_transport: string;
+  required_tools: string[];
+  optional_tools: string[];
+  starter_template_id: string;
+  starter_nvt_doc: string;
+}
+
+export interface ToolchainProbeResult {
+  tool: string;
+  installed: boolean;
+  path?: string | null;
+  version?: string | null;
+}
+
+export type Tier1PackReadiness = 'ready' | 'partial' | 'missing';
+
+export interface Tier1PackStatus {
+  pack: Tier1PackDefinition;
+  readiness: Tier1PackReadiness;
+  detected_count: number;
+  total_tools: number;
+  tools: ToolchainProbeResult[];
+}
+
+export interface CmakeCompileCommandsResult {
+  ok: boolean;
+  command_line: string;
+  args: string[];
+  compile_commands_path: string;
+  stdout: string;
+  stderr: string;
+  error?: string | null;
+}
+
+export interface ScaffoldStarterResult {
+  template_id: string;
+  project_name: string;
+  target_dir: string;
+  nvt_doc_path: string;
+  files_created: string[];
+}
