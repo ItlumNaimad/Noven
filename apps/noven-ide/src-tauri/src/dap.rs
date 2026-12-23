@@ -1347,7 +1347,7 @@ mod tests {
         // Clearing breakpoints removes map entry
         let empty = bridge.set_breakpoints("C:/Proj/Main.cs", vec![], None);
         assert!(empty.is_empty());
-        assert!(bridge.get_state().breakpoints.get(&key).is_none());
+        assert!(!bridge.get_state().breakpoints.contains_key(&key));
     }
 
     #[tokio::test]
