@@ -91,7 +91,7 @@ export interface RelationBadgeState {
 }
 
 export function getRelationBadgeState(
-  summary?: { subtasks_done: number; subtasks_total: number; open_blockers: number } | null
+  summary?: { task_id?: string; subtasks_done: number; subtasks_total: number; open_blockers: number; total_blockers?: number } | null
 ): RelationBadgeState {
   if (!summary) {
     return { subtaskLabel: null, subtasksComplete: false, openBlockers: 0 };
