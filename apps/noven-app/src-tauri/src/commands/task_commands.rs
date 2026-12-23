@@ -230,6 +230,7 @@ pub fn add_task_relation(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn remove_task_relation(
     db: State<'_, Database>,
     event_bus: State<'_, EventBus>,
