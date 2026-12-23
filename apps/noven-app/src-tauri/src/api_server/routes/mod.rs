@@ -67,6 +67,7 @@ pub struct AppState {
     pub token: String,
     pub app_handle: Option<tauri::AppHandle>,
     pub event_bus: EventBus,
+    pub active_context: crate::context::ActiveContextStore,
 }
 
 impl AppState {
@@ -86,6 +87,7 @@ pub fn create_router(state: AppState) -> Router {
         // Status & Schema
         .route("/api/status", get(get_status))
         .route("/api/system/schema", get(inspect_schema))
+        .route("/api/context/active", get(get_active_context))
         // Projects & Kanban Board
         .merge(projects::router())
         // Tasks
@@ -146,6 +148,10 @@ async fn get_status(
     })))
 }
 
+async fn get_active_context(State(state): State<AppState>) -> impl IntoResponse {
+    Json(state.active_context.get())
+}
+
 async fn inspect_schema(
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, crate::api_server::error::ApiError> {
@@ -191,5 +197,45 @@ mod tests {
             resolve_request_source(&headers, Some("freebuff")),
             Source::Freebuff
         );
+    }
+
+    #[tokio::test]
+    async fn test_get_active_context_rest_endpoint() {
+        let token = "ctx_active_tok";
+        let active_context = crate::context::ActiveContextStore::new();
+        active_context.set(
+            Some("proj-active".to_string()),
+            Some("kanban".to_string()),
+            Some("note-1".to_string()),
+            Some("task-2".to_string()),
+        );
+        let state = AppState {
+            db: Database::new_in_memory().unwrap(),
+            token: token.to_string(),
+            app_handle: None,
+            event_bus: EventBus::new(16),
+            active_context,
+        };
+        let app = create_router(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let resp: serde_json::Value = reqwest::Client::new()
+            .get(format!("http://127.0.0.1:{port}/api/context/active"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(resp["project_id"], "proj-active");
+        assert_eq!(resp["active_view"], "kanban");
+        assert_eq!(resp["active_note_id"], "note-1");
+        assert_eq!(resp["active_task_id"], "task-2");
+        assert!(resp["updated_at"].is_string());
     }
 }

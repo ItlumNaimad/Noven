@@ -8,6 +8,7 @@ use tower_http::cors::CorsLayer;
 pub async fn start_api_server(
     db: Database,
     event_bus: crate::events::EventBus,
+    active_context: crate::context::ActiveContextStore,
     app_handle: Option<tauri::AppHandle>,
 ) -> Result<u16, Box<dyn std::error::Error + Send + Sync>> {
     let token = auth::get_or_create_api_token();
@@ -56,6 +57,7 @@ pub async fn start_api_server(
         token,
         app_handle,
         event_bus,
+        active_context,
     };
 
     let app = routes::create_router(state).layer(cors);

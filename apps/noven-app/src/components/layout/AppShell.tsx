@@ -1,4 +1,4 @@
-import { type Component, createSignal, onMount, onCleanup, Switch, Match, Show, For } from 'solid-js';
+import { type Component, createSignal, createEffect, onMount, onCleanup, Switch, Match, Show, For } from 'solid-js';
 import { Sidebar } from './Sidebar';
 import { HomeScreen } from './HomeScreen';
 import { DailyCockpit } from '../cockpit/DailyCockpit';
@@ -28,6 +28,12 @@ import { ToastContainer } from '../common/ToastContainer';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { themeManager } from '../../services/themeManager';
 import { toastStore } from '../../services/toastStore';
+import {
+  reportActiveUiContext,
+  toAiActivityBanner,
+  type AiActivityBanner,
+  type NovenEventEnvelope,
+} from '../../services/activeContextService';
 import { matchesShortcut } from '../../stores/shortcutStore';
 import { isPomodoroRunning, startPomodoro, pausePomodoro } from '../../stores/timerStore';
 import { invoke } from '@tauri-apps/api/core';
@@ -67,6 +73,8 @@ export const AppShell: Component = () => {
   const [, setInspectedTaskColumns] = createSignal<KanbanColumn[]>([]);
   const [taskRefreshTick, setTaskRefreshTick] = createSignal(0);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = createSignal(false);
+  const [aiActivity, setAiActivity] = createSignal<AiActivityBanner | null>(null);
+  let aiActivityTimer: number | undefined;
   const [kanbanSettings, setKanbanSettings] = createSignal<{
     card_size: 'compact' | 'normal' | 'detailed';
     show_description: boolean;
@@ -397,11 +405,28 @@ export const AppShell: Component = () => {
       }
     });
 
+    const novenEventPromise = listen<NovenEventEnvelope>('noven-event', (event) => {
+      const banner = toAiActivityBanner(event.payload);
+      if (!banner) return;
+      setAiActivity(banner);
+      if (aiActivityTimer !== undefined) {
+        window.clearTimeout(aiActivityTimer);
+      }
+      aiActivityTimer = window.setTimeout(() => {
+        aiActivityTimer = undefined;
+        setAiActivity(null);
+      }, 4500);
+    });
+
     onCleanup(() => {
       window.removeEventListener('keydown', handleGlobalKeyDown);
       window.removeEventListener('settings-updated', handleSettingsUpdated);
+      if (aiActivityTimer !== undefined) {
+        window.clearTimeout(aiActivityTimer);
+      }
       vaultPromise.then((u) => u()).catch(() => {});
       themePromise.then((u) => u()).catch(() => {});
+      novenEventPromise.then((u) => u()).catch(() => {});
     });
   });
 
@@ -410,6 +435,19 @@ export const AppShell: Component = () => {
   };
 
   const activeProject = () => projects().find((p) => p.id === activeProjectId());
+
+  createEffect(() => {
+    const pid = activeProjectId();
+    const view = pid ? activeTab() : isGlobalNovus() ? 'novus' : activeMainView();
+    const noteId = pid && activeTab() === 'notes' ? selectedNoteId() : null;
+    const taskId = inspectedTask()?.id ?? null;
+    reportActiveUiContext({
+      project_id: pid,
+      active_view: view,
+      active_note_id: noteId,
+      active_task_id: taskId,
+    });
+  });
 
   return (
     <Switch
@@ -552,6 +590,7 @@ export const AppShell: Component = () => {
             </div>
             <StatusBar
               activeProjectName={activeProject()?.name}
+              aiActivity={aiActivity()}
               onNavigateToSprints={() => setActiveTab('sprints')}
             />
           </>

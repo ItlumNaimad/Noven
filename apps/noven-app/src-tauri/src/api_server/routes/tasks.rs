@@ -21,6 +21,16 @@ pub fn router() -> Router<AppState> {
         .route("/api/projects/:pid/tasks/:tid/move", post(move_task))
         .route("/api/projects/:pid/tasks/:tid/schedule", post(schedule_task_handler))
         .route("/api/projects/:pid/tasks/:tid/complete", post(complete_task_handler))
+        .route(
+            "/api/projects/:pid/tasks/:tid/relations",
+            get(list_task_relations_handler)
+                .post(add_task_relation_handler)
+                .delete(delete_task_relation_handler),
+        )
+        .route(
+            "/api/projects/:pid/tasks/:tid/relations/:rid",
+            axum::routing::delete(delete_task_relation_by_id_handler),
+        )
 }
 
 #[derive(Deserialize)]
@@ -684,6 +694,104 @@ async fn batch_tasks(
     })))
 }
 
+#[derive(Deserialize)]
+pub struct AddTaskRelationPayload {
+    pub related_task_id: String,
+    pub relation_type: String,
+    pub source: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct DeleteTaskRelationQuery {
+    pub related_task_id: Option<String>,
+    pub relation_type: Option<String>,
+    pub relation_id: Option<String>,
+    pub id: Option<String>,
+    pub source: Option<String>,
+}
+
+async fn list_task_relations_handler(
+    State(state): State<AppState>,
+    Path((pid, tid)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    let resp = crate::db::task_relations::list_task_relations(&state.db, &tid, Some(&pid))?;
+    Ok(Json(resp))
+}
+
+async fn add_task_relation_handler(
+    State(state): State<AppState>,
+    Path((pid, tid)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(payload): Json<AddTaskRelationPayload>,
+) -> Result<impl IntoResponse, ApiError> {
+    let source = resolve_request_source(&headers, payload.source.as_deref());
+    let (item, proj_id) = crate::db::task_relations::add_task_relation(
+        &state.db,
+        &tid,
+        &payload.related_task_id,
+        &payload.relation_type,
+        Some(&pid),
+    )?;
+    state.event_bus.publish(
+        crate::events::DomainEvent::TaskRelationsUpdated {
+            task_id: item.task_id.clone(),
+            project_id: proj_id,
+        },
+        source,
+    );
+    Ok((StatusCode::CREATED, Json(item)))
+}
+
+async fn delete_task_relation_handler(
+    State(state): State<AppState>,
+    Path((pid, tid)): Path<(String, String)>,
+    headers: HeaderMap,
+    Query(query): Query<DeleteTaskRelationQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let source = resolve_request_source(&headers, query.source.as_deref());
+    let rid = query.relation_id.as_deref().or(query.id.as_deref());
+    let (deleted, real_task_id, proj_id) = crate::db::task_relations::remove_task_relation(
+        &state.db,
+        &tid,
+        query.related_task_id.as_deref(),
+        query.relation_type.as_deref(),
+        rid,
+        Some(&pid),
+    )?;
+    state.event_bus.publish(
+        crate::events::DomainEvent::TaskRelationsUpdated {
+            task_id: real_task_id,
+            project_id: proj_id,
+        },
+        source,
+    );
+    Ok(Json(serde_json::json!({ "deleted": deleted })))
+}
+
+async fn delete_task_relation_by_id_handler(
+    State(state): State<AppState>,
+    Path((pid, tid, rid)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    let source = resolve_request_source(&headers, None);
+    let (deleted, real_task_id, proj_id) = crate::db::task_relations::remove_task_relation(
+        &state.db,
+        &tid,
+        None,
+        None,
+        Some(&rid),
+        Some(&pid),
+    )?;
+    state.event_bus.publish(
+        crate::events::DomainEvent::TaskRelationsUpdated {
+            task_id: real_task_id,
+            project_id: proj_id,
+        },
+        source,
+    );
+    Ok(Json(serde_json::json!({ "deleted": deleted })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -699,6 +807,7 @@ mod tests {
             token: token.to_string(),
             app_handle: None,
             event_bus: EventBus::new(64),
+            active_context: crate::context::ActiveContextStore::new(),
         };
         let app = create_router(state);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -924,6 +1033,7 @@ mod tests {
             token: token.to_string(),
             app_handle: None,
             event_bus,
+            active_context: crate::context::ActiveContextStore::new(),
         };
         let app = create_router(state);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1022,5 +1132,119 @@ mod tests {
         assert!(seen_events.contains(&"task.created".to_string()));
         assert!(seen_events.contains(&"task.updated".to_string()));
         assert!(seen_events.contains(&"task.moved".to_string()));
+    }
+
+    #[tokio::test]
+    async fn test_task_relations_rest_crud_cycle_and_events() {
+        let token = "rel_tasks_tok";
+        let db = Database::new_in_memory().unwrap();
+        let event_bus = EventBus::new(64);
+        let mut rx = event_bus.subscribe();
+        let state = AppState {
+            db,
+            token: token.to_string(),
+            app_handle: None,
+            event_bus,
+            active_context: crate::context::ActiveContextStore::new(),
+        };
+        let app = create_router(state);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let base = format!("http://127.0.0.1:{port}");
+        let client = reqwest::Client::new();
+
+        let proj: serde_json::Value = client
+            .post(format!("{base}/api/projects"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "name": "Rel Proj" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let pid = proj["id"].as_str().unwrap().to_string();
+
+        let t1: serde_json::Value = client
+            .post(format!("{base}/api/projects/{pid}/tasks"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "title": "Parent" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let t2: serde_json::Value = client
+            .post(format!("{base}/api/projects/{pid}/tasks"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "title": "Child" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let id1 = t1["id"].as_str().unwrap();
+        let id2 = t2["id"].as_str().unwrap();
+
+        let add_res = client
+            .post(format!("{base}/api/projects/{pid}/tasks/{id1}/relations"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({
+                "related_task_id": id2,
+                "relation_type": "subtask"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_res.status(), StatusCode::CREATED);
+        let added: serde_json::Value = add_res.json().await.unwrap();
+        let rel_id = added["id"].as_str().unwrap().to_string();
+
+        // Cycle rejected
+        let cycle_res = client
+            .post(format!("{base}/api/projects/{pid}/tasks/{id2}/relations"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({
+                "related_task_id": id1,
+                "relation_type": "subtask"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(cycle_res.status(), StatusCode::BAD_REQUEST);
+
+        // List
+        let listed: serde_json::Value = client
+            .get(format!("{base}/api/projects/{pid}/tasks/{id1}/relations"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(listed["summary"]["subtasks_total"], 1);
+        assert_eq!(listed["summary"]["subtasks_done"], 0);
+
+        // Delete
+        let del_res = client
+            .delete(format!("{base}/api/projects/{pid}/tasks/{id1}/relations/{rel_id}"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del_res.status(), StatusCode::OK);
+
+        let mut seen = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            seen.push(ev.event_type);
+        }
+        assert!(seen.contains(&"task.relations_updated".to_string()));
     }
 }

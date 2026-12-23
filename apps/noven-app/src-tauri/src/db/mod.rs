@@ -4,6 +4,7 @@ pub mod migrations;
 pub mod projects;
 pub mod columns;
 pub mod tasks;
+pub mod task_relations;
 pub mod sprints;
 pub mod notes;
 pub mod stats;

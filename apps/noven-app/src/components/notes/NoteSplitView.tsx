@@ -1767,6 +1767,75 @@ export const NoteSplitView: Component<NoteSplitViewProps> = (props) => {
       return;
     }
 
+    // 2a-bis. Interaktywne bloki proposal{} (data-nvt-action="apply-proposal")
+    const applyProposalBtn = target.closest('[data-nvt-action="apply-proposal"]') as HTMLButtonElement | null;
+    if (applyProposalBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (applyProposalBtn.disabled) return;
+      if (!props.projectId) {
+        toastStore.warning('Otwórz notatkę w ramach projektu, aby utworzyć zadania z propozycji');
+        return;
+      }
+      const action = applyProposalBtn.getAttribute('data-proposal-action') || 'create_tasks';
+      if (action !== 'create_tasks') {
+        toastStore.info(`Akcja propozycji „${action}” nie jest jeszcze obsługiwana`);
+        return;
+      }
+      let titles: string[] = [];
+      const rawJson = applyProposalBtn.getAttribute('data-proposal-tasks');
+      if (rawJson) {
+        try {
+          const parsed = JSON.parse(rawJson);
+          if (Array.isArray(parsed)) {
+            titles = parsed.map((t) => String(t).trim()).filter(Boolean);
+          }
+        } catch {
+          titles = [];
+        }
+      }
+      if (titles.length === 0) {
+        const card = applyProposalBtn.closest('.nvt-proposal-card');
+        if (card) {
+          titles = Array.from(card.querySelectorAll('li, .nvt-checkbox-label'))
+            .map((el) => (el.textContent || '').trim())
+            .filter(Boolean);
+        }
+      }
+      if (titles.length === 0) {
+        toastStore.warning('Brak pozycji listy do utworzenia jako zadania w tej propozycji');
+        return;
+      }
+      const startCol = projectColumns().find((c) => c.is_start) || projectColumns()[0];
+      if (!startCol) {
+        toastStore.error('Brak kolumn Kanban w projekcie');
+        return;
+      }
+      applyProposalBtn.disabled = true;
+      try {
+        await invoke('create_tasks_batch', {
+          projectId: props.projectId,
+          columnId: startCol.id,
+          tasks: titles.map((title) => ({
+            title,
+            description: `Utworzono z bloku proposal{} w notatce ${props.noteId || ''}`.trim(),
+            priority: 'medium',
+          })),
+          source: 'nvt_editor',
+        });
+        applyProposalBtn.textContent = `Dodano (${titles.length})`;
+        applyProposalBtn.classList.add('is-applied');
+        await fetchProjectTasks();
+        setNvtRefreshNonce((n) => n + 1);
+        toastStore.success(`Utworzono ${titles.length} zadań z propozycji NVT`);
+      } catch (err: any) {
+        applyProposalBtn.disabled = false;
+        console.error('Failed to apply NVT proposal:', err);
+        toastStore.error(`Nie udało się utworzyć zadań z propozycji: ${err?.message || err}`);
+      }
+      return;
+    }
+
     // 2a. Akcje interaktywne w live widgetach task_list{} / kanban{} (data-nvt-action)
     const toggleBtn = target.closest('[data-nvt-action="toggle-task"]') as HTMLElement | null;
     if (toggleBtn) {

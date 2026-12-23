@@ -172,6 +172,8 @@ impl Parser {
                                     "box" => "Box".to_string(),
                                     "trace" => "Wielo-spektralny ślad myślenia (AST Trace)".to_string(),
                                     "details" | "collapse" => "Szczegóły".to_string(),
+                                    "decision" => "Decyzja (ADR)".to_string(),
+                                    "proposal" => "Propozycja".to_string(),
                                     _ => "Informacja".to_string(),
                                 }
                             };

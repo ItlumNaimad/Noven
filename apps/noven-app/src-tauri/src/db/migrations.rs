@@ -538,6 +538,31 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         )?;
     }
 
+    if current_version < 15 {
+        apply_migration(
+            conn,
+            15,
+            "
+            -- Relacje strukturalne zadań: podzadania i blokery (IDEA-003)
+            CREATE TABLE IF NOT EXISTS task_relations (
+                id TEXT PRIMARY KEY,
+                task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                related_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                relation_type TEXT NOT NULL CHECK(relation_type IN ('subtask', 'blocked_by')),
+                created_at TEXT NOT NULL,
+                CHECK(task_id != related_task_id)
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_task_relations_unique
+                ON task_relations(task_id, related_task_id, relation_type);
+            CREATE INDEX IF NOT EXISTS idx_task_relations_task
+                ON task_relations(task_id);
+            CREATE INDEX IF NOT EXISTS idx_task_relations_related
+                ON task_relations(related_task_id);
+            "
+        )?;
+    }
+
     Ok(())
 }
 
@@ -558,7 +583,7 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(version, 14);
+        assert_eq!(version, 15);
     }
 
     #[test]
@@ -607,7 +632,7 @@ mod tests {
         run_migrations(&mut conn).unwrap();
 
         // Próba migracji z błędem w SQL
-        let res = apply_migration(&mut conn, 14,
+        let res = apply_migration(&mut conn, 16,
             "
             CREATE TABLE test_partial (id TEXT PRIMARY KEY);
             THIS_IS_INVALID_SQL_THAT_FAILS;
@@ -615,7 +640,7 @@ mod tests {
         );
         assert!(res.is_err());
 
-        // Wersja 14 nie powinna zostać zarejestrowana (stan bazy pozostaje na v13)
+        // Wersja 16 nie powinna zostać zarejestrowana (stan bazy pozostaje na v15)
         let version: i32 = conn
             .query_row(
                 "SELECT COALESCE(MAX(version), 0) FROM schema_version",
@@ -623,7 +648,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 14);
+        assert_eq!(version, 15);
 
         // Tabela test_partial nie powinna istnieć w bazie (wycofana przez rollback transakcji)
         let table_exists: bool = conn

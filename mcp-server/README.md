@@ -71,10 +71,11 @@ Opcjonalnie możesz nadpisać wykrywanie katalogu danych, portu/tokenu API lub k
 
 ---
 
-## Dostępne Narzędzia MCP (53 narzędzia)
+## Dostępne Narzędzia MCP (55 narzędzi)
 
 ### System, Schemat i Blokady Współbieżne (`AGENTS.md`)
 - `noven_get_status` — status bazy SQLite, liczba projektów/zadań/notatek/wydarzeń
+- `noven_get_active_context` — aktywny widok UI, projekt, notatka i zadanie w otwartej aplikacji Noven
 - `noven_inspect_schema` — podgląd tabel i kolumn bazy danych
 - `noven_list_locks` — lista aktywnych blokad (TTL locks) agentów AI
 - `noven_acquire_lock` — rezerwacja pliku/zakresu przez agenta AI
@@ -86,7 +87,7 @@ Opcjonalnie możesz nadpisać wykrywanie katalogu danych, portu/tokenu API lub k
 
 ### Zadania (Tasks), Kanban i Planowanie Czasowe
 - `noven_list_tasks`, `noven_get_task`, `noven_get_kanban_board`
-- `noven_create_task`, `noven_update_task`, `noven_move_task`, `noven_schedule_task`, `noven_complete_task`, `noven_delete_task`, `noven_batch_tasks`
+- `noven_create_task`, `noven_update_task`, `noven_move_task`, `noven_schedule_task`, `noven_complete_task`, `noven_delete_task`, `noven_batch_tasks`, `noven_manage_task_relations`
 
 ### Kokpit Dnia, Kalendarz i Plan Tygodniowy
 - `noven_get_cockpit` — dzienny raport fokusowy i zadania do wykonania

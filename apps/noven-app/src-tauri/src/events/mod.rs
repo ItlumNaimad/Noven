@@ -26,6 +26,8 @@ pub enum DomainEvent {
     TaskMoved(TaskMovedPayload),
     #[serde(rename = "task.deleted")]
     TaskDeleted { id: String, project_id: String },
+    #[serde(rename = "task.relations_updated")]
+    TaskRelationsUpdated { task_id: String, project_id: String },
     #[serde(rename = "note.created")]
     NoteCreated(Note),
     #[serde(rename = "note.updated")]
@@ -77,6 +79,7 @@ impl DomainEvent {
             DomainEvent::TaskUpdated(_) => "task.updated",
             DomainEvent::TaskMoved(_) => "task.moved",
             DomainEvent::TaskDeleted { .. } => "task.deleted",
+            DomainEvent::TaskRelationsUpdated { .. } => "task.relations_updated",
             DomainEvent::NoteCreated(_) => "note.created",
             DomainEvent::NoteUpdated(_) => "note.updated",
             DomainEvent::NoteDeleted { .. } => "note.deleted",
@@ -105,6 +108,12 @@ impl DomainEvent {
             }
             DomainEvent::TaskDeleted { id, project_id } => {
                 serde_json::json!({ "id": id, "project_id": project_id })
+            }
+            DomainEvent::TaskRelationsUpdated {
+                task_id,
+                project_id,
+            } => {
+                serde_json::json!({ "task_id": task_id, "project_id": project_id })
             }
             DomainEvent::NoteCreated(n) | DomainEvent::NoteUpdated(n) => {
                 serde_json::to_value(n).unwrap_or(serde_json::Value::Null)
@@ -211,6 +220,9 @@ impl EventBus {
                     "task.deleted" => {
                         let _ = handle.emit("task-deleted", &payload);
                         let _ = handle.emit("task-updated", &payload);
+                    }
+                    "task.relations_updated" => {
+                        let _ = handle.emit("task-relations-updated", &payload);
                     }
                     "calendar.created"
                     | "calendar.updated"

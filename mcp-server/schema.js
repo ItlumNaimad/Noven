@@ -10,6 +10,11 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: {} },
   },
   {
+    name: 'noven_get_active_context',
+    description: 'Pobiera aktywny kontekst UI aplikacji Noven (aktualnie otwarty projekt, widok/zakładka, notatka oraz zadanie) bez konieczności ręcznego kopiowania ID.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
     name: 'noven_inspect_schema',
     description: 'Pobiera bezpiecznie strukturę schematu tabel i kolumn bazy SQLite projektu (zastępuje blokowane zapytania PRAGMA).',
     inputSchema: { type: 'object', properties: {} },
@@ -240,6 +245,36 @@ export const TOOLS = [
         scheduled_date: { type: 'string', description: 'RRRR-MM-DD lub "" aby wyczyścić' },
         sprint_id: { type: 'string', description: 'ID sprintu lub "none"' },
         column_id: { type: 'string', description: 'Nowe ID kolumny Kanbanu' },
+      },
+      required: ['project_id', 'task_id'],
+    },
+  },
+  {
+    name: 'noven_manage_task_relations',
+    description: 'Zarządza strukturalnymi relacjami zadania (podzadania subtask oraz blokery blocked_by): list, add, remove z walidacją cykli i self-reference.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'ID projektu' },
+        task_id: { type: 'string', description: 'UUID lub short_id zadania nadrzędnego / blokowanego' },
+        action: {
+          type: 'string',
+          enum: ['list', 'add', 'remove'],
+          description: 'Operacja do wykonania (domyślnie list)',
+        },
+        related_task_id: {
+          type: 'string',
+          description: 'UUID lub short_id powiązanego zadania (wymagane dla add, opcjonalne dla remove jeśli podano relation_id)',
+        },
+        relation_type: {
+          type: 'string',
+          enum: ['subtask', 'blocked_by'],
+          description: 'Typ relacji: subtask (podzadanie) lub blocked_by (bloker)',
+        },
+        relation_id: {
+          type: 'string',
+          description: 'Opcjonalne ID relacji do usunięcia (dla action=remove)',
+        },
       },
       required: ['project_id', 'task_id'],
     },

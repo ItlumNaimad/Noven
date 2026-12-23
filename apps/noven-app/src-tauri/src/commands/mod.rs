@@ -13,6 +13,7 @@ pub mod sync_commands;
 pub mod pdf_commands;
 pub mod calendar_commands;
 pub mod github_commands;
+pub mod context_commands;
 
 use tauri::generate_handler;
 
@@ -48,6 +49,10 @@ pub fn get_handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         task_commands::move_task,
         task_commands::log_task_work,
         task_commands::quick_complete_task,
+        task_commands::list_task_relations,
+        task_commands::list_project_relation_summaries,
+        task_commands::add_task_relation,
+        task_commands::remove_task_relation,
         team_commands::list_team_members,
         team_commands::create_team_member,
         team_commands::update_team_member,
@@ -126,5 +131,7 @@ pub fn get_handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         github_commands::get_github_project_v2_statuses,
         github_commands::get_github_conflicts,
         github_commands::resolve_github_conflict,
+        context_commands::set_active_ui_context,
+        context_commands::get_active_ui_context,
     ]
 }

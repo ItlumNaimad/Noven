@@ -2,7 +2,7 @@ import { type Component, createSignal, createEffect, onMount, onCleanup, For } f
 import { confirmAction } from '../../stores/confirmStore';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Task, KanbanColumn } from '../../types/kanban';
+import type { Task, KanbanColumn, TaskRelationsSummary } from '../../types/kanban';
 import { KanbanColumnView } from './KanbanColumn';
 import { KanbanHeader } from './KanbanHeader';
 import { TaskModal } from './TaskModal';
@@ -26,6 +26,7 @@ export const KanbanBoard: Component<{
 }> = (props) => {
   const [columns, setColumns] = createSignal<KanbanColumn[]>([]);
   const [tasks, setTasks] = createSignal<Task[]>([]);
+  const [relationSummaries, setRelationSummaries] = createSignal<Record<string, TaskRelationsSummary>>({});
   const [editingTask, setEditingTask] = createSignal<Task | null>(null);
   const [searchQuery, setSearchQuery] = createSignal<string>('');
   const [selectedPriority, setSelectedPriority] = createSignal<string>('all');
@@ -37,6 +38,21 @@ export const KanbanBoard: Component<{
   const [isGitHubModalOpen, setIsGitHubModalOpen] = createSignal(false);
   const [isConflictModalOpen, setIsConflictModalOpen] = createSignal(false);
 
+  const fetchRelationSummaries = async () => {
+    try {
+      const summaries = await invoke<TaskRelationsSummary[]>('list_project_relation_summaries', {
+        projectId: props.projectId,
+      });
+      const map: Record<string, TaskRelationsSummary> = {};
+      for (const s of summaries || []) {
+        map[s.task_id] = s;
+      }
+      setRelationSummaries(map);
+    } catch {
+      // Non-fatal: keep existing summaries on transient error
+    }
+  };
+
   const fetchData = async () => {
     try {
       const cols: KanbanColumn[] = await invoke('list_columns', { projectId: props.projectId });
@@ -44,6 +60,7 @@ export const KanbanBoard: Component<{
       
       setColumns(cols);
       setTasks(t);
+      void fetchRelationSummaries();
       githubStore.registerSyncCallback(fetchData);
       githubStore.loadForProject(props.projectId);
     } catch (e: any) {
@@ -69,6 +86,7 @@ export const KanbanBoard: Component<{
     let unlistenMoved: (() => void) | undefined;
     let unlistenUpdated: (() => void) | undefined;
     let unlistenDeleted: (() => void) | undefined;
+    let unlistenRelations: (() => void) | undefined;
 
     try {
       unlistenCreated = await listen('task-created', (event: any) => {
@@ -94,6 +112,7 @@ export const KanbanBoard: Component<{
               return [...prev, movedTask];
             }
           });
+          void fetchRelationSummaries();
         }
       });
 
@@ -109,6 +128,7 @@ export const KanbanBoard: Component<{
             }
             return prev;
           });
+          void fetchRelationSummaries();
         }
       });
 
@@ -116,6 +136,14 @@ export const KanbanBoard: Component<{
         const deletedId: string | undefined = typeof event.payload === 'string' ? event.payload : event.payload?.id;
         if (deletedId) {
           setTasks((prev) => prev.filter((t) => t.id !== deletedId));
+          void fetchRelationSummaries();
+        }
+      });
+
+      unlistenRelations = await listen('task-relations-updated', (event: any) => {
+        const payload: any = event.payload;
+        if (!payload?.project_id || payload.project_id === props.projectId) {
+          void fetchRelationSummaries();
         }
       });
     } catch (err) {
@@ -127,6 +155,7 @@ export const KanbanBoard: Component<{
       unlistenMoved?.();
       unlistenUpdated?.();
       unlistenDeleted?.();
+      unlistenRelations?.();
     });
   });
 
@@ -257,6 +286,7 @@ export const KanbanBoard: Component<{
               tasks={filteredTasks().filter(t => t.column_id === column.id)}
               cardSize={props.cardSize}
               showDescription={props.showDescription}
+              relationSummaries={relationSummaries()}
               onDragStart={handleDragStart}
               onDrop={(droppedId) => handleDrop(column.id, droppedId)}
               onRequestAddTask={() => openCreateTaskModal(column.id)}

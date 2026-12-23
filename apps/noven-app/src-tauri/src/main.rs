@@ -1,6 +1,7 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use app_lib::context::ActiveContextStore;
 use app_lib::db::connection::Database;
 use app_lib::events::EventBus;
 use tauri::Manager;
@@ -24,9 +25,11 @@ fn main() {
         Database::new_in_memory().expect("Failed to initialize in-memory database")
     });
     let event_bus = EventBus::new(200);
+    let active_context = ActiveContextStore::new();
 
     let api_db = db.clone();
     let api_bus = event_bus.clone();
+    let api_ctx = active_context.clone();
     let watcher_db = db.clone();
 
     tauri::Builder::default()
@@ -37,7 +40,7 @@ fn main() {
 
             // Uruchomienie lokalnego serwera API (REST + WebSocket) dla CLI i agentów AI (AGENTS.md)
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = app_lib::api_server::start_api_server(api_db, server_bus, Some(handle)).await {
+                if let Err(e) = app_lib::api_server::start_api_server(api_db, server_bus, api_ctx, Some(handle)).await {
                     eprintln!("Błąd uruchamiania serwera API: {}", e);
                 }
             });
@@ -62,6 +65,7 @@ fn main() {
         })
         .manage(db)
         .manage(event_bus)
+        .manage(active_context)
         .plugin(tauri_plugin_log::Builder::new().build())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())

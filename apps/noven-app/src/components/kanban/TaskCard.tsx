@@ -1,11 +1,11 @@
 import { type Component, createSignal, For, Show, onMount, onCleanup } from 'solid-js';
-import { AlertCircle, Clock, Trash2, Copy, Calendar, Check, Bot, Sparkles, FileText } from 'lucide-solid';
-import type { Task, Priority } from '../../types/kanban';
+import { AlertCircle, Clock, Trash2, Copy, Calendar, Check, Bot, Sparkles, FileText, Lock, GitBranch } from 'lucide-solid';
+import type { Task, Priority, TaskRelationsSummary } from '../../types/kanban';
 import { toastStore } from '../../services/toastStore';
 import { getTeamMember, getInitials } from '../../stores/teamStore';
 import { startDraggingTask, endDraggingTask } from '../../stores/kanbanDragStore';
 import { GitHubBadge } from '../github/GitHubBadge';
-import { getChecklistProgress } from '../../utils/taskFilters';
+import { getChecklistProgress, getRelationBadgeState } from '../../utils/taskFilters';
 
 export interface SourceBadgeMeta {
   label: string;
@@ -74,6 +74,7 @@ interface TaskCardProps {
   task: Task;
   cardSize?: 'compact' | 'normal' | 'detailed';
   showDescription?: boolean;
+  relationSummary?: TaskRelationsSummary | null;
   onDragStart: () => void;
   onClick: () => void;
   onDropOnCard?: (e: DragEvent) => void;
@@ -95,6 +96,7 @@ export const TaskCard: Component<TaskCardProps> = (props) => {
   const member = () => getTeamMember(props.task.assignee_id);
   const sourceMeta = () => getSourceBadgeMeta(props.task.source);
   const checklist = () => getChecklistProgress(props.task.description);
+  const relationBadge = () => getRelationBadgeState(props.relationSummary);
 
   const isOverdue = () => {
     if (!props.task.due_date || props.task.completed_at) return false;
@@ -311,10 +313,31 @@ export const TaskCard: Component<TaskCardProps> = (props) => {
         </Show>
 
         <div class="task-card-footer">
-          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
+          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-wrap': 'wrap' }}>
             <span class={`priority-badge priority-${props.task.priority}`}>
               {props.task.priority}
             </span>
+            <Show when={relationBadge().subtaskLabel}>
+              {(label) => (
+                <span
+                  class="task-relation-badge"
+                  classList={{ 'is-complete': relationBadge().subtasksComplete }}
+                  title={`Podzadania ukończone: ${label()}`}
+                >
+                  <GitBranch size={10} />
+                  <span>{label()}</span>
+                </span>
+              )}
+            </Show>
+            <Show when={relationBadge().openBlockers > 0}>
+              <span
+                class="task-relation-badge is-blocked"
+                title={`Zadanie zablokowane (${relationBadge().openBlockers} otwarte blokery)`}
+              >
+                <Lock size={10} />
+                <span>{relationBadge().openBlockers}</span>
+              </span>
+            </Show>
             <Show when={props.task.estimated_hours}>
               <span style={{ 'font-size': '10px', color: 'var(--text-muted)', display: 'inline-flex', 'align-items': 'center', gap: '2px' }}>
                 <Clock size={10} />

@@ -15,12 +15,14 @@ import {
 } from 'lucide-solid';
 import { ProjectProgressCards } from './ProjectProgressCards';
 import { TodayTasksSection } from './TodayTasksSection';
+import { MorningBriefingCard } from './MorningBriefingCard';
 import { WeeklyPlannerView } from './WeeklyPlannerView';
 import { CalendarEventsView } from './CalendarEventsView';
 import { CreateEventModal } from './CreateEventModal';
 import { TaskModal } from '../kanban/TaskModal';
 import { QuickTaskModal } from '../kanban/QuickTaskModal';
 import { cockpitService } from '../../services/cockpitService';
+import { classifyCockpitSyncChannel } from '../../services/activeContextService';
 import { toastStore } from '../../services/toastStore';
 import {
   formatEventTimeRange,
@@ -31,6 +33,7 @@ import {
   shiftDateDays,
   splitDateTime,
 } from '../../utils/calendarLayout';
+import type { SuggestedFocusBlock } from '../../utils/morningBriefing';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { DailyCockpitData, CalendarEvent, DaySchedule } from '../../types/cockpit';
@@ -78,6 +81,9 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
   const [showProjectsSection, setShowProjectsSection] = createSignal<boolean>(
     readPref<boolean>('showProjectsSection', true)
   );
+  const [showBriefingCard, setShowBriefingCard] = createSignal<boolean>(
+    readPref<boolean>('showBriefingCard', true)
+  );
   const [showUpcomingWidget, setShowUpcomingWidget] = createSignal<boolean>(
     readPref<boolean>('showUpcomingWidget', true)
   );
@@ -100,22 +106,40 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
 
   createEffect(() => writePref('activeSubTab', activeSubTab()));
   createEffect(() => writePref('showProjectsSection', showProjectsSection()));
+  createEffect(() => writePref('showBriefingCard', showBriefingCard()));
   createEffect(() => writePref('showUpcomingWidget', showUpcomingWidget()));
   createEffect(() => writePref('showUrgentWidget', showUrgentWidget()));
+
+  const fetchCalendarChannels = async () => {
+    try {
+      const [eventsList, weekData] = await Promise.all([
+        cockpitService.listCalendarEvents(),
+        cockpitService.getWeekSchedule(weekStart()),
+      ]);
+      setAllEvents(eventsList);
+      setWeekSchedule(weekData);
+    } catch (e) {
+      console.error('Failed to refresh calendar channels:', e);
+    }
+  };
+
+  const fetchTaskChannels = async () => {
+    try {
+      const [data, tasksList] = await Promise.all([
+        cockpitService.getCockpitData(),
+        invoke<Task[]>('list_all_tasks').catch(() => [] as Task[]),
+      ]);
+      setCockpitData(data);
+      setAllTasks(tasksList || []);
+    } catch (e) {
+      console.error('Failed to refresh task channels:', e);
+    }
+  };
 
   const fetchCockpit = async () => {
     setIsLoading(true);
     try {
-      const [data, eventsList, weekData, tasksList] = await Promise.all([
-        cockpitService.getCockpitData(),
-        cockpitService.listCalendarEvents(),
-        cockpitService.getWeekSchedule(weekStart()),
-        invoke<Task[]>('list_all_tasks').catch(() => [] as Task[]),
-      ]);
-      setCockpitData(data);
-      setAllEvents(eventsList);
-      setWeekSchedule(weekData);
-      setAllTasks(tasksList || []);
+      await Promise.all([fetchTaskChannels(), fetchCalendarChannels()]);
     } catch (e: any) {
       console.error('Failed to load cockpit data:', e);
       toastStore.error('Nie udało się załadować danych Kokpitu Dnia');
@@ -142,20 +166,33 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
     fetchCockpit();
 
     let disposed = false;
-    let refreshTimer: number | undefined;
+    let taskRefreshTimer: number | undefined;
+    let calendarRefreshTimer: number | undefined;
     const unlisteners: Array<() => void> = [];
 
-    const scheduleRefresh = () => {
+    const scheduleChannelRefresh = (channel: 'tasks' | 'calendar') => {
       if (disposed) return;
-      if (refreshTimer !== undefined) {
-        window.clearTimeout(refreshTimer);
-      }
-      refreshTimer = window.setTimeout(() => {
-        refreshTimer = undefined;
-        if (!disposed) {
-          fetchCockpit();
+      if (channel === 'calendar') {
+        if (calendarRefreshTimer !== undefined) {
+          window.clearTimeout(calendarRefreshTimer);
         }
-      }, 250);
+        calendarRefreshTimer = window.setTimeout(() => {
+          calendarRefreshTimer = undefined;
+          if (!disposed) {
+            void fetchCalendarChannels();
+          }
+        }, 250);
+      } else {
+        if (taskRefreshTimer !== undefined) {
+          window.clearTimeout(taskRefreshTimer);
+        }
+        taskRefreshTimer = window.setTimeout(() => {
+          taskRefreshTimer = undefined;
+          if (!disposed) {
+            void fetchTaskChannels();
+          }
+        }, 250);
+      }
     };
 
     const syncEvents = [
@@ -163,12 +200,16 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
       'task-updated',
       'task-moved',
       'task-deleted',
+      'task-relations-updated',
       'calendar-updated',
     ] as const;
 
     for (const eventName of syncEvents) {
       listen(eventName, () => {
-        scheduleRefresh();
+        const channel = classifyCockpitSyncChannel(eventName);
+        if (channel) {
+          scheduleChannelRefresh(channel);
+        }
       })
         .then((unlisten) => {
           if (disposed) {
@@ -182,8 +223,11 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
 
     onCleanup(() => {
       disposed = true;
-      if (refreshTimer !== undefined) {
-        window.clearTimeout(refreshTimer);
+      if (taskRefreshTimer !== undefined) {
+        window.clearTimeout(taskRefreshTimer);
+      }
+      if (calendarRefreshTimer !== undefined) {
+        window.clearTimeout(calendarRefreshTimer);
       }
       for (const unlisten of unlisteners) {
         unlisten();
@@ -265,6 +309,29 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
     } catch (e: any) {
       console.error('Failed to time-block task:', e);
       toastStore.error(`Błąd planowania bloku czasu: ${e}`);
+    }
+  };
+
+  const handleApplyFocusBlock = async (block: SuggestedFocusBlock) => {
+    try {
+      await cockpitService.scheduleTask(block.task.id, block.date);
+      await cockpitService.createCalendarEvent({
+        title: `Focus: ${block.task.title}`,
+        description: block.task.description || '',
+        event_date: `${block.date}T${block.startTime}`,
+        end_date: `${block.date}T${block.endTime}`,
+        event_type: 'event',
+        project_id: block.task.project_id || null,
+        color: block.projectColor || '#6366f1',
+        all_day: false,
+        location: '',
+      });
+      toastStore.success(
+        `Zaplanowano blok fokusu „${block.task.title}” (${block.startTime}–${block.endTime})`
+      );
+      await fetchCockpit();
+    } catch (e: any) {
+      toastStore.error(`Nie udało się zastosować bloku fokusu: ${e?.message || e}`);
     }
   };
 
@@ -472,6 +539,16 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
         <Switch>
           {/* 1. MÓJ DZIEŃ (Progresy Projektów + Zadania na Dziś + Collapsible Widżety) */}
           <Match when={activeSubTab() === 'my_day'}>
+            <MorningBriefingCard
+              tasks={allTasks()}
+              events={allEvents()}
+              projects={cockpitData()!.projects}
+              expanded={showBriefingCard()}
+              onToggleExpanded={() => setShowBriefingCard((v) => !v)}
+              onOpenTask={openInspectTask}
+              onApplyFocusBlock={handleApplyFocusBlock}
+            />
+
             {/* Top: Projects Progress & Deadlines (collapsible) */}
             <section>
               <div class="cockpit-section-header">

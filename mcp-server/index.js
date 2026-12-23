@@ -252,6 +252,9 @@ export async function handleToolCall(name, args = {}) {
     case 'noven_get_status':
       return await callNovenApi('/api/status');
 
+    case 'noven_get_active_context':
+      return await callNovenApi('/api/context/active');
+
     case 'noven_inspect_schema':
       return await callNovenApi('/api/system/schema');
 
@@ -463,6 +466,44 @@ export async function handleToolCall(name, args = {}) {
           }),
         }
       );
+
+    case 'noven_manage_task_relations': {
+      const action = String(args.action || 'list').trim().toLowerCase();
+      const basePath = `/api/projects/${encodeURIComponent(args.project_id)}/tasks/${encodeURIComponent(args.task_id)}/relations`;
+      if (action === 'list') {
+        return await callNovenApi(basePath);
+      }
+      if (action === 'add') {
+        return await callNovenApi(basePath, {
+          method: 'POST',
+          body: JSON.stringify({
+            related_task_id: args.related_task_id,
+            relation_type: args.relation_type,
+            source: 'mcp',
+          }),
+        });
+      }
+      if (action === 'remove') {
+        if (args.relation_id) {
+          return await callNovenApi(
+            `${basePath}/${encodeURIComponent(args.relation_id)}`,
+            { method: 'DELETE' }
+          );
+        }
+        return await callNovenApi(
+          `${basePath}${buildQuery({
+            related_task_id: args.related_task_id,
+            relation_type: args.relation_type,
+            source: 'mcp',
+          })}`,
+          { method: 'DELETE' }
+        );
+      }
+      return {
+        error: true,
+        message: `Nieprawidłowa akcja '${action}' (dozwolone: list, add, remove)`,
+      };
+    }
 
     // --- CALENDAR EVENTS & COCKPIT ---
     case 'noven_get_cockpit':
