@@ -1,7 +1,7 @@
 import { type Component, createSignal, createMemo, onMount, onCleanup, For, Show } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
-import { Bot, Sparkles, FileText, ExternalLink, Copy, Eye, Pencil, Check, X } from 'lucide-solid';
-import type { Task, Priority } from '../../types/kanban';
+import { Bot, Sparkles, FileText, ExternalLink, Copy, Eye, Pencil, Check, X, GitBranch, Lock, Plus, Trash2 } from 'lucide-solid';
+import type { Task, Priority, TaskRelationItem, TaskRelationsResponse, TaskRelationType } from '../../types/kanban';
 import { toastStore } from '../../services/toastStore';
 import { teamMembers, loadTeamMembers } from '../../stores/teamStore';
 import { sprints, loadSprints } from '../../stores/sprintStore';
@@ -95,6 +95,72 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
   const [descMode, setDescMode] = createSignal<'preview' | 'edit'>(
     (props.task.description || '').trim().length > 0 ? 'preview' : 'edit'
   );
+  const [relations, setRelations] = createSignal<TaskRelationsResponse | null>(null);
+  const [projectTasks, setProjectTasks] = createSignal<Task[]>([]);
+  const [newRelType, setNewRelType] = createSignal<TaskRelationType>('subtask');
+  const [newRelTargetId, setNewRelTargetId] = createSignal<string>('');
+  const [isUpdatingRelation, setIsUpdatingRelation] = createSignal(false);
+
+  const loadRelationsData = async () => {
+    try {
+      const [relResp, tasksList] = await Promise.all([
+        invoke<TaskRelationsResponse>('list_task_relations', {
+          taskId: props.task.id,
+          projectId: props.task.project_id,
+        }),
+        props.task.project_id
+          ? invoke<Task[]>('list_tasks', { projectId: props.task.project_id }).catch(() => [] as Task[])
+          : Promise.resolve([] as Task[]),
+      ]);
+      setRelations(relResp);
+      setProjectTasks((tasksList || []).filter((t) => t.id !== props.task.id));
+    } catch {
+      // ignore on standalone mock contexts
+    }
+  };
+
+  const handleAddRelation = async () => {
+    const targetId = newRelTargetId().trim();
+    if (!targetId || isUpdatingRelation()) return;
+    setIsUpdatingRelation(true);
+    try {
+      await invoke('add_task_relation', {
+        taskId: props.task.id,
+        relatedTaskId: targetId,
+        relationType: newRelType(),
+        projectId: props.task.project_id,
+        source: 'ui',
+      });
+      setNewRelTargetId('');
+      await loadRelationsData();
+      toastStore.success(newRelType() === 'subtask' ? 'Dodano podzadanie' : 'Dodano bloker');
+    } catch (err: any) {
+      toastStore.error(`Nie udało się dodać relacji: ${err?.message || err}`);
+    } finally {
+      setIsUpdatingRelation(false);
+    }
+  };
+
+  const handleRemoveRelation = async (item: TaskRelationItem) => {
+    if (isUpdatingRelation()) return;
+    setIsUpdatingRelation(true);
+    try {
+      await invoke('remove_task_relation', {
+        taskId: props.task.id,
+        relatedTaskId: item.related_task_id,
+        relationType: item.relation_type,
+        relationId: item.id,
+        projectId: props.task.project_id,
+        source: 'ui',
+      });
+      await loadRelationsData();
+      toastStore.success('Usunięto powiązanie');
+    } catch (err: any) {
+      toastStore.error(`Błąd usuwania relacji: ${err?.message || err}`);
+    } finally {
+      setIsUpdatingRelation(false);
+    }
+  };
 
   const sourceMeta = () => getSourceBadgeMeta(props.task.source);
   const parsedLines = createMemo(() => parseDescriptionLines(description()));
@@ -146,6 +212,7 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
     if (props.task.project_id) {
       loadSprints(props.task.project_id);
     }
+    void loadRelationsData();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -524,6 +591,121 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
                 }}
               />
             </div>
+          </div>
+
+          <div class="task-relations-section">
+            <div class="task-relations-header">
+              <span class="task-relations-title">
+                <GitBranch size={13} />
+                Podzadania i blokery
+              </span>
+              <Show when={relations()?.summary}>
+                {(sum) => (
+                  <div class="task-relations-summary">
+                    <span class="task-relation-badge">
+                      <GitBranch size={10} />
+                      <span>{sum().subtasks_done}/{sum().subtasks_total}</span>
+                    </span>
+                    <Show when={sum().open_blockers > 0}>
+                      <span class="task-relation-badge is-blocked">
+                        <Lock size={10} />
+                        <span>{sum().open_blockers} blokerów</span>
+                      </span>
+                    </Show>
+                  </div>
+                )}
+              </Show>
+            </div>
+
+            <div class="task-relations-add-row">
+              <select
+                class="form-control"
+                style="max-width: 145px; font-size: 12px; padding: 5px 8px;"
+                value={newRelType()}
+                onChange={(e) => setNewRelType(e.currentTarget.value as TaskRelationType)}
+              >
+                <option value="subtask">Podzadanie</option>
+                <option value="blocked_by">Zablokowane przez</option>
+              </select>
+              <select
+                class="form-control"
+                style="flex: 1; font-size: 12px; padding: 5px 8px;"
+                value={newRelTargetId()}
+                onChange={(e) => setNewRelTargetId(e.currentTarget.value)}
+              >
+                <option value="">-- Wybierz zadanie z projektu --</option>
+                <For each={projectTasks()}>
+                  {(t) => (
+                    <option value={t.id}>
+                      #{t.short_id || t.id.slice(0, 4)} {t.title}
+                    </option>
+                  )}
+                </For>
+              </select>
+              <button
+                type="button"
+                class="btn btn-secondary"
+                style="padding: 5px 10px; font-size: 12px; display: inline-flex; align-items: center; gap: 4px;"
+                onClick={handleAddRelation}
+                disabled={!newRelTargetId() || isUpdatingRelation()}
+              >
+                <Plus size={12} />
+                <span>Dodaj</span>
+              </button>
+            </div>
+
+            <Show when={(relations()?.subtasks?.length ?? 0) > 0}>
+              <div class="task-relations-group">
+                <div class="task-relations-group-label">Podzadania</div>
+                <For each={relations()!.subtasks}>
+                  {(rel) => (
+                    <div class="task-relation-row" classList={{ 'is-done': rel.related_is_done }}>
+                      <span class="task-relation-row-id">#{rel.related_short_id || rel.related_task_id.slice(0, 4)}</span>
+                      <span class="task-relation-row-title">{rel.related_title}</span>
+                      <Show when={rel.related_is_done}>
+                        <Check size={12} color="var(--success)" />
+                      </Show>
+                      <button
+                        type="button"
+                        class="task-relation-remove-btn"
+                        title="Usuń podzadanie"
+                        onClick={() => handleRemoveRelation(rel)}
+                        disabled={isUpdatingRelation()}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
+
+            <Show when={(relations()?.blockers?.length ?? 0) > 0}>
+              <div class="task-relations-group">
+                <div class="task-relations-group-label">Blokery (zablokowane przez)</div>
+                <For each={relations()!.blockers}>
+                  {(rel) => (
+                    <div class="task-relation-row" classList={{ 'is-done': rel.related_is_done, 'is-blocker': !rel.related_is_done }}>
+                      <Lock size={11} color={rel.related_is_done ? 'var(--success)' : 'var(--error)'} />
+                      <span class="task-relation-row-id">#{rel.related_short_id || rel.related_task_id.slice(0, 4)}</span>
+                      <span class="task-relation-row-title">{rel.related_title}</span>
+                      <Show when={rel.related_is_done}>
+                        <Check size={12} color="var(--success)" />
+                      </Show>
+                      <button
+                        type="button"
+                        class="task-relation-remove-btn"
+                        title="Usuń bloker"
+                        onClick={() => handleRemoveRelation(rel)}
+                        disabled={isUpdatingRelation()}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
           </div>
         </div>
         

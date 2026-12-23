@@ -114,6 +114,25 @@ const mockServer = http.createServer((req, res) => {
       }));
       return;
     }
+    if (req.method === 'GET' && req.url === '/api/projects/p-1/tasks/t-1/relations') {
+      res.end(JSON.stringify({
+        task_id: 't-1',
+        subtasks: [{ id: 'r-1', related_task_id: 't-2', relation_type: 'subtask' }],
+        blockers: [],
+        blocks: [],
+        summary: { task_id: 't-1', subtasks_done: 0, subtasks_total: 1, open_blockers: 0, total_blockers: 0 },
+      }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/api/projects/p-1/tasks/t-1/relations') {
+      res.statusCode = 201;
+      res.end(JSON.stringify({ id: 'r-2', task_id: 't-1', related_task_id: 't-3', relation_type: 'blocked_by' }));
+      return;
+    }
+    if (req.method === 'DELETE' && req.url === '/api/projects/p-1/tasks/t-1/relations/r-2') {
+      res.end(JSON.stringify({ deleted: 1 }));
+      return;
+    }
     res.statusCode = 404;
     res.end(JSON.stringify({ error: 'Not found' }));
   });
@@ -153,7 +172,29 @@ try {
   const batchReq = mockRequests.find((r) => r.url === '/api/projects/p-1/tasks/batch');
   assert.equal(batchReq?.body?.source, 'mcp');
   assert.equal(batchReq?.body?.operations?.length, 2);
-  console.log('  ✅ [PASS] Bezpośredni test noven_get_project_context (compact snapshot) i noven_batch_tasks (source=mcp)');
+
+  const relList = await handleToolCall('noven_manage_task_relations', {
+    project_id: 'p-1',
+    task_id: 't-1',
+    action: 'list',
+  });
+  assert.equal(relList.summary?.subtasks_total, 1);
+  const relAdd = await handleToolCall('noven_manage_task_relations', {
+    project_id: 'p-1',
+    task_id: 't-1',
+    action: 'add',
+    related_task_id: 't-3',
+    relation_type: 'blocked_by',
+  });
+  assert.equal(relAdd.id, 'r-2');
+  const relDel = await handleToolCall('noven_manage_task_relations', {
+    project_id: 'p-1',
+    task_id: 't-1',
+    action: 'remove',
+    relation_id: 'r-2',
+  });
+  assert.equal(relDel.deleted, 1);
+  console.log('  ✅ [PASS] Bezpośredni test noven_get_project_context, noven_batch_tasks i noven_manage_task_relations');
 } catch (err) {
   console.error('  ❌ [FAIL] Bezpośredni test noven_get_project_context / noven_batch_tasks:', err);
   mockServer.close();
@@ -221,6 +262,7 @@ const tests = [
           'noven_get_project_context',
           'noven_create_task',
           'noven_batch_tasks',
+          'noven_manage_task_relations',
           'noven_list_tasks',
           'noven_schedule_task',
           'noven_complete_task',

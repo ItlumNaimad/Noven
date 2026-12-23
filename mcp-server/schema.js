@@ -245,6 +245,36 @@ export const TOOLS = [
     },
   },
   {
+    name: 'noven_manage_task_relations',
+    description: 'Zarządza strukturalnymi relacjami zadania (podzadania subtask oraz blokery blocked_by): list, add, remove z walidacją cykli i self-reference.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'ID projektu' },
+        task_id: { type: 'string', description: 'UUID lub short_id zadania nadrzędnego / blokowanego' },
+        action: {
+          type: 'string',
+          enum: ['list', 'add', 'remove'],
+          description: 'Operacja do wykonania (domyślnie list)',
+        },
+        related_task_id: {
+          type: 'string',
+          description: 'UUID lub short_id powiązanego zadania (wymagane dla add, opcjonalne dla remove jeśli podano relation_id)',
+        },
+        relation_type: {
+          type: 'string',
+          enum: ['subtask', 'blocked_by'],
+          description: 'Typ relacji: subtask (podzadanie) lub blocked_by (bloker)',
+        },
+        relation_id: {
+          type: 'string',
+          description: 'Opcjonalne ID relacji do usunięcia (dla action=remove)',
+        },
+      },
+      required: ['project_id', 'task_id'],
+    },
+  },
+  {
     name: 'noven_move_task',
     description: 'Przenosi zadanie do innej kolumny Kanbanu (obsługuje target_column_id / new_column_id lub target_column_name np. "Done").',
     inputSchema: {

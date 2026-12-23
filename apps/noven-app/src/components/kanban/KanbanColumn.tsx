@@ -1,6 +1,6 @@
 import { type Component, createSignal, For, Show } from 'solid-js';
 import { Inbox } from 'lucide-solid';
-import type { KanbanColumn, Task } from '../../types/kanban';
+import type { KanbanColumn, Task, TaskRelationsSummary } from '../../types/kanban';
 import { TaskCard } from './TaskCard';
 import { draggedTaskId } from '../../stores/kanbanDragStore';
 
@@ -9,6 +9,7 @@ interface KanbanColumnProps {
   tasks: Task[];
   cardSize?: 'compact' | 'normal' | 'detailed';
   showDescription?: boolean;
+  relationSummaries?: Record<string, TaskRelationsSummary>;
   onDragStart: (taskId: string) => void;
   onDrop: (droppedTaskId?: string) => void;
   onRequestAddTask: () => void;
@@ -112,6 +113,7 @@ export const KanbanColumnView: Component<KanbanColumnProps> = (props) => {
                 task={task} 
                 cardSize={props.cardSize}
                 showDescription={props.showDescription}
+                relationSummary={props.relationSummaries?.[task.id] ?? null}
                 onDragStart={() => props.onDragStart(task.id)} 
                 onClick={() => props.onTaskClick(task)}
                 onDropOnCard={handleDrop}

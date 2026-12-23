@@ -83,3 +83,23 @@ export function matchesSourceFilter(source: string | null | undefined, filter: T
       return true;
   }
 }
+
+export interface RelationBadgeState {
+  subtaskLabel: string | null;
+  subtasksComplete: boolean;
+  openBlockers: number;
+}
+
+export function getRelationBadgeState(
+  summary?: { subtasks_done: number; subtasks_total: number; open_blockers: number } | null
+): RelationBadgeState {
+  if (!summary) {
+    return { subtaskLabel: null, subtasksComplete: false, openBlockers: 0 };
+  }
+  const hasSubtasks = summary.subtasks_total > 0;
+  return {
+    subtaskLabel: hasSubtasks ? `${summary.subtasks_done}/${summary.subtasks_total}` : null,
+    subtasksComplete: hasSubtasks && summary.subtasks_done >= summary.subtasks_total,
+    openBlockers: summary.open_blockers,
+  };
+}

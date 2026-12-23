@@ -294,6 +294,7 @@ describe('Noven MCP Server Tooling Contract', () => {
       'noven_get_kanban_board',
       'noven_create_task',
       'noven_update_task',
+      'noven_manage_task_relations',
       'noven_move_task',
       'noven_schedule_task',
       'noven_complete_task',

@@ -45,6 +45,38 @@ export interface Task {
   nvt_source_id?: string | null;
 }
 
+export type TaskRelationType = 'subtask' | 'blocked_by';
+
+export interface TaskRelationItem {
+  id: string;
+  task_id: string;
+  related_task_id: string;
+  related_short_id?: string | null;
+  related_title: string;
+  related_priority: string;
+  related_column_id: string;
+  related_is_done: boolean;
+  relation_type: TaskRelationType;
+  created_at: string;
+}
+
+export interface TaskRelationsSummary {
+  task_id: string;
+  subtasks_done: number;
+  subtasks_total: number;
+  open_blockers: number;
+  total_blockers: number;
+}
+
+export interface TaskRelationsResponse {
+  task_id: string;
+  relations: TaskRelationItem[];
+  subtasks: TaskRelationItem[];
+  blockers: TaskRelationItem[];
+  blocks: TaskRelationItem[];
+  summary: TaskRelationsSummary;
+}
+
 export interface TeamMember {
   id: string;
   name: string;

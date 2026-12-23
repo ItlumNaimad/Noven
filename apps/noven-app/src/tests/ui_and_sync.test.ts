@@ -10,6 +10,7 @@ import { confirmAction, confirmState, resolveConfirm } from '../stores/confirmSt
 import { getContrastTextColor } from '../utils/colorContrast';
 import { cockpitService } from '../services/cockpitService';
 import { githubStore } from '../stores/githubStore';
+import { getRelationBadgeState } from '../utils/taskFilters';
 
 describe('Confirm Store (Custom Modal Replacement)', () => {
   beforeEach(() => {
@@ -286,5 +287,45 @@ describe('External-Edit Line Diff Helper', () => {
     expect(res.entries.some((e) => e.kind === 'removed' && e.text === 'stara linia')).toBe(true);
     expect(res.entries.some((e) => e.kind === 'added' && e.text === 'nowa linia')).toBe(true);
     expect(res.entries.some((e) => e.kind === 'added' && e.text === 'dopisana')).toBe(true);
+  });
+});
+
+describe('Task Relations Badge State (IDEA-003)', () => {
+  it('returns empty state when summary is missing', () => {
+    expect(getRelationBadgeState(null)).toEqual({
+      subtaskLabel: null,
+      subtasksComplete: false,
+      openBlockers: 0,
+    });
+  });
+
+  it('formats subtask progress and open blockers accurately', () => {
+    expect(
+      getRelationBadgeState({
+        task_id: 't1',
+        subtasks_done: 1,
+        subtasks_total: 3,
+        open_blockers: 2,
+        total_blockers: 3,
+      })
+    ).toEqual({
+      subtaskLabel: '1/3',
+      subtasksComplete: false,
+      openBlockers: 2,
+    });
+
+    expect(
+      getRelationBadgeState({
+        task_id: 't2',
+        subtasks_done: 2,
+        subtasks_total: 2,
+        open_blockers: 0,
+        total_blockers: 1,
+      })
+    ).toEqual({
+      subtaskLabel: '2/2',
+      subtasksComplete: true,
+      openBlockers: 0,
+    });
   });
 });

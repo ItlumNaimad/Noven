@@ -176,3 +176,90 @@ pub fn create_tasks_batch(
 
     TaskService::create_tasks_batch(&db, &event_bus, batch, src).map_err(|e| e.to_string())
 }
+
+#[tauri::command]
+pub fn list_task_relations(
+    db: State<'_, Database>,
+    task_id: String,
+    project_id: Option<String>,
+) -> Result<crate::db::task_relations::TaskRelationsResponse, String> {
+    crate::db::task_relations::list_task_relations(&db, &task_id, project_id.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_project_relation_summaries(
+    db: State<'_, Database>,
+    project_id: String,
+) -> Result<Vec<crate::db::task_relations::TaskRelationsSummary>, String> {
+    crate::db::task_relations::list_project_relation_summaries(&db, &project_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn add_task_relation(
+    db: State<'_, Database>,
+    event_bus: State<'_, EventBus>,
+    task_id: String,
+    related_task_id: String,
+    relation_type: String,
+    project_id: Option<String>,
+    source: Option<String>,
+) -> Result<crate::db::task_relations::TaskRelationItem, String> {
+    let src = source
+        .as_deref()
+        .unwrap_or("ui")
+        .parse::<Source>()
+        .unwrap_or(Source::Ui);
+    let (item, proj_id) = crate::db::task_relations::add_task_relation(
+        &db,
+        &task_id,
+        &related_task_id,
+        &relation_type,
+        project_id.as_deref(),
+    )
+    .map_err(|e| e.to_string())?;
+    event_bus.publish(
+        crate::events::DomainEvent::TaskRelationsUpdated {
+            task_id: item.task_id.clone(),
+            project_id: proj_id,
+        },
+        src,
+    );
+    Ok(item)
+}
+
+#[tauri::command]
+pub fn remove_task_relation(
+    db: State<'_, Database>,
+    event_bus: State<'_, EventBus>,
+    task_id: String,
+    related_task_id: Option<String>,
+    relation_type: Option<String>,
+    relation_id: Option<String>,
+    project_id: Option<String>,
+    source: Option<String>,
+) -> Result<(), String> {
+    let src = source
+        .as_deref()
+        .unwrap_or("ui")
+        .parse::<Source>()
+        .unwrap_or(Source::Ui);
+    let (_deleted, real_task_id, proj_id) = crate::db::task_relations::remove_task_relation(
+        &db,
+        &task_id,
+        related_task_id.as_deref(),
+        relation_type.as_deref(),
+        relation_id.as_deref(),
+        project_id.as_deref(),
+    )
+    .map_err(|e| e.to_string())?;
+    event_bus.publish(
+        crate::events::DomainEvent::TaskRelationsUpdated {
+            task_id: real_task_id,
+            project_id: proj_id,
+        },
+        src,
+    );
+    Ok(())
+}
