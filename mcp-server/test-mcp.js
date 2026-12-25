@@ -133,6 +133,19 @@ const mockServer = http.createServer((req, res) => {
       res.end(JSON.stringify({ deleted: 1 }));
       return;
     }
+    if (req.method === 'GET' && req.url === '/api/projects/p-1/notes/n-1/outline') {
+      res.end(JSON.stringify({
+        note_id: 'n-1',
+        project_id: 'p-1',
+        title: 'Plan',
+        content_hash: 'abc123',
+        line_count: 10,
+        headings: [{ level: 1, title: 'Wstęp', anchor: 'intro', line: 1 }],
+        anchors: [{ id: 'intro', line: 1, heading: 'Wstęp' }],
+        updated_at: '2026-12-25T15:00:00Z',
+      }));
+      return;
+    }
     if (req.method === 'GET' && req.url === '/api/context/active') {
       res.end(JSON.stringify({
         project_id: 'p-1',
@@ -205,11 +218,19 @@ try {
   });
   assert.equal(relDel.deleted, 1);
 
+  const outline = await handleToolCall('noven_get_note_outline', {
+    project_id: 'p-1',
+    note_id: 'n-1',
+  });
+  assert.equal(outline.note_id, 'n-1');
+  assert.equal(outline.content_hash, 'abc123');
+  assert.equal(outline.headings?.length, 1);
+
   const activeCtx = await handleToolCall('noven_get_active_context', {});
   assert.equal(activeCtx.project_id, 'p-1');
   assert.equal(activeCtx.active_view, 'notes');
   assert.equal(activeCtx.active_note_id, 'n-1');
-  console.log('  ✅ [PASS] Bezpośredni test noven_get_project_context, noven_batch_tasks, noven_manage_task_relations i noven_get_active_context');
+  console.log('  ✅ [PASS] Bezpośredni test noven_get_project_context, noven_batch_tasks, noven_manage_task_relations, noven_get_note_outline i noven_get_active_context');
 } catch (err) {
   console.error('  ❌ [FAIL] Bezpośredni test noven_get_project_context / noven_batch_tasks:', err);
   mockServer.close();
@@ -270,8 +291,8 @@ const tests = [
     },
     verify: (res) => {
       const tools = res.result?.tools;
-      if (Array.isArray(tools) && tools.length >= 53) {
-        console.log(`  ✅ [PASS] Załadowano ${tools.length} narzędzi MCP (wymagane min. 53)`);
+      if (Array.isArray(tools) && tools.length === 56) {
+        console.log(`  ✅ [PASS] Załadowano ${tools.length} narzędzi MCP (oczekiwane 56)`);
         const sampleTools = [
           'noven_get_status',
           'noven_get_active_context',
@@ -292,6 +313,7 @@ const tests = [
           'noven_list_events',
           'noven_import_ics',
           'noven_list_notes',
+          'noven_get_note_outline',
           'noven_patch_note',
           'noven_search',
           'noven_vault_sync',
@@ -302,6 +324,7 @@ const tests = [
         const listTasksSchema = tools.find((t) => t.name === 'noven_list_tasks')?.inputSchema?.properties;
         const contextSchema = tools.find((t) => t.name === 'noven_get_project_context')?.inputSchema?.properties;
         const batchSchema = tools.find((t) => t.name === 'noven_batch_tasks')?.inputSchema?.properties;
+        const outlineSchema = tools.find((t) => t.name === 'noven_get_note_outline')?.inputSchema;
         const hasNewSchemas =
           Boolean(listNotesSchema?.include_content) &&
           Boolean(listTasksSchema?.priority) &&
@@ -311,7 +334,11 @@ const tests = [
           Boolean(listTasksSchema?.assignee_id) &&
           Boolean(contextSchema?.project_id) &&
           Boolean(batchSchema?.project_id) &&
-          Boolean(batchSchema?.operations);
+          Boolean(batchSchema?.operations) &&
+          Boolean(outlineSchema?.properties?.project_id) &&
+          Boolean(outlineSchema?.properties?.note_id) &&
+          outlineSchema?.required?.includes('project_id') &&
+          outlineSchema?.required?.includes('note_id');
         if (allPresent && hasNewSchemas) {
           console.log('  ✅ [PASS] Wszystkie kluczowe narzędzia (zadania, planowanie, sprinty, kalendarz, kokpit, notatki, wyszukiwanie, vault, git) są obecne w schemacie');
           return true;

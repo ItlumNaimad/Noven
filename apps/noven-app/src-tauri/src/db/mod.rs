@@ -12,3 +12,4 @@ pub mod graph;
 pub mod team;
 pub mod calendar;
 pub mod novus;
+pub mod search_fts;

@@ -71,7 +71,7 @@ Opcjonalnie możesz nadpisać wykrywanie katalogu danych, portu/tokenu API lub k
 
 ---
 
-## Dostępne Narzędzia MCP (55 narzędzi)
+## Dostępne Narzędzia MCP (56 narzędzi)
 
 ### System, Schemat i Blokady Współbieżne (`AGENTS.md`)
 - `noven_get_status` — status bazy SQLite, liczba projektów/zadań/notatek/wydarzeń
@@ -103,7 +103,7 @@ Opcjonalnie możesz nadpisać wykrywanie katalogu danych, portu/tokenu API lub k
 - `noven_search` — wyszukiwanie zadań, notatek (ze snippetem) i wydarzeń z opcjonalnym filtrem `project_id`, `types`, `limit`
 
 ### Notatki NovumText (.nvt), Graf Wiedzy, Vault i Git
-- `noven_list_notes`, `noven_get_note`, `noven_create_note`, `noven_update_note`, `noven_patch_note`, `noven_delete_note`
+- `noven_list_notes`, `noven_get_note`, `noven_get_note_outline`, `noven_create_note`, `noven_update_note`, `noven_patch_note`, `noven_delete_note`
   - *Uwaga:* `noven_list_notes` domyślnie zwraca metadane i excerpt (przekaż `include_content: true` dla pełnej treści); `noven_patch_note` wspiera tryby `append`, `prepend`, `insert_under_heading` i `replace` z opcjonalną ochroną `expected_content_hash` (`409 Conflict`).
 - `noven_get_graph`, `noven_get_global_graph`
 - `noven_parse_nvt` — walidacja/parsowanie składni `.nvt`
