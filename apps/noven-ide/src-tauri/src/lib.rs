@@ -2,6 +2,7 @@ pub mod bridge;
 pub mod cli;
 pub mod dap;
 pub mod diff_locks;
+pub mod extensions;
 pub mod fs_git;
 pub mod lsp;
 pub mod marketplace;
@@ -604,6 +605,7 @@ pub fn run() {
     let lsp_supervisor = Arc::new(LspSupervisor::new());
     let dap_bridge = Arc::new(DapBridge::new());
     let marketplace_state = Arc::new(marketplace::MarketplaceState::new());
+    let extension_sandbox_state = extensions::ExtensionSandboxState::new();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -631,6 +633,7 @@ pub fn run() {
         .manage(lsp_supervisor)
         .manage(dap_bridge)
         .manage(marketplace_state)
+        .manage(extension_sandbox_state)
         .setup(move |app| {
             bridge::start_ws_listener(app.handle().clone(), Arc::clone(&setup_bridge));
             Ok(())
@@ -690,6 +693,10 @@ pub fn run() {
             marketplace::marketplace_search,
             marketplace::marketplace_import_vsix,
             marketplace::marketplace_list_installed,
+            extensions::ext_register_manifest,
+            extensions::ext_list_extensions,
+            extensions::ext_set_permission,
+            extensions::ext_check_permission,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Noven IDE tauri application");

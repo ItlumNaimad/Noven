@@ -14,6 +14,7 @@ export type ActivityPanel =
   | 'git'
   | 'debug'
   | 'marketplace'
+  | 'extensions'
   | 'kanban';
 
 export type IdeTabKind = 'editor' | 'kanban' | 'conflict';
@@ -560,4 +561,40 @@ export interface InstalledMarketplacePackage {
   sha256: string;
   assets: MarketplaceDeclarativeAsset[];
   installed_at: string;
+}
+
+// WASM Extensions Sandbox (Issue #39)
+export type ExtensionPermission = 'fs_read' | 'fs_write' | 'network' | 'commands';
+
+export interface ExtensionManifest {
+  id: string;
+  name: string;
+  version: string;
+  entry_wasm: string;
+  permissions: ExtensionPermission[];
+  description: string;
+}
+
+export interface PermissionAuditEvent {
+  timestamp: string;
+  extension_id: string;
+  permission: ExtensionPermission;
+  action: string;
+  allowed: boolean;
+  reason: string;
+}
+
+export interface PermissionCheckResult {
+  extension_id: string;
+  permission: ExtensionPermission;
+  allowed: boolean;
+  reason: string;
+  recorded_at: string;
+}
+
+export interface InstalledExtension {
+  manifest: ExtensionManifest;
+  granted_permissions: Record<ExtensionPermission, boolean>;
+  audit_trail: PermissionAuditEvent[];
+  enabled: boolean;
 }

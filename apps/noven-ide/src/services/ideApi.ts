@@ -10,12 +10,15 @@ import type {
   DapSessionInfo,
   DapStateSnapshot,
   DapStepAction,
+  ExtensionManifest,
+  ExtensionPermission,
   FlushOutboxResult,
   IdeCliOpenEvent,
   IdeConnectionChangedEvent,
   IdeDomainEvent,
   IdeStatusResponse,
   IdeThemeChangedEvent,
+  InstalledExtension,
   InstalledMarketplacePackage,
   LaunchContext,
   LockEntry,
@@ -28,6 +31,7 @@ import type {
   MutationBridgeResult,
   MutationRequest,
   NvtPreviewResult,
+  PermissionCheckResult,
   ProjectContextBridgeResult,
   ProjectSummary,
   PtyOutputEvent,
@@ -767,6 +771,49 @@ export const ideApi = {
       'marketplace_list_installed',
       undefined,
       () => []
+    );
+  },
+
+  // WASM Extensions Sandbox (Issue #39)
+  async extRegisterManifest(manifest: ExtensionManifest): Promise<InstalledExtension> {
+    return invokeTauri<InstalledExtension>('ext_register_manifest', { manifest }, () => {
+      throw new Error('Tauri runtime unavailable for ext_register_manifest');
+    });
+  },
+
+  async extListExtensions(): Promise<InstalledExtension[]> {
+    return invokeTauri<InstalledExtension[]>('ext_list_extensions', undefined, () => []);
+  },
+
+  async extSetPermission(
+    extensionId: string,
+    permission: ExtensionPermission,
+    granted: boolean
+  ): Promise<InstalledExtension> {
+    return invokeTauri<InstalledExtension>(
+      'ext_set_permission',
+      { extensionId, permission, granted },
+      () => {
+        throw new Error('Tauri runtime unavailable for ext_set_permission');
+      }
+    );
+  },
+
+  async extCheckPermission(
+    extensionId: string,
+    permission: ExtensionPermission,
+    context?: string | null
+  ): Promise<PermissionCheckResult> {
+    return invokeTauri<PermissionCheckResult>(
+      'ext_check_permission',
+      { extensionId, permission, context: context ?? null },
+      () => ({
+        extension_id: extensionId,
+        permission,
+        allowed: false,
+        reason: 'Tauri runtime unavailable',
+        recorded_at: new Date().toISOString(),
+      })
     );
   },
 };

@@ -28,6 +28,7 @@ import Lock from 'lucide-solid/icons/lock';
 import Package from 'lucide-solid/icons/package';
 import PanelRight from 'lucide-solid/icons/panel-right';
 import Plus from 'lucide-solid/icons/plus';
+import Puzzle from 'lucide-solid/icons/puzzle';
 import RefreshCw from 'lucide-solid/icons/refresh-cw';
 import Save from 'lucide-solid/icons/save';
 import Search from 'lucide-solid/icons/search';
@@ -49,6 +50,7 @@ import type { LiteTab, LockEntry, WorkspaceTreeNode } from '../types/ide';
 import { ConflictDiffView } from './ConflictDiffView';
 import { ContextHudPanel } from './ContextHudPanel';
 import { DebugPanel } from './DebugPanel';
+import { ExtensionsPermissionsPanel } from './ExtensionsPermissionsPanel';
 import { KanbanTabView } from './KanbanTabView';
 import {
   MarketplacePanel,
@@ -480,6 +482,18 @@ export const FullWorkspaceShell: Component = () => {
             <button
               type="button"
               class="activity-btn"
+              classList={{ 'is-active': ideStore.activeActivityPanel() === 'extensions' }}
+              data-testid="activity-extensions"
+              onClick={() => ideStore.setActiveActivityPanel('extensions')}
+              title="WASM Extensions Sandbox Permissions"
+              aria-label="Extensions Sandbox"
+            >
+              <Puzzle size={18} />
+            </button>
+
+            <button
+              type="button"
+              class="activity-btn"
               data-testid="activity-kanban"
               onClick={handleOpenKanban}
               title="Open Project Kanban Tab"
@@ -737,6 +751,10 @@ export const FullWorkspaceShell: Component = () => {
               onInstall={handleMarketplaceInstall}
               onImportVsix={handleMarketplaceImportVsix}
             />
+          </Show>
+
+          <Show when={ideStore.activeActivityPanel() === 'extensions'}>
+            <ExtensionsPermissionsPanel />
           </Show>
 
           {/* Pinned ACTIVE ISKRA ATOMS card */}

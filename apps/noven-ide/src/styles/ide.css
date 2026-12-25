@@ -2739,8 +2739,9 @@ button {
   font-family: var(--font-mono);
 }
 
-/* Marketplace Panel (Issue #38) */
-.marketplace-panel {
+/* Marketplace & WASM Extensions Sandbox Panels (Issues #38, #39) */
+.marketplace-panel,
+.extensions-sandbox-panel {
   display: flex;
   flex-direction: column;
   min-height: 0;
