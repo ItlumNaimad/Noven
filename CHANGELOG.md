@@ -19,6 +19,22 @@ Wszystkie istotne zmiany w projekcie **Noven** są dokumentowane tutaj według k
 - **Sprint 3 Autonomous Release (`#46`):**
   - Zmergowano gałęzie Team 1 i Team 2, podbito wersję monorepo do `0.9.7` (`v0.9.7-beta.1`) i zaktualizowano opis wydania w `.github/workflows/release.yml`.
 
+### Podgląd wizualny (Screenshoty)
+Galeria zrzutów ekranu (`1440×900`, dane demo bez danych wrażliwych) znajduje się w [`docs/screenshots/v0.9.7/`](docs/screenshots/v0.9.7/README.md):
+
+- **Kokpit Dnia — Poranny Briefing AI (offline) & Time-Blocking / GCal:**
+  ![Kokpit Dnia v0.9.7-beta.1](docs/screenshots/v0.9.7/01-cockpit-briefing-timeblocking.png)
+- **Tablica Kanban — filtr źródła AI/MCP, badge'e agentów i paski postępu checklisty:**
+  ![Kanban v0.9.7-beta.1](docs/screenshots/v0.9.7/02-kanban-relations-ai-filter.png)
+- **Edytor `.nvt` — `ModuleHeader` (ikony Lucide), bloki `decision{}` i `proposal{}`:**
+  ![Edytor NVT v0.9.7-beta.1](docs/screenshots/v0.9.7/03-notes-nvt-decisions-lucide.png)
+- **Noven IDE (Preview) — Catalyst Welcome & Tier-1 Language Packs:**
+  ![Noven IDE Catalyst](docs/screenshots/v0.9.7/04-ide-catalyst-tier1.png)
+- **Noven IDE (Preview) — Full Workspace, Context HUD & ProblemsPanel:**
+  ![Noven IDE Full Workspace](docs/screenshots/v0.9.7/05-ide-full-workspace-hud-problems.png)
+- **Noven IDE (Preview) — Marketplace & deklaratywny import `.vsix`:**
+  ![Noven IDE Marketplace](docs/screenshots/v0.9.7/06-ide-marketplace-sandbox.png)
+
 ---
 
 ## [0.9.6-beta.1] — 2026-12-23 (Sprint 2 Pre-Release — Noven IDE DAP & Tier-1 Packs, Task Relations, Active AI Context & Morning Briefing)
