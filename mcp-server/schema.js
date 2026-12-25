@@ -648,6 +648,18 @@ export const TOOLS = [
     },
   },
   {
+    name: 'noven_get_note_outline',
+    description: 'Pobiera kompaktowy konspekt notatki NovumText (.nvt): listę nagłówków (#–####), kotwic @id{slug}, numerów linii, liczby linii oraz content_hash MD5 bez pobierania pełnej treści.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'ID projektu' },
+        note_id: { type: 'string', description: 'ID notatki' },
+      },
+      required: ['project_id', 'note_id'],
+    },
+  },
+  {
     name: 'noven_create_note',
     description: 'Tworzy nowy dokument NovumText (.nvt) z obsługą calloutów, zadań @task{}, referencji kalendarza @event{short_id}, bloku calendar{} i linków wiedzy.',
     inputSchema: {

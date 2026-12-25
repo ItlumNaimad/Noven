@@ -2,6 +2,19 @@ use super::ast::AstNode;
 use super::live_data::{CalendarEventData, NvtLiveDataProvider, TaskListQuery, TaskWidgetOptions};
 use std::collections::HashMap;
 
+#[derive(Default)]
+struct RenderCtx {
+    svg_uid_counter: usize,
+}
+
+impl RenderCtx {
+    fn next_svg_uid(&mut self) -> usize {
+        let id = self.svg_uid_counter;
+        self.svg_uid_counter += 1;
+        id
+    }
+}
+
 pub struct Renderer;
 
 impl Renderer {
@@ -14,36 +27,46 @@ impl Renderer {
         provider: Option<&dyn NvtLiveDataProvider>,
         project_id: Option<&str>,
     ) -> String {
+        let mut ctx = RenderCtx::default();
+        Self::render_node(node, provider, project_id, &mut ctx)
+    }
+
+    fn render_node(
+        node: &AstNode,
+        provider: Option<&dyn NvtLiveDataProvider>,
+        project_id: Option<&str>,
+        ctx: &mut RenderCtx,
+    ) -> String {
         match node {
             AstNode::Document(nodes) => {
-                nodes.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<Vec<String>>().join("\n")
+                nodes.iter().map(|n| Self::render_node(n, provider, project_id, ctx)).collect::<Vec<String>>().join("\n")
             }
             AstNode::Heading { level, slug, custom_id: _, content } => {
-                let inner_html = content.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<String>();
+                let inner_html = content.iter().map(|n| Self::render_node(n, provider, project_id, ctx)).collect::<String>();
                 format!("<h{level} id=\"heading-{slug}\" class=\"nvt-heading\">{inner_html}</h{level}>")
             }
             AstNode::Paragraph(inline_nodes) => {
-                let inner_html = inline_nodes.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<String>();
+                let inner_html = inline_nodes.iter().map(|n| Self::render_node(n, provider, project_id, ctx)).collect::<String>();
                 format!("<p>{inner_html}</p>")
             }
             AstNode::List(items) => {
-                let items_html = items.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<Vec<String>>().join("\n");
+                let items_html = items.iter().map(|n| Self::render_node(n, provider, project_id, ctx)).collect::<Vec<String>>().join("\n");
                 format!("<ul class=\"nvt-list\">\n{items_html}\n</ul>")
             }
             AstNode::ListItem(inline_nodes) => {
-                let inner_html = inline_nodes.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<String>();
+                let inner_html = inline_nodes.iter().map(|n| Self::render_node(n, provider, project_id, ctx)).collect::<String>();
                 format!("<li>{inner_html}</li>")
             }
             AstNode::EnumList(items) => {
-                let items_html = items.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<Vec<String>>().join("\n");
+                let items_html = items.iter().map(|n| Self::render_node(n, provider, project_id, ctx)).collect::<Vec<String>>().join("\n");
                 format!("<ol class=\"nvt-enum-list\">\n{items_html}\n</ol>")
             }
             AstNode::EnumItem(num, inline_nodes) => {
-                let inner_html = inline_nodes.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<String>();
+                let inner_html = inline_nodes.iter().map(|n| Self::render_node(n, provider, project_id, ctx)).collect::<String>();
                 format!("<li value=\"{num}\">{inner_html}</li>")
             }
             AstNode::Checkbox { indent, state, content, task_id, is_live_task } => {
-                let inner_html = content.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<String>();
+                let inner_html = content.iter().map(|n| Self::render_node(n, provider, project_id, ctx)).collect::<String>();
                 let state_clean = state.trim();
                 let is_checked = state_clean == "x";
                 let is_cancelled = state_clean == "/";
@@ -179,7 +202,7 @@ impl Renderer {
                 };
                 let mut inner = String::new();
                 for child in content {
-                    inner.push_str(&Self::render_with_provider(child, provider, project_id));
+                    inner.push_str(&Self::render_node(child, provider, project_id, ctx));
                 }
                 format!("<div class=\"nvt-align {}\" style=\"text-align: {};\">{}</div>", align_class, css_align, inner)
             }
@@ -212,13 +235,13 @@ impl Renderer {
 
                     let k_lower = key.to_lowercase();
                     let (icon, label_text, chip_class) = match k_lower.as_str() {
-                        "module" | "mod" | "package" | "pkg" => ("📦", "MODUŁ", "nvt-module-chip-primary"),
-                        "spec" | "version" | "ver" => ("⚡", "SPEC", "nvt-module-chip-spec"),
-                        "status" | "state" => ("●", "STATUS", "nvt-module-chip-status"),
-                        "target" | "arch" => ("🖥️", "ARCH", "nvt-module-chip-arch"),
-                        "author" | "owner" | "lead" => ("👤", "AUTOR", "nvt-module-chip-author"),
-                        _ if key.is_empty() => ("🏷️", "INFO", "nvt-module-chip-default"),
-                        _ => ("🏷️", key, "nvt-module-chip-default"),
+                        "module" | "mod" | "package" | "pkg" => (Self::render_icon_svg("package"), "MODUŁ", "nvt-module-chip-primary"),
+                        "spec" | "version" | "ver" => (Self::render_icon_svg("zap"), "SPEC", "nvt-module-chip-spec"),
+                        "status" | "state" => ("●".to_string(), "STATUS", "nvt-module-chip-status"),
+                        "target" | "arch" => (Self::render_icon_svg("monitor"), "ARCH", "nvt-module-chip-arch"),
+                        "author" | "owner" | "lead" => (Self::render_icon_svg("user"), "AUTOR", "nvt-module-chip-author"),
+                        _ if key.is_empty() => (Self::render_icon_svg("tag"), "INFO", "nvt-module-chip-default"),
+                        _ => (Self::render_icon_svg("tag"), key, "nvt-module-chip-default"),
                     };
 
                     chips_html.push_str(&format!(
@@ -255,7 +278,7 @@ impl Renderer {
                             span_attrs.push_str(&format!(" rowspan=\"{}\"", cell.rowspan));
                         }
 
-                        let cell_html = cell.content.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<String>();
+                        let cell_html = cell.content.iter().map(|n| Self::render_node(n, provider, project_id, ctx)).collect::<String>();
                         html.push_str(&format!("    <{tag}{span_attrs}>{cell_html}</{tag}>\n"));
                     }
                     html.push_str("  </tr>\n");
@@ -306,7 +329,7 @@ impl Renderer {
                         .unwrap_or_default();
                     let body_html = content
                         .iter()
-                        .map(|n| Self::render_with_provider(n, provider, project_id))
+                        .map(|n| Self::render_node(n, provider, project_id, ctx))
                         .collect::<String>();
 
                     return format!(
@@ -357,7 +380,7 @@ impl Renderer {
                         .unwrap_or_default();
                     let body_html = content
                         .iter()
-                        .map(|n| Self::render_with_provider(n, provider, project_id))
+                        .map(|n| Self::render_node(n, provider, project_id, ctx))
                         .collect::<String>();
                     let extracted_tasks = extract_proposal_task_titles(content);
                     let tasks_json = serde_json::to_string(&extracted_tasks).unwrap_or_else(|_| "[]".to_string());
@@ -537,7 +560,7 @@ impl Renderer {
                     String::new()
                 };
 
-                let body_html = content.iter().map(|n| Self::render_with_provider(n, provider, project_id)).collect::<String>();
+                let body_html = content.iter().map(|n| Self::render_node(n, provider, project_id, ctx)).collect::<String>();
 
                 if is_collapsible {
                     let is_open = callout_opts.collapsed != Some(true);
@@ -558,7 +581,7 @@ impl Renderer {
                 }
             }
             AstNode::LiveWidget { widget_type, params } => {
-                render_widget_with_provider(widget_type, params, provider, project_id)
+                render_widget_with_ctx(widget_type, params, provider, project_id, ctx)
             }
             AstNode::LiveEvent(raw) => {
                 render_live_event(raw, provider)
@@ -619,24 +642,24 @@ impl Renderer {
                 "<br />".to_string()
             }
             AstNode::Bold(nodes) => {
-                format!("<strong>{}</strong>", render_inlines_with_provider(nodes, provider, project_id))
+                format!("<strong>{}</strong>", render_inlines_with_provider(nodes, provider, project_id, ctx))
             }
             AstNode::Italic(nodes) => {
-                format!("<em>{}</em>", render_inlines_with_provider(nodes, provider, project_id))
+                format!("<em>{}</em>", render_inlines_with_provider(nodes, provider, project_id, ctx))
             }
             AstNode::Strikethrough(nodes) => {
-                format!("<del>{}</del>", render_inlines_with_provider(nodes, provider, project_id))
+                format!("<del>{}</del>", render_inlines_with_provider(nodes, provider, project_id, ctx))
             }
             AstNode::Underline(nodes) => {
-                format!("<u>{}</u>", render_inlines_with_provider(nodes, provider, project_id))
+                format!("<u>{}</u>", render_inlines_with_provider(nodes, provider, project_id, ctx))
             }
             AstNode::SizePlus(level, nodes) => {
                 let size_class = format!("nvt-size-plus-{level}");
-                format!("<span class=\"{size_class}\">{}</span>", render_inlines_with_provider(nodes, provider, project_id))
+                format!("<span class=\"{size_class}\">{}</span>", render_inlines_with_provider(nodes, provider, project_id, ctx))
             }
             AstNode::SizeMinus(level, nodes) => {
                 let size_class = format!("nvt-size-minus-{level}");
-                format!("<span class=\"{size_class}\">{}</span>", render_inlines_with_provider(nodes, provider, project_id))
+                format!("<span class=\"{size_class}\">{}</span>", render_inlines_with_provider(nodes, provider, project_id, ctx))
             }
             AstNode::InlineCode(code) => {
                 format!("<code>{}</code>", html_escape(code))
@@ -646,7 +669,7 @@ impl Renderer {
                 let color_class = resolve_nvt_color_class(color);
                 format!(
                     "<span class=\"nvt-colored-text {color_class}\" data-nvt-color=\"{resolved}\" style=\"color: {resolved};\">{}</span>",
-                    render_inlines_with_provider(content, provider, project_id)
+                    render_inlines_with_provider(content, provider, project_id, ctx)
                 )
             }
             AstNode::FontBase(size) => {
@@ -681,6 +704,9 @@ impl Renderer {
             "users" => "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M22 21v-2a4 4 0 0 0-3-3.87\"/><path d=\"M16 3.13a4 4 0 0 1 0 7.75\"/>",
             "folder-kanban" | "folder" => "<path d=\"M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z\"/><path d=\"M8 10v4\"/><path d=\"M12 10v2\"/><path d=\"M16 10v6\"/>",
             "package" | "box" => "<path d=\"M16.5 9.4 7.55 4.24a1.78 1.78 0 0 0-2.5 1.55v8.42a1.78 1.78 0 0 0 .89 1.55l8.95 5.16a1.78 1.78 0 0 0 2.5-1.55V10.95a1.78 1.78 0 0 0-.89-1.55Z\"/><polyline points=\"3.29 7 12 12.01 20.71 7\"/><line x1=\"12\" y1=\"22.08\" x2=\"12\" y2=\"12\"/>",
+            "monitor" => "<rect width=\"20\" height=\"14\" x=\"2\" y=\"3\" rx=\"2\"/><line x1=\"8\" x2=\"16\" y1=\"21\" y2=\"21\"/><line x1=\"12\" x2=\"12\" y1=\"17\" y2=\"21\"/>",
+            "user" => "<path d=\"M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2\"/><circle cx=\"12\" cy=\"7\" r=\"4\"/>",
+            "tag" => "<path d=\"M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z\"/><circle cx=\"7.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"/>",
             "pin" => "<line x1=\"12\" y1=\"17\" x2=\"12\" y2=\"22\"/><path d=\"M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z\"/>",
             "calendar" => "<path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/>",
             "clock" => "<circle cx=\"12\" cy=\"12\" r=\"10\"/><polyline points=\"12 6 12 12 16 14\"/>",
@@ -706,8 +732,9 @@ fn render_inlines_with_provider(
     nodes: &[AstNode],
     provider: Option<&dyn NvtLiveDataProvider>,
     project_id: Option<&str>,
+    ctx: &mut RenderCtx,
 ) -> String {
-    nodes.iter().map(|n| Renderer::render_with_provider(n, provider, project_id)).collect::<String>()
+    nodes.iter().map(|n| Renderer::render_node(n, provider, project_id, ctx)).collect::<String>()
 }
 
 fn collect_plain_text(nodes: &[AstNode], out: &mut String) {
@@ -901,14 +928,25 @@ pub fn render_widget_with_provider(
     provider: Option<&dyn NvtLiveDataProvider>,
     project_id: Option<&str>,
 ) -> String {
+    let mut ctx = RenderCtx::default();
+    render_widget_with_ctx(widget_type, params, provider, project_id, &mut ctx)
+}
+
+fn render_widget_with_ctx(
+    widget_type: &str,
+    params: &str,
+    provider: Option<&dyn NvtLiveDataProvider>,
+    project_id: Option<&str>,
+    ctx: &mut RenderCtx,
+) -> String {
     let p_map = parse_widget_params(params);
     match widget_type {
         "image" | "img" => render_image(&p_map, params),
         "progress_bar" => render_progress_bar_with_provider(&p_map, provider, project_id),
-        "bar_graph" => render_bar_graph_with_provider(&p_map, provider, project_id),
-        "circle_graph" => render_circle_graph_with_provider(&p_map, provider, project_id),
-        "burndown" => render_burndown_with_provider(&p_map, provider, project_id),
-        "velocity" => render_velocity_with_provider(&p_map, provider, project_id),
+        "bar_graph" => render_bar_graph_with_uid(&p_map, provider, project_id, ctx.next_svg_uid()),
+        "circle_graph" => render_circle_graph_with_uid(&p_map, provider, project_id, ctx.next_svg_uid()),
+        "burndown" => render_burndown_with_uid(&p_map, provider, project_id, ctx.next_svg_uid()),
+        "velocity" => render_velocity_with_uid(&p_map, provider, project_id, ctx.next_svg_uid()),
         "kanban" => render_kanban_with_provider(&p_map, provider, project_id),
         "task_list" => render_task_list_with_provider(&p_map, provider, project_id),
         "calendar" => render_calendar_widget_with_provider(&p_map, provider, project_id),
@@ -1004,6 +1042,15 @@ pub fn render_bar_graph_with_provider(
     provider: Option<&dyn NvtLiveDataProvider>,
     project_id: Option<&str>,
 ) -> String {
+    render_bar_graph_with_uid(params, provider, project_id, 0)
+}
+
+fn render_bar_graph_with_uid(
+    params: &HashMap<String, String>,
+    provider: Option<&dyn NvtLiveDataProvider>,
+    project_id: Option<&str>,
+    uid: usize,
+) -> String {
     let title = params.get("title").cloned().unwrap_or_else(|| "Dzienny dowóz atomów".to_string());
     let theme = resolve_chart_theme(
         params.get("theme").map(|s| s.as_str()),
@@ -1060,6 +1107,8 @@ pub fn render_bar_graph_with_provider(
     let y_zero = pad_top + chart_h;
     let y_mid = pad_top + chart_h / 2.0;
 
+    let grad_id = format!("nvtBarGrad-{uid}");
+    let shadow_id = format!("nvtBarShadow-{uid}");
     let mut bars_svg = String::new();
     for (i, val) in values.iter().enumerate() {
         let x = (i as f64) * col_w + (col_w - bar_w) / 2.0;
@@ -1072,7 +1121,7 @@ pub fn render_bar_graph_with_provider(
 
         bars_svg.push_str(&format!(
             "<g class=\"nvt-bar-group\" style=\"animation-delay: {delay_ms}ms;\">\
-                <rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{bar_w:.1}\" height=\"{h:.1}\" rx=\"5\" fill=\"url(#nvtBarGrad)\" class=\"nvt-bar-rect\" filter=\"url(#nvtBarShadow)\" style=\"transform-origin: {center_x:.1}px {y_zero:.1}px; animation-delay: {delay_ms}ms;\" />\
+                <rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{bar_w:.1}\" height=\"{h:.1}\" rx=\"5\" fill=\"url(#{grad_id})\" class=\"nvt-bar-rect\" filter=\"url(#{shadow_id})\" style=\"transform-origin: {center_x:.1}px {y_zero:.1}px; animation-delay: {delay_ms}ms;\" />\
                 <rect x=\"{x_gloss:.1}\" y=\"{y:.1}\" width=\"{gloss_w:.1}\" height=\"{h:.1}\" rx=\"2\" fill=\"rgba(255,255,255,0.22)\" class=\"nvt-bar-gloss\" style=\"transform-origin: {center_x:.1}px {y_zero:.1}px; animation-delay: {delay_ms}ms;\" />\
                 <text x=\"{center_x:.1}\" y=\"{val_y:.1}\" text-anchor=\"middle\" class=\"nvt-svg-text-val\">{val:.0}</text>\
                 <text x=\"{center_x:.1}\" y=\"{lbl_y:.1}\" text-anchor=\"middle\" class=\"nvt-svg-text-label\">{label}</text>\
@@ -1095,12 +1144,12 @@ pub fn render_bar_graph_with_provider(
             <div class=\"nvt-chart-svg-container\">\
                 <svg viewBox=\"0 0 {svg_w} {svg_h}\" class=\"nvt-chart-svg\" preserveAspectRatio=\"xMidYMid meet\">\
                     <defs>\
-                        <linearGradient id=\"nvtBarGrad\" x1=\"0%\" y1=\"0%\" x2=\"0%\" y2=\"100%\">\
+                        <linearGradient id=\"{grad_id}\" x1=\"0%\" y1=\"0%\" x2=\"0%\" y2=\"100%\">\
                             <stop offset=\"0%\" stop-color=\"{grad_start}\" />\
                             <stop offset=\"30%\" stop-color=\"{grad_mid}\" />\
                             <stop offset=\"100%\" stop-color=\"{grad_end}\" />\
                         </linearGradient>\
-                        <filter id=\"nvtBarShadow\" x=\"-20%\" y=\"-20%\" width=\"140%\" height=\"140%\">\
+                        <filter id=\"{shadow_id}\" x=\"-20%\" y=\"-20%\" width=\"140%\" height=\"140%\">\
                             <feDropShadow dx=\"0\" dy=\"3\" stdDeviation=\"3\" flood-color=\"{primary}\" flood-opacity=\"0.45\" />\
                         </filter>\
                     </defs>\
@@ -1130,6 +1179,15 @@ pub fn render_circle_graph_with_provider(
     params: &HashMap<String, String>,
     provider: Option<&dyn NvtLiveDataProvider>,
     project_id: Option<&str>,
+) -> String {
+    render_circle_graph_with_uid(params, provider, project_id, 0)
+}
+
+fn render_circle_graph_with_uid(
+    params: &HashMap<String, String>,
+    provider: Option<&dyn NvtLiveDataProvider>,
+    project_id: Option<&str>,
+    uid: usize,
 ) -> String {
     let title = params.get("title").cloned().unwrap_or_else(|| "Status atomów".to_string());
     let mut done_opt: Option<f64> = params.get("done").and_then(|v| v.parse().ok());
@@ -1178,6 +1236,10 @@ pub fn render_circle_graph_with_provider(
     let in_prog_dash = (in_prog_pct / 100.0) * circumference;
     let in_prog_offset = -done_dash;
 
+    let done_grad_id = format!("donutDoneGrad-{uid}");
+    let prog_grad_id = format!("donutProgGrad-{uid}");
+    let glow_id = format!("donutGlow-{uid}");
+
     format!(
         "<div class=\"nvt-widget nvt-widget-chart\" data-widget=\"circle_graph\">\
             <div class=\"nvt-widget-header\">\
@@ -1191,30 +1253,30 @@ pub fn render_circle_graph_with_provider(
                 <div class=\"nvt-donut-chart-box\">\
                     <svg viewBox=\"0 0 160 160\" class=\"nvt-donut-svg\">\
                         <defs>\
-                            <linearGradient id=\"donutDoneGrad\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\
+                            <linearGradient id=\"{done_grad_id}\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\
                                 <stop offset=\"0%\" stop-color=\"#34d399\" />\
                                 <stop offset=\"100%\" stop-color=\"#059669\" />\
                             </linearGradient>\
-                            <linearGradient id=\"donutProgGrad\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\
+                            <linearGradient id=\"{prog_grad_id}\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\
                                 <stop offset=\"0%\" stop-color=\"#fbbf24\" />\
                                 <stop offset=\"100%\" stop-color=\"#d97706\" />\
                             </linearGradient>\
-                            <filter id=\"donutGlow\" x=\"-30%\" y=\"-30%\" width=\"160%\" height=\"160%\">\
+                            <filter id=\"{glow_id}\" x=\"-30%\" y=\"-30%\" width=\"160%\" height=\"160%\">\
                                 <feDropShadow dx=\"0\" dy=\"0\" stdDeviation=\"4\" flood-color=\"#10b981\" flood-opacity=\"0.4\" />\
                             </filter>\
                         </defs>\
                         <circle cx=\"80\" cy=\"80\" r=\"{r}\" fill=\"none\" stroke=\"rgba(255,255,255,0.06)\" stroke-width=\"16\" />\
-                        <circle cx=\"80\" cy=\"80\" r=\"{r}\" fill=\"none\" stroke=\"url(#donutProgGrad)\" stroke-width=\"16\" \
+                        <circle cx=\"80\" cy=\"80\" r=\"{r}\" fill=\"none\" stroke=\"url(#{prog_grad_id})\" stroke-width=\"16\" \
                             stroke-dasharray=\"{in_prog_dash:.1} {circumference:.1}\" \
                             stroke-dashoffset=\"{in_prog_offset:.1}\" \
                             transform=\"rotate(-90 80 80)\" \
                             class=\"nvt-donut-segment nvt-donut-prog\" />\
-                        <circle cx=\"80\" cy=\"80\" r=\"{r}\" fill=\"none\" stroke=\"url(#donutDoneGrad)\" stroke-width=\"16\" \
+                        <circle cx=\"80\" cy=\"80\" r=\"{r}\" fill=\"none\" stroke=\"url(#{done_grad_id})\" stroke-width=\"16\" \
                             stroke-dasharray=\"{done_dash:.1} {circumference:.1}\" \
                             stroke-dashoffset=\"0\" \
                             stroke-linecap=\"round\" \
                             transform=\"rotate(-90 80 80)\" \
-                            filter=\"url(#donutGlow)\" \
+                            filter=\"url(#{glow_id})\" \
                             class=\"nvt-donut-segment nvt-donut-done\" />\
                         <text x=\"80\" y=\"76\" text-anchor=\"middle\" class=\"nvt-donut-text-main\">{done_pct:.0}%</text>\
                         <text x=\"80\" y=\"94\" text-anchor=\"middle\" class=\"nvt-donut-text-sub\">UKOŃCZONE</text>\
@@ -1238,6 +1300,15 @@ pub fn render_burndown_with_provider(
     params: &HashMap<String, String>,
     provider: Option<&dyn NvtLiveDataProvider>,
     project_id: Option<&str>,
+) -> String {
+    render_burndown_with_uid(params, provider, project_id, 0)
+}
+
+fn render_burndown_with_uid(
+    params: &HashMap<String, String>,
+    provider: Option<&dyn NvtLiveDataProvider>,
+    project_id: Option<&str>,
+    uid: usize,
 ) -> String {
     let sprint_param = params.get("sprint").map(|s| s.as_str());
     let mut sprint_name = sprint_param.unwrap_or("Aktywny sprint").to_string();
@@ -1341,6 +1412,8 @@ pub fn render_burndown_with_provider(
     };
 
     let sprint_clean = generate_slug(&sprint_name);
+    let burn_grad_id = format!("burnGrad_{sprint_clean}-{uid}");
+    let burn_glow_id = format!("burnGlow_{sprint_clean}-{uid}");
 
     format!(
         "<div class=\"nvt-widget nvt-widget-chart\" data-widget=\"burndown\">\
@@ -1354,18 +1427,18 @@ pub fn render_burndown_with_provider(
             <div class=\"nvt-chart-svg-container\">\
                 <svg viewBox=\"0 0 {svg_w} {svg_h}\" class=\"nvt-chart-svg\" preserveAspectRatio=\"xMidYMid meet\">\
                     <defs>\
-                        <linearGradient id=\"burnGrad_{sprint_clean}\" x1=\"0%\" y1=\"0%\" x2=\"0%\" y2=\"100%\">\
+                        <linearGradient id=\"{burn_grad_id}\" x1=\"0%\" y1=\"0%\" x2=\"0%\" y2=\"100%\">\
                             <stop offset=\"0%\" stop-color=\"{grad_start}\" stop-opacity=\"0.45\" />\
                             <stop offset=\"50%\" stop-color=\"{grad_mid}\" stop-opacity=\"0.2\" />\
                             <stop offset=\"100%\" stop-color=\"{grad_end}\" stop-opacity=\"0.02\" />\
                         </linearGradient>\
-                        <filter id=\"burnGlow_{sprint_clean}\" x=\"-20%\" y=\"-20%\" width=\"140%\" height=\"140%\">\
+                        <filter id=\"{burn_glow_id}\" x=\"-20%\" y=\"-20%\" width=\"140%\" height=\"140%\">\
                             <feDropShadow dx=\"0\" dy=\"2\" stdDeviation=\"4\" flood-color=\"{primary}\" flood-opacity=\"0.6\" />\
                         </filter>\
                     </defs>\
                     {ideal_line_svg}\
-                    <polygon points=\"{area_poly}\" fill=\"url(#burnGrad_{sprint_clean})\" />\
-                    <polyline points=\"{polyline_str}\" fill=\"none\" stroke=\"{accent}\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" filter=\"url(#burnGlow_{sprint_clean})\" class=\"nvt-burndown-line\" />\
+                    <polygon points=\"{area_poly}\" fill=\"url(#{burn_grad_id})\" />\
+                    <polyline points=\"{polyline_str}\" fill=\"none\" stroke=\"{accent}\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" filter=\"url(#{burn_glow_id})\" class=\"nvt-burndown-line\" />\
                     {dots_svg}\
                 </svg>\
             </div>\
@@ -1391,6 +1464,15 @@ pub fn render_velocity_with_provider(
     params: &HashMap<String, String>,
     provider: Option<&dyn NvtLiveDataProvider>,
     project_id: Option<&str>,
+) -> String {
+    render_velocity_with_uid(params, provider, project_id, 0)
+}
+
+fn render_velocity_with_uid(
+    params: &HashMap<String, String>,
+    provider: Option<&dyn NvtLiveDataProvider>,
+    project_id: Option<&str>,
+    uid: usize,
 ) -> String {
     let theme = resolve_chart_theme(
         params.get("theme").map(|s| s.as_str()),
@@ -1439,6 +1521,8 @@ pub fn render_velocity_with_provider(
     let y_zero = pad_top + chart_h;
     let target_y = pad_top + (1.0 - (target / max_val.max(1.0))) * chart_h;
 
+    let velo_grad_id = format!("veloGrad-{uid}");
+    let velo_glow_id = format!("veloGlow-{uid}");
     let mut bars_svg = String::new();
     for (i, val) in values.iter().enumerate() {
         let x = (i as f64) * col_w + (col_w - bar_w) / 2.0;
@@ -1451,7 +1535,7 @@ pub fn render_velocity_with_provider(
 
         bars_svg.push_str(&format!(
             "<g class=\"nvt-bar-group\" style=\"animation-delay: {delay_ms}ms;\">\
-                <rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{bar_w:.1}\" height=\"{h:.1}\" rx=\"5\" fill=\"url(#veloGrad)\" class=\"nvt-bar-rect\" filter=\"url(#veloGlow)\" style=\"transform-origin: {center_x:.1}px {y_zero:.1}px; animation-delay: {delay_ms}ms;\" />\
+                <rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{bar_w:.1}\" height=\"{h:.1}\" rx=\"5\" fill=\"url(#{velo_grad_id})\" class=\"nvt-bar-rect\" filter=\"url(#{velo_glow_id})\" style=\"transform-origin: {center_x:.1}px {y_zero:.1}px; animation-delay: {delay_ms}ms;\" />\
                 <rect x=\"{x_gloss:.1}\" y=\"{y:.1}\" width=\"{gloss_w:.1}\" height=\"{h:.1}\" rx=\"2\" fill=\"rgba(255,255,255,0.25)\" class=\"nvt-bar-gloss\" style=\"transform-origin: {center_x:.1}px {y_zero:.1}px; animation-delay: {delay_ms}ms;\" />\
                 <text x=\"{center_x:.1}\" y=\"{val_y:.1}\" text-anchor=\"middle\" class=\"nvt-svg-text-val\">{val:.0}</text>\
                 <text x=\"{center_x:.1}\" y=\"{lbl_y:.1}\" text-anchor=\"middle\" class=\"nvt-svg-text-label\">{sprint_label}</text>\
@@ -1477,12 +1561,12 @@ pub fn render_velocity_with_provider(
             <div class=\"nvt-chart-svg-container\">\
                 <svg viewBox=\"0 0 {svg_w} {svg_h}\" class=\"nvt-chart-svg\" preserveAspectRatio=\"xMidYMid meet\">\
                     <defs>\
-                        <linearGradient id=\"veloGrad\" x1=\"0%\" y1=\"0%\" x2=\"0%\" y2=\"100%\">\
+                        <linearGradient id=\"{velo_grad_id}\" x1=\"0%\" y1=\"0%\" x2=\"0%\" y2=\"100%\">\
                             <stop offset=\"0%\" stop-color=\"{grad_start}\" />\
                             <stop offset=\"50%\" stop-color=\"{grad_mid}\" />\
                             <stop offset=\"100%\" stop-color=\"{grad_end}\" />\
                         </linearGradient>\
-                        <filter id=\"veloGlow\" x=\"-20%\" y=\"-20%\" width=\"140%\" height=\"140%\">\
+                        <filter id=\"{velo_glow_id}\" x=\"-20%\" y=\"-20%\" width=\"140%\" height=\"140%\">\
                             <feDropShadow dx=\"0\" dy=\"3\" stdDeviation=\"3\" flood-color=\"{primary}\" flood-opacity=\"0.4\" />\
                         </filter>\
                     </defs>\
@@ -2790,6 +2874,100 @@ mod tests {
         assert!(html_p.contains("Zaprojektować API"));
         assert!(html_p.contains("Dopisać testy E2E"));
         assert!(html_p.contains("Zastosuj propozycję (2)"));
+    }
+
+    #[test]
+    fn test_svg_defs_ids_are_unique_and_deterministic_per_render() {
+        let src = "\
+bar_graph{title=\"A\", values=10,20,30}
+
+bar_graph{title=\"B\", values=5,15,25}
+
+circle_graph{done=5, in_progress=2, todo=3}
+
+circle_graph{done=8, in_progress=1, todo=1}
+
+burndown{sprint=\"Sprint 1\", values=10,5,0}
+
+burndown{sprint=\"Sprint 1\", values=20,10,0}
+
+velocity{values=10,20}
+
+velocity{values=30,40}
+";
+        let mut lexer = super::super::lexer::Lexer::new(src);
+        let ast = super::super::parser::Parser::parse(lexer.tokenize());
+        let html1 = Renderer::render(&ast);
+        let html2 = Renderer::render(&ast);
+
+        // Deterministic across render passes
+        assert_eq!(html1, html2);
+
+        // Distinct gradient/filter IDs and matching url(#...) refs for every widget instance
+        let expected_ids = [
+            "nvtBarGrad-0",
+            "nvtBarShadow-0",
+            "nvtBarGrad-1",
+            "nvtBarShadow-1",
+            "donutDoneGrad-2",
+            "donutProgGrad-2",
+            "donutGlow-2",
+            "donutDoneGrad-3",
+            "donutProgGrad-3",
+            "donutGlow-3",
+            "burnGrad_sprint-1-4",
+            "burnGlow_sprint-1-4",
+            "burnGrad_sprint-1-5",
+            "burnGlow_sprint-1-5",
+            "veloGrad-6",
+            "veloGlow-6",
+            "veloGrad-7",
+            "veloGlow-7",
+        ];
+        for id in expected_ids {
+            let def_marker = format!("id=\"{id}\"");
+            assert_eq!(
+                html1.matches(&def_marker).count(),
+                1,
+                "Expected exactly one definition for {id}"
+            );
+            let url_marker = format!("url(#{id})");
+            assert!(
+                html1.contains(&url_marker),
+                "Expected url reference for {id}"
+            );
+        }
+
+        // Legacy un-suffixed IDs must not appear
+        assert!(!html1.contains("id=\"nvtBarGrad\""));
+        assert!(!html1.contains("id=\"nvtBarShadow\""));
+        assert!(!html1.contains("id=\"donutDoneGrad\""));
+        assert!(!html1.contains("id=\"donutProgGrad\""));
+        assert!(!html1.contains("id=\"donutGlow\""));
+        assert!(!html1.contains("id=\"veloGrad\""));
+        assert!(!html1.contains("id=\"veloGlow\""));
+    }
+
+    #[test]
+    fn test_module_header_uses_lucide_svgs_without_legacy_emojis() {
+        let src = "module{mod: Noven.Core | spec: 2.4.0 | status: Active | arch: Rust | author: Damian | info_only | custom: value}";
+        let mut lexer = super::super::lexer::Lexer::new(src);
+        let ast = super::super::parser::Parser::parse(lexer.tokenize());
+        let html = Renderer::render(&ast);
+
+        assert!(html.contains("class=\"nvt-module-header\""));
+        assert!(html.contains("lucide-nvt-icon"));
+        assert!(html.matches("<svg").count() >= 6);
+        assert!(html.contains("nvt-module-chip-primary"));
+        assert!(html.contains("nvt-module-chip-spec"));
+        assert!(html.contains("nvt-module-chip-status"));
+        assert!(html.contains("nvt-module-chip-arch"));
+        assert!(html.contains("nvt-module-chip-author"));
+        assert!(html.contains("nvt-module-chip-default"));
+
+        for emoji in ["📦", "⚡", "🖥️", "👤", "🏷️"] {
+            assert!(!html.contains(emoji), "Unexpected legacy emoji {emoji} in ModuleHeader");
+        }
     }
 }
 

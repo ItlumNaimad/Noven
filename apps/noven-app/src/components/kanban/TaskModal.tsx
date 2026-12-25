@@ -1,10 +1,11 @@
 import { type Component, createSignal, createMemo, onMount, onCleanup, For, Show } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
-import { Bot, Sparkles, FileText, ExternalLink, Copy, Eye, Pencil, Check, X, GitBranch, Lock, Plus, Trash2 } from 'lucide-solid';
+import { Bot, Sparkles, FileText, ExternalLink, Copy, Eye, Pencil, Check, X, GitBranch, Lock, Plus, Trash2, Loader2, AlertCircle } from 'lucide-solid';
 import type { Task, Priority, TaskRelationItem, TaskRelationsResponse, TaskRelationType } from '../../types/kanban';
 import { toastStore } from '../../services/toastStore';
 import { teamMembers, loadTeamMembers } from '../../stores/teamStore';
 import { sprints, loadSprints } from '../../stores/sprintStore';
+import { createChecklistAutosaveController, type ChecklistAutosaveStatus } from '../../utils/checklistAutosave';
 import { getSourceBadgeMeta } from './TaskCard';
 import '../../styles/modal.css';
 import '../../styles/kanban.css';
@@ -100,6 +101,56 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
   const [newRelType, setNewRelType] = createSignal<TaskRelationType>('subtask');
   const [newRelTargetId, setNewRelTargetId] = createSignal<string>('');
   const [isUpdatingRelation, setIsUpdatingRelation] = createSignal(false);
+  const [checklistSaveStatus, setChecklistSaveStatus] = createSignal<ChecklistAutosaveStatus>('idle');
+  const [checklistSaveError, setChecklistSaveError] = createSignal<string | null>(null);
+
+  const isExistingTask = () =>
+    Boolean(props.task.id?.trim() && props.task.project_id?.trim());
+
+  let isDisposed = false;
+  // Debounced autosave for Preview checkbox toggles on existing saved tasks.
+  // - Dismiss (X / overlay / Escape) flushes pending checklist toggles so quick clicks aren't lost.
+  // - Explicit Cancel ("Anuluj") and manual Save ("Zapisz Zmiany") cancel pending timers to avoid races.
+  // - onCleanup marks disposed and cancels timers to prevent leaks and post-unmount status updates.
+  const checklistAutosave = createChecklistAutosaveController<string>({
+    delayMs: 500,
+    savedResetMs: 2000,
+    onSave: async (nextDescription) => {
+      await invoke('update_task', {
+        task: {
+          ...props.task,
+          description: nextDescription,
+        },
+      });
+    },
+    onStatusChange: (status, err) => {
+      if (isDisposed) return;
+      setChecklistSaveStatus(status);
+      if (status === 'error') {
+        const msg = err instanceof Error ? err.message : String(err ?? 'Nieznany błąd');
+        setChecklistSaveError(msg);
+      } else {
+        setChecklistSaveError(null);
+      }
+    },
+  });
+
+  onCleanup(() => {
+    isDisposed = true;
+    checklistAutosave.cancel();
+  });
+
+  const handleDismiss = () => {
+    if (checklistAutosave.hasPending()) {
+      void checklistAutosave.flush();
+    }
+    props.onClose();
+  };
+
+  const handleCancel = () => {
+    checklistAutosave.cancel();
+    props.onClose();
+  };
 
   const loadRelationsData = async () => {
     try {
@@ -177,14 +228,19 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
   });
 
   const handleToggleChecklist = (lineIndex: number) => {
-    setDescription((prev) => toggleChecklistInText(prev, lineIndex));
+    const nextDescription = toggleChecklistInText(description(), lineIndex);
+    if (nextDescription === description()) return;
+    setDescription(nextDescription);
+    if (isExistingTask()) {
+      checklistAutosave.schedule(nextDescription);
+    }
   };
 
   const handleOpenSourceNote = () => {
     const noteId = props.task.nvt_source_id;
     if (!noteId) return;
     props.onOpenNote?.(noteId);
-    props.onClose();
+    handleDismiss();
   };
 
   const renderInlineContent = (text: string) => {
@@ -216,7 +272,7 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        props.onClose();
+        handleDismiss();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -261,6 +317,7 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
       return;
     }
     setIsSaving(true);
+    checklistAutosave.cancel();
     try {
       props.onSave({
         ...props.task,
@@ -290,7 +347,7 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
   };
 
   return (
-    <div class="modal-overlay" onClick={props.onClose}>
+    <div class="modal-overlay" onClick={handleDismiss}>
       <div class="modal-content" onClick={(e) => e.stopPropagation()}>
         <div class="modal-header">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
@@ -326,7 +383,7 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
               )}
             </Show>
           </div>
-          <button type="button" class="modal-close" onClick={props.onClose} title="Zamknij">
+          <button type="button" class="modal-close" onClick={handleDismiss} title="Zamknij">
             <X size={18} />
           </button>
         </div>
@@ -401,6 +458,43 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
                     {checklistStats().done}/{checklistStats().total}
                   </span>
                 </Show>
+                <Show when={checklistSaveStatus() !== 'idle'}>
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    style={{
+                      display: 'inline-flex',
+                      'align-items': 'center',
+                      gap: '4px',
+                      'font-size': '11px',
+                      'font-weight': '500',
+                      color:
+                        checklistSaveStatus() === 'error'
+                          ? 'var(--error)'
+                          : checklistSaveStatus() === 'saved'
+                            ? 'var(--success)'
+                            : 'var(--text-muted)',
+                    }}
+                    title={
+                      checklistSaveStatus() === 'error'
+                        ? (checklistSaveError() ?? 'Nie udało się zapisać zmian listy zadań')
+                        : undefined
+                    }
+                  >
+                    <Show when={checklistSaveStatus() === 'pending' || checklistSaveStatus() === 'saving'}>
+                      <Loader2 size={11} style={{ animation: 'spin-slow 0.9s linear infinite' }} />
+                      <span>Zapisywanie…</span>
+                    </Show>
+                    <Show when={checklistSaveStatus() === 'saved'}>
+                      <Check size={11} />
+                      <span>Zapisano</span>
+                    </Show>
+                    <Show when={checklistSaveStatus() === 'error'}>
+                      <AlertCircle size={11} />
+                      <span>Błąd zapisu</span>
+                    </Show>
+                  </span>
+                </Show>
               </div>
               <button
                 type="button"
@@ -420,7 +514,12 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
                   class="form-control"
                   rows={5}
                   value={description()}
-                  onInput={(e) => setDescription(e.currentTarget.value)}
+                  onInput={(e) => {
+                    if (checklistAutosave.hasPending()) {
+                      checklistAutosave.cancel();
+                    }
+                    setDescription(e.currentTarget.value);
+                  }}
                   placeholder="Dodaj szczegółowy opis..."
                 />
               }
@@ -710,7 +809,7 @@ export const TaskModal: Component<TaskModalProps> = (props) => {
         </div>
         
         <div class="modal-footer">
-          <button class="btn btn-secondary" onClick={props.onClose}>Anuluj</button>
+          <button class="btn btn-secondary" onClick={handleCancel}>Anuluj</button>
           <button class="btn btn-primary" onClick={handleSave} disabled={isSaving() || !title().trim()}>
             {isSaving() ? 'Zapisywanie...' : 'Zapisz Zmiany'}
           </button>

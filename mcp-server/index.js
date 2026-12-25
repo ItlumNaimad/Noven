@@ -628,6 +628,11 @@ export async function handleToolCall(name, args = {}) {
         `/api/projects/${encodeURIComponent(args.project_id)}/notes/${encodeURIComponent(args.note_id)}`
       );
 
+    case 'noven_get_note_outline':
+      return await callNovenApi(
+        `/api/projects/${encodeURIComponent(args.project_id)}/notes/${encodeURIComponent(args.note_id)}/outline`
+      );
+
     case 'noven_create_note': {
       const lockErr = assertResourceUnlocked(
         [`projects/${args.project_id}`, args.file_path].filter(Boolean),

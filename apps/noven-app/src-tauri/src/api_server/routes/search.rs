@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Query, State},
+    extract::{Path, Query, State},
     response::IntoResponse,
     routing::get,
     Json, Router,
@@ -7,9 +7,47 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use crate::api_server::error::ApiError;
 use crate::api_server::routes::AppState;
+use crate::services::note_outline::{extract_note_outline, OutlineAnchor, OutlineHeading};
+use crate::services::NoteService;
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/api/search", get(unified_search))
+    Router::new()
+        .route("/api/search", get(unified_search))
+        .route("/api/projects/:pid/notes/:nid/outline", get(get_note_outline))
+}
+
+#[derive(Serialize)]
+pub struct NoteOutlineResponse {
+    pub note_id: String,
+    pub project_id: String,
+    pub title: String,
+    pub content_hash: String,
+    pub line_count: usize,
+    pub headings: Vec<OutlineHeading>,
+    pub anchors: Vec<OutlineAnchor>,
+    pub updated_at: String,
+}
+
+async fn get_note_outline(
+    State(state): State<AppState>,
+    Path((pid, nid)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    let note = NoteService::get_note(&state.db, &nid)?;
+    if note.project_id != pid {
+        return Err(ApiError::NotFound("Notatka nie należy do projektu".to_string()));
+    }
+
+    let outline = extract_note_outline(&note.content);
+    Ok(Json(NoteOutlineResponse {
+        note_id: note.id,
+        project_id: note.project_id,
+        title: note.title,
+        content_hash: outline.content_hash,
+        line_count: outline.line_count,
+        headings: outline.headings,
+        anchors: outline.anchors,
+        updated_at: note.updated_at,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -586,5 +624,68 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res_limited["total"], 1);
+    }
+
+    #[tokio::test]
+    async fn test_get_note_outline_endpoint() {
+        let token = "outline_tok";
+        let port = spawn_test_api(token).await;
+        let base = format!("http://127.0.0.1:{port}");
+        let client = reqwest::Client::new();
+
+        let proj: serde_json::Value = client
+            .post(format!("{base}/api/projects"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "name": "Outline Proj" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let pid = proj["id"].as_str().unwrap().to_string();
+
+        let content = "# Wstęp @id{intro}\n```md\n## Ignored\n```\n## Detale @id{details}\n";
+        let created: serde_json::Value = client
+            .post(format!("{base}/api/projects/{pid}/notes"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({
+                "title": "Plan",
+                "content": content
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let nid = created["id"].as_str().unwrap().to_string();
+        let expected_hash = created["content_hash"].as_str().unwrap().to_string();
+
+        let outline: serde_json::Value = client
+            .get(format!("{base}/api/projects/{pid}/notes/{nid}/outline"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+
+        assert_eq!(outline["note_id"], nid);
+        assert_eq!(outline["content_hash"], expected_hash);
+        assert_eq!(outline["headings"].as_array().unwrap().len(), 2);
+        assert_eq!(outline["headings"][0]["anchor"], "intro");
+        assert_eq!(outline["headings"][1]["line"], 5);
+        assert_eq!(outline["anchors"].as_array().unwrap().len(), 2);
+
+        // Wrong project returns 404
+        let bad_proj = client
+            .get(format!("{base}/api/projects/other-pid/notes/{nid}/outline"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_proj.status(), reqwest::StatusCode::NOT_FOUND);
     }
 }
