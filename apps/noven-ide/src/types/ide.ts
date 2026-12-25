@@ -8,7 +8,14 @@ export type BottomPanelTab = 'terminal' | 'problems' | 'output' | 'git';
 
 export type ExplorerTab = 'files' | 'noven';
 
-export type ActivityPanel = 'explorer' | 'search' | 'git' | 'debug' | 'kanban';
+export type ActivityPanel =
+  | 'explorer'
+  | 'search'
+  | 'git'
+  | 'debug'
+  | 'marketplace'
+  | 'extensions'
+  | 'kanban';
 
 export type IdeTabKind = 'editor' | 'kanban' | 'conflict';
 
@@ -518,4 +525,76 @@ export interface ScaffoldStarterResult {
   target_dir: string;
   nvt_doc_path: string;
   files_created: string[];
+}
+
+// Marketplace (Issue #38)
+export type MarketplaceTrustLevel = 'verified' | 'community' | 'local_unverified';
+export type MarketplaceCategory = 'theme' | 'language_pack' | 'extension' | 'snippet_pack';
+
+export interface MarketplaceCatalogItem {
+  id: string;
+  name: string;
+  publisher: string;
+  version: string;
+  description: string;
+  category: MarketplaceCategory;
+  trust_level: MarketplaceTrustLevel;
+  downloads?: number;
+}
+
+export interface MarketplaceDeclarativeAsset {
+  kind: string;
+  id?: string | null;
+  label?: string | null;
+  path: string;
+}
+
+export interface InstalledMarketplacePackage {
+  id: string;
+  name: string;
+  publisher: string;
+  version: string;
+  description: string;
+  category: MarketplaceCategory;
+  trust_level: MarketplaceTrustLevel;
+  source: string;
+  sha256: string;
+  assets: MarketplaceDeclarativeAsset[];
+  installed_at: string;
+}
+
+// WASM Extensions Sandbox (Issue #39)
+export type ExtensionPermission = 'fs_read' | 'fs_write' | 'network' | 'commands';
+
+export interface ExtensionManifest {
+  id: string;
+  name: string;
+  version: string;
+  entry_wasm: string;
+  permissions: ExtensionPermission[];
+  description: string;
+}
+
+export interface PermissionAuditEvent {
+  timestamp: string;
+  extension_id: string;
+  permission: ExtensionPermission;
+  action: string;
+  allowed: boolean;
+  reason: string;
+}
+
+export interface PermissionCheckResult {
+  extension_id: string;
+  permission: ExtensionPermission;
+  allowed: boolean;
+  reason: string;
+  recorded_at: string;
+}
+
+export interface InstalledExtension {
+  manifest: ExtensionManifest;
+  granted_permissions: Record<ExtensionPermission, boolean>;
+  audit_trail: PermissionAuditEvent[];
+  enabled: boolean;
 }

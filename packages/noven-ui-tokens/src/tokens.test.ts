@@ -6,6 +6,27 @@ import {
   validateNvThemeV1,
   type NvThemeV1,
 } from './index.ts';
+import { ANSI_16_KEYS, NVTHEME_VARIANTS, serializeNvTheme } from './nvtheme.ts';
+import { applyNvThemeTokens } from './themeManager.ts';
+
+const VALID_ANSI_16: Record<string, string> = {
+  black: '#000000',
+  red: '#ef4444',
+  green: '#10b981',
+  yellow: '#f59e0b',
+  blue: '#3b82f6',
+  magenta: '#a855f7',
+  cyan: '#06b6d4',
+  white: '#e5e7eb',
+  brightBlack: '#4b5563',
+  brightRed: '#f87171',
+  brightGreen: '#34d399',
+  brightYellow: '#fbbf24',
+  brightBlue: '#60a5fa',
+  brightMagenta: '#c084fc',
+  brightCyan: '#22d3ee',
+  brightWhite: '#ffffff',
+};
 
 describe('@noven/ui-tokens', () => {
   beforeEach(() => {
@@ -55,67 +76,93 @@ describe('@noven/ui-tokens', () => {
     expect(themeManager.getAnimationsEnabled()).toBe(false);
   });
 
-  it('validates safe .nvtheme v1 payloads', () => {
-    const res = validateNvThemeV1({
-      schema_version: 1,
-      id: 'noven-catalyst',
-      name: 'Noven Catalyst',
-      variant: 'dark',
-      author: 'Noven Team',
-      ui_tokens: {
-        '--bg-primary': '#0f1016',
-        '--accent': '#6366f1',
-      },
-      syntax_tokens: {
-        keyword: '#c084fc',
-        string: '#34d399',
-      },
-      terminal_ansi: {
-        black: '#000000',
-      },
-      icon_overrides: {
-        folder: 'folder-open',
-      },
-    });
+  it('validates safe 4-section .nvtheme v1 payloads across all variants including high-contrast', () => {
+    expect(NVTHEME_VARIANTS).toEqual(['dark', 'light', 'midnight', 'high-contrast']);
+    expect(ANSI_16_KEYS).toHaveLength(16);
 
-    expect(res.valid).toBe(true);
-    expect(res.errors).toEqual([]);
-    expect(res.theme?.id).toBe('noven-catalyst');
+    for (const variant of NVTHEME_VARIANTS) {
+      const res = validateNvThemeV1({
+        schema_version: 1,
+        id: `noven-catalyst-${variant}`,
+        name: `Noven Catalyst (${variant})`,
+        variant,
+        author: 'Noven Team',
+        ui_tokens: {
+          '--bg-primary': '#0f1016',
+          '--accent': '#6366f1',
+        },
+        syntax_tokens: {
+          keyword: '#c084fc',
+          string: '#34d399',
+        },
+        terminal_ansi: { ...VALID_ANSI_16 },
+        icon_overrides: {
+          folder: 'folder-open',
+        },
+      });
+
+      expect(res.valid).toBe(true);
+      expect(res.errors).toEqual([]);
+      expect(res.theme?.id).toBe(`noven-catalyst-${variant}`);
+      expect(res.theme?.variant).toBe(variant);
+    }
   });
 
-  it('rejects unsafe .nvtheme payloads with url(, <script, expression(, or invalid schema/variant', () => {
-    const urlRes = validateNvThemeV1({
+  it('rejects incomplete or invalid terminal_ansi 16-color palettes when present', () => {
+    const partialAnsi = { ...VALID_ANSI_16 };
+    delete partialAnsi.brightWhite;
+
+    const missingKeyRes = validateNvThemeV1({
       schema_version: 1,
-      id: 'evil-url',
-      name: 'Evil URL',
+      id: 'partial-ansi',
+      name: 'Partial ANSI',
       variant: 'dark',
-      ui_tokens: { '--bg-primary': 'url(https://evil.example/track.png)' },
-      syntax_tokens: {},
+      ui_tokens: { '--bg-primary': '#000000' },
+      syntax_tokens: { keyword: '#ffffff' },
+      terminal_ansi: partialAnsi,
     });
-    expect(urlRes.valid).toBe(false);
-    expect(urlRes.errors.some((e) => e.includes('url('))).toBe(true);
+    expect(missingKeyRes.valid).toBe(false);
+    expect(missingKeyRes.errors.some((e) => e.includes('terminal_ansi.brightWhite'))).toBe(true);
 
-    const scriptRes = validateNvThemeV1({
+    const invalidHexRes = validateNvThemeV1({
       schema_version: 1,
-      id: 'evil-script',
-      name: 'Evil Script',
-      variant: 'light',
-      ui_tokens: {},
-      syntax_tokens: { comment: '<script>alert(1)</script>' },
+      id: 'bad-hex-ansi',
+      name: 'Bad Hex ANSI',
+      variant: 'dark',
+      ui_tokens: { '--bg-primary': '#000000' },
+      syntax_tokens: { keyword: '#ffffff' },
+      terminal_ansi: { ...VALID_ANSI_16, red: 'not-a-hex' },
     });
-    expect(scriptRes.valid).toBe(false);
-    expect(scriptRes.errors.some((e) => e.includes('<script'))).toBe(true);
+    expect(invalidHexRes.valid).toBe(false);
+    expect(invalidHexRes.errors.some((e) => e.includes('terminal_ansi.red'))).toBe(true);
+  });
 
-    const exprRes = validateNvThemeV1({
-      schema_version: 1,
-      id: 'evil-expr',
-      name: 'Evil Expr',
-      variant: 'midnight',
-      ui_tokens: { '--bg-primary': 'expression(alert(1))' },
-      syntax_tokens: {},
-    });
-    expect(exprRes.valid).toBe(false);
-    expect(exprRes.errors.some((e) => e.includes('expression('))).toBe(true);
+  it('rejects CSS injection patterns including url(, expression(, @import, <script, javascript:, ;, {, and }', () => {
+    const cases: Array<{ value: string; label: string; section?: 'ui_tokens' | 'syntax_tokens' | 'icon_overrides' }> = [
+      { value: 'url(https://evil.example/track.png)', label: 'url(' },
+      { value: 'expression(alert(1))', label: 'expression(' },
+      { value: '@import "https://evil.example/x.css"', label: '@import' },
+      { value: '<script>alert(1)</script>', label: '<script', section: 'syntax_tokens' },
+      { value: 'javascript:alert(1)', label: 'javascript:', section: 'icon_overrides' },
+      { value: '#000000; background: red', label: ';' },
+      { value: '#000000 { color: red', label: '{' },
+      { value: '#000000 } body', label: '}' },
+    ];
+
+    for (const tc of cases) {
+      const section = tc.section ?? 'ui_tokens';
+      const res = validateNvThemeV1({
+        schema_version: 1,
+        id: 'evil-theme',
+        name: 'Evil Theme',
+        variant: 'dark',
+        ui_tokens: section === 'ui_tokens' ? { '--bg-primary': tc.value } : {},
+        syntax_tokens: section === 'syntax_tokens' ? { comment: tc.value } : {},
+        ...(section === 'icon_overrides' ? { icon_overrides: { folder: tc.value } } : {}),
+      });
+      expect(res.valid).toBe(false);
+      expect(res.errors.some((e) => e.includes(tc.label))).toBe(true);
+    }
 
     const badSchemaRes = validateNvThemeV1({
       schema_version: 2,
@@ -127,6 +174,46 @@ describe('@noven/ui-tokens', () => {
     });
     expect(badSchemaRes.valid).toBe(false);
     expect(badSchemaRes.errors.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('serializes .nvtheme v1 canonically and round-trips through validateNvThemeV1', () => {
+    const themeA: NvThemeV1 = {
+      schema_version: 1,
+      id: 'canonical-demo',
+      name: 'Canonical Demo',
+      variant: 'high-contrast',
+      author: 'Noven',
+      ui_tokens: { '--text-primary': '#ffffff', '--bg-primary': '#000000' },
+      syntax_tokens: { string: '#34d399', keyword: '#60a5fa' },
+      terminal_ansi: { ...VALID_ANSI_16 },
+      icon_overrides: { file: 'file-code', folder: 'folder-open' },
+    };
+
+    const themeB: NvThemeV1 = {
+      icon_overrides: { folder: 'folder-open', file: 'file-code' },
+      terminal_ansi: Object.fromEntries(Object.entries(VALID_ANSI_16).reverse()),
+      syntax_tokens: { keyword: '#60a5fa', string: '#34d399' },
+      ui_tokens: { '--bg-primary': '#000000', '--text-primary': '#ffffff' },
+      author: 'Noven',
+      variant: 'high-contrast',
+      name: 'Canonical Demo',
+      id: 'canonical-demo',
+      schema_version: 1,
+    };
+
+    const jsonA = serializeNvTheme(themeA);
+    const jsonB = serializeNvTheme(themeB);
+    expect(jsonA).toBe(jsonB);
+
+    const parsed = validateNvThemeV1(JSON.parse(jsonA));
+    expect(parsed.valid).toBe(true);
+    expect(parsed.theme).toEqual(themeA);
+    expect(() =>
+      serializeNvTheme({
+        ...themeA,
+        ui_tokens: { '--bg-primary': '#000; color: red' },
+      })
+    ).toThrow(/Invalid NvThemeV1/);
   });
 
   it('applies valid NvThemeV1 tokens, exposes terminal_ansi, and cleans up on clear or standard theme switch', () => {
@@ -144,6 +231,7 @@ describe('@noven/ui-tokens', () => {
         keyword: '#34d399',
       },
       terminal_ansi: {
+        ...VALID_ANSI_16,
         background: '#05080a',
         foreground: '#ecfdf5',
         green: '#10b981',
@@ -158,6 +246,7 @@ describe('@noven/ui-tokens', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('midnight');
     expect(document.documentElement.getAttribute('data-nvtheme')).toBe('obsidian-emerald');
     expect(themeManager.getActiveTerminalAnsi()).toEqual({
+      ...VALID_ANSI_16,
       background: '#05080a',
       foreground: '#ecfdf5',
       green: '#10b981',
@@ -181,5 +270,40 @@ describe('@noven/ui-tokens', () => {
         syntax_tokens: {},
       })
     ).toThrow(/Invalid NvThemeV1/);
+  });
+
+  it('supports live-sync applyNvThemeTokens on custom root without mutating documentElement', () => {
+    const customTheme: NvThemeV1 = {
+      schema_version: 1,
+      id: 'hc-preview',
+      name: 'High Contrast Preview',
+      variant: 'high-contrast',
+      ui_tokens: {
+        '--bg-primary': '#000000',
+        '--text-primary': '#ffff00',
+        'ide-border-focus': '#00ffff',
+      },
+      syntax_tokens: { keyword: '#00ffff' },
+      terminal_ansi: { ...VALID_ANSI_16 },
+      icon_overrides: { folder: 'folder-open' },
+    };
+
+    const previewEl = document.createElement('div');
+    applyNvThemeTokens(customTheme, 'high-contrast', previewEl);
+
+    expect(previewEl.getAttribute('data-theme')).toBe('high-contrast');
+    expect(previewEl.getAttribute('data-nvtheme')).toBe('hc-preview');
+    expect(previewEl.style.getPropertyValue('--bg-primary')).toBe('#000000');
+    expect(previewEl.style.getPropertyValue('--text-primary')).toBe('#ffff00');
+    expect(previewEl.style.getPropertyValue('--ide-border-focus')).toBe('#00ffff');
+
+    // Global document root stays untouched
+    expect(document.documentElement.getAttribute('data-nvtheme')).toBeNull();
+    expect(themeManager.getActiveNvTheme()).toBeNull();
+
+    // Rejects invalid variant
+    expect(() =>
+      applyNvThemeTokens(customTheme, 'sepia' as never, previewEl)
+    ).toThrow(/Invalid NvThemeVariant/);
   });
 });

@@ -2738,3 +2738,28 @@ button {
   font-size: 11px;
   font-family: var(--font-mono);
 }
+
+/* Marketplace & WASM Extensions Sandbox Panels (Issues #38, #39) */
+.marketplace-panel,
+.extensions-sandbox-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.marketplace-import-btn:hover:not(:disabled),
+.marketplace-install-btn:hover:not(:disabled) {
+  border-color: var(--accent-border, rgba(99, 102, 241, 0.45));
+  background: var(--accent-subtle, rgba(99, 102, 241, 0.18));
+}
+
+.marketplace-import-btn:disabled,
+.marketplace-install-btn:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.marketplace-item-card:hover {
+  background: rgba(255, 255, 255, 0.02);
+}

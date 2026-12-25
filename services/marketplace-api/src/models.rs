@@ -24,11 +24,15 @@ pub struct NvPkgManifest {
     pub author: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub kind: PackageKind,
     #[serde(default)]
     pub entry_paths: Vec<String>,
     #[serde(default)]
     pub permissions: Vec<String>,
+    #[serde(default)]
+    pub wasm_permissions: Vec<String>,
     #[serde(default)]
     pub nvtheme: Option<serde_json::Value>,
 }
@@ -49,6 +53,8 @@ pub struct PackageSummary {
     pub name: String,
     pub author: String,
     pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub kind: PackageKind,
     pub latest_version: String,
     pub trust_status: PackageTrustStatus,
@@ -94,9 +100,19 @@ pub struct DownloadResponse {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+pub struct ListParams {
+    #[serde(default)]
+    pub kind: Option<PackageKind>,
+    #[serde(default)]
+    pub verified: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct SearchParams {
     #[serde(default)]
     pub q: Option<String>,
     #[serde(default)]
     pub kind: Option<PackageKind>,
+    #[serde(default)]
+    pub verified: Option<bool>,
 }

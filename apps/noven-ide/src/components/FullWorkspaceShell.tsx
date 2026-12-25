@@ -25,8 +25,10 @@ import GitBranch from 'lucide-solid/icons/git-branch';
 import GitCompare from 'lucide-solid/icons/git-compare';
 import KanbanIcon from 'lucide-solid/icons/kanban';
 import Lock from 'lucide-solid/icons/lock';
+import Package from 'lucide-solid/icons/package';
 import PanelRight from 'lucide-solid/icons/panel-right';
 import Plus from 'lucide-solid/icons/plus';
+import Puzzle from 'lucide-solid/icons/puzzle';
 import RefreshCw from 'lucide-solid/icons/refresh-cw';
 import Save from 'lucide-solid/icons/save';
 import Search from 'lucide-solid/icons/search';
@@ -48,7 +50,13 @@ import type { LiteTab, LockEntry, WorkspaceTreeNode } from '../types/ide';
 import { ConflictDiffView } from './ConflictDiffView';
 import { ContextHudPanel } from './ContextHudPanel';
 import { DebugPanel } from './DebugPanel';
+import { ExtensionsPermissionsPanel } from './ExtensionsPermissionsPanel';
 import { KanbanTabView } from './KanbanTabView';
+import {
+  MarketplacePanel,
+  type MarketplaceCategoryFilter,
+  type MarketplaceItem,
+} from './MarketplacePanel';
 import { StatusBar } from './StatusBar';
 import { TerminalPanel } from './TerminalPanel';
 
@@ -145,6 +153,10 @@ export const FullWorkspaceShell: Component = () => {
   const [searchQuery, setSearchQuery] = createSignal('');
   const [forceUnlockedIds, setForceUnlockedIds] = createSignal<Record<string, boolean>>({});
   const [saving, setSaving] = createSignal(false);
+  const [marketplaceItems, setMarketplaceItems] = createSignal<MarketplaceItem[] | undefined>(
+    undefined
+  );
+  const [installedPackageIds, setInstalledPackageIds] = createSignal<string[]>([]);
 
   const activeTab = createMemo(() => editorStore.activeTab());
   const ctx = createMemo(() => ideStore.projectContext());
@@ -357,6 +369,44 @@ export const FullWorkspaceShell: Component = () => {
     editorStore.openKanbanTab(pid, ideStore.workspaceName());
   };
 
+  const refreshMarketplace = async (
+    query = '',
+    category: MarketplaceCategoryFilter = 'all'
+  ) => {
+    try {
+      const [results, installed] = await Promise.all([
+        ideApi.marketplaceSearch(query || null, category === 'all' ? null : category),
+        ideApi.marketplaceListInstalled(),
+      ]);
+      if (results.length > 0 || query.trim().length > 0 || category !== 'all') {
+        setMarketplaceItems(results);
+      }
+      setInstalledPackageIds(installed.map((pkg) => pkg.id));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      ideStore.appendOutputLog(`[Marketplace] Search failed: ${msg}`);
+    }
+  };
+
+  const handleMarketplaceInstall = (item: MarketplaceItem) => {
+    setInstalledPackageIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+    ideStore.appendOutputLog(`[Marketplace] Installed ${item.id} v${item.version}`);
+  };
+
+  const handleMarketplaceImportVsix = async (manifestJson?: string) => {
+    const raw =
+      manifestJson ??
+      (typeof window !== 'undefined'
+        ? window.prompt('Paste declarative .vsix manifest JSON (themes/grammars only):') ?? ''
+        : '');
+    if (!raw.trim()) return;
+    const pkg = await ideApi.marketplaceImportVsix(raw);
+    setInstalledPackageIds((prev) => (prev.includes(pkg.id) ? prev : [...prev, pkg.id]));
+    ideStore.appendOutputLog(
+      `[Marketplace] Imported declarative VSIX ${pkg.id} (${pkg.trust_level})`
+    );
+  };
+
   return (
     <div class="full-ide-shell" data-testid="full-ide-view">
       <div class="full-ide-body">
@@ -412,6 +462,33 @@ export const FullWorkspaceShell: Component = () => {
               aria-label="Debugger"
             >
               <Bug size={18} />
+            </button>
+
+            <button
+              type="button"
+              class="activity-btn"
+              classList={{ 'is-active': ideStore.activeActivityPanel() === 'marketplace' }}
+              data-testid="activity-marketplace"
+              onClick={() => {
+                ideStore.setActiveActivityPanel('marketplace');
+                void refreshMarketplace();
+              }}
+              title="Marketplace & Declarative VSIX"
+              aria-label="Marketplace"
+            >
+              <Package size={18} />
+            </button>
+
+            <button
+              type="button"
+              class="activity-btn"
+              classList={{ 'is-active': ideStore.activeActivityPanel() === 'extensions' }}
+              data-testid="activity-extensions"
+              onClick={() => ideStore.setActiveActivityPanel('extensions')}
+              title="WASM Extensions Sandbox Permissions"
+              aria-label="Extensions Sandbox"
+            >
+              <Puzzle size={18} />
             </button>
 
             <button
@@ -664,6 +741,20 @@ export const FullWorkspaceShell: Component = () => {
 
           <Show when={ideStore.activeActivityPanel() === 'debug'}>
             <DebugPanel />
+          </Show>
+
+          <Show when={ideStore.activeActivityPanel() === 'marketplace'}>
+            <MarketplacePanel
+              items={marketplaceItems()}
+              installedIds={installedPackageIds()}
+              onSearch={(query, category) => void refreshMarketplace(query, category)}
+              onInstall={handleMarketplaceInstall}
+              onImportVsix={handleMarketplaceImportVsix}
+            />
+          </Show>
+
+          <Show when={ideStore.activeActivityPanel() === 'extensions'}>
+            <ExtensionsPermissionsPanel />
           </Show>
 
           {/* Pinned ACTIVE ISKRA ATOMS card */}

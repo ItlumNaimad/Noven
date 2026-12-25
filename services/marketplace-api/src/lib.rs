@@ -1,24 +1,28 @@
 pub mod models;
+pub mod security;
+pub mod store;
 
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
-use chrono::Utc;
 use models::{
-    DownloadResponse, NvPkgManifest, PackageDetail, PackageKind, PackageSummary,
-    PackageTrustStatus, PackageVersion, PublishRequest, RatingInput, SearchParams,
+    ListParams, PackageDetail, PackageSummary, PublishRequest, RatingInput, SearchParams,
+};
+pub use security::{
+    is_valid_ed25519_signature, is_valid_package_id, is_valid_semver, scan_publish_request,
+    validate_package_manifest, DefaultSignatureVerifier, SignatureMetadata, SignatureVerifier,
 };
 use serde::Serialize;
-use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
+pub use store::{
+    compute_etag, if_none_match_matches, DownloadOutcome, InMemoryPackageStore, MarketplaceStore,
+    PackageStore, StoreFuture,
+};
 use thiserror::Error;
-use tokio::sync::RwLock;
 
 #[derive(Debug, Error)]
 pub enum MarketplaceError {
@@ -61,531 +65,6 @@ impl IntoResponse for MarketplaceError {
     }
 }
 
-pub fn is_valid_package_id(id: &str) -> bool {
-    let trimmed = id.trim();
-    if trimmed.len() < 3 || trimmed.len() > 64 || trimmed.contains("..") {
-        return false;
-    }
-    let mut chars = trimmed.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !first.is_ascii_alphanumeric() {
-        return false;
-    }
-    trimmed
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
-}
-
-pub fn is_valid_semver(version: &str) -> bool {
-    let core = version
-        .split(['-', '+'])
-        .next()
-        .unwrap_or_default();
-    let parts: Vec<&str> = core.split('.').collect();
-    if parts.len() != 3 {
-        return false;
-    }
-    parts
-        .iter()
-        .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
-}
-
-fn contains_path_traversal_or_absolute(raw_path: &str) -> bool {
-    let p = raw_path.trim();
-    if p.is_empty() || p.contains('\0') {
-        return true;
-    }
-    if p.starts_with('/') || p.starts_with('\\') {
-        return true;
-    }
-    let bytes = p.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        return true;
-    }
-    p.split(['/', '\\']).any(|seg| seg == "..")
-}
-
-fn contains_unsafe_css(raw: &str) -> Option<&'static str> {
-    let lower = raw.to_ascii_lowercase();
-    if lower.contains("url(") || lower.contains("url (") {
-        return Some("url(");
-    }
-    if lower.contains("<script") {
-        return Some("<script");
-    }
-    if lower.contains("expression(") || lower.contains("expression (") {
-        return Some("expression(");
-    }
-    if lower.contains("@import") {
-        return Some("@import");
-    }
-    if lower.contains("javascript:") {
-        return Some("javascript:");
-    }
-    None
-}
-
-fn validate_nvtheme_payload(value: &serde_json::Value) -> Result<(), MarketplaceError> {
-    let obj = value.as_object().ok_or_else(|| {
-        MarketplaceError::Validation("nvtheme payload must be a JSON object".to_string())
-    })?;
-
-    let schema_ver = obj
-        .get("schema_version")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-    if schema_ver != 1 {
-        return Err(MarketplaceError::Validation(format!(
-            "Unsupported nvtheme schema_version: {schema_ver} (expected 1)"
-        )));
-    }
-
-    let theme_id = obj
-        .get("id")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default();
-    if !is_valid_package_id(theme_id) {
-        return Err(MarketplaceError::Validation(
-            "nvtheme.id must be a valid slug identifier".to_string(),
-        ));
-    }
-
-    let variant = obj
-        .get("variant")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default();
-    if !matches!(variant, "dark" | "light" | "midnight" | "high-contrast") {
-        return Err(MarketplaceError::Validation(format!(
-            "Unsupported nvtheme variant: '{variant}'"
-        )));
-    }
-
-    for section in ["ui_tokens", "syntax_tokens", "terminal_ansi", "icon_overrides"] {
-        if let Some(map_val) = obj.get(section) {
-            let map = map_val.as_object().ok_or_else(|| {
-                MarketplaceError::Validation(format!("nvtheme.{section} must be a key-value map"))
-            })?;
-            for (k, v) in map {
-                let s = v.as_str().ok_or_else(|| {
-                    MarketplaceError::Validation(format!(
-                        "nvtheme.{section}.{k} must be a string"
-                    ))
-                })?;
-                if let Some(pattern) = contains_unsafe_css(k).or_else(|| contains_unsafe_css(s)) {
-                    return Err(MarketplaceError::SecurityViolation(format!(
-                        "Unsafe CSS token '{pattern}' detected in nvtheme.{section}.{k}"
-                    )));
-                }
-            }
-        }
-    }
-
-    Ok(())
-}
-
-pub fn validate_package_manifest(manifest: &NvPkgManifest) -> Result<(), MarketplaceError> {
-    if !is_valid_package_id(&manifest.id) {
-        return Err(MarketplaceError::Validation(format!(
-            "Invalid package id '{}'",
-            manifest.id
-        )));
-    }
-    if manifest.name.trim().is_empty() {
-        return Err(MarketplaceError::Validation(
-            "Package name must not be empty".to_string(),
-        ));
-    }
-    if manifest.author.trim().is_empty() {
-        return Err(MarketplaceError::Validation(
-            "Package author must not be empty".to_string(),
-        ));
-    }
-    if !is_valid_semver(&manifest.version) {
-        return Err(MarketplaceError::Validation(format!(
-            "Invalid semver version '{}'",
-            manifest.version
-        )));
-    }
-
-    for entry in &manifest.entry_paths {
-        if contains_path_traversal_or_absolute(entry) {
-            return Err(MarketplaceError::SecurityViolation(format!(
-                "Disallowed entry path '{entry}' (path traversal or absolute path)"
-            )));
-        }
-    }
-
-    for perm in &manifest.permissions {
-        if perm.trim().is_empty() || perm.contains("..") {
-            return Err(MarketplaceError::SecurityViolation(format!(
-                "Invalid permission declaration '{perm}'"
-            )));
-        }
-    }
-
-    if manifest.kind == PackageKind::Theme {
-        let theme = manifest.nvtheme.as_ref().ok_or_else(|| {
-            MarketplaceError::Validation("Theme packages must include an nvtheme payload".to_string())
-        })?;
-        validate_nvtheme_payload(theme)?;
-    } else if let Some(theme) = &manifest.nvtheme {
-        validate_nvtheme_payload(theme)?;
-    }
-
-    Ok(())
-}
-
-pub struct SignatureMetadata<'a> {
-    pub package_id: &'a str,
-    pub version: &'a str,
-    pub sha256: &'a str,
-    pub ed25519_signature: &'a str,
-    pub public_key_id: &'a str,
-    pub artifact_payload: &'a str,
-}
-
-pub trait SignatureVerifier: Send + Sync {
-    fn verify(&self, meta: &SignatureMetadata<'_>) -> Result<PackageTrustStatus, MarketplaceError>;
-}
-
-#[derive(Default)]
-pub struct DefaultSignatureVerifier;
-
-impl SignatureVerifier for DefaultSignatureVerifier {
-    fn verify(&self, meta: &SignatureMetadata<'_>) -> Result<PackageTrustStatus, MarketplaceError> {
-        let sha = meta.sha256.trim();
-        if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(MarketplaceError::InvalidSignature(
-                "sha256 must be a 64-character hex digest".to_string(),
-            ));
-        }
-
-        let sig = meta.ed25519_signature.trim();
-        if sig.len() < 64 {
-            return Err(MarketplaceError::InvalidSignature(
-                "ed25519_signature must be at least 64 characters".to_string(),
-            ));
-        }
-
-        let key_id = meta.public_key_id.trim();
-        if key_id.is_empty() {
-            return Err(MarketplaceError::InvalidSignature(
-                "public_key_id must not be empty".to_string(),
-            ));
-        }
-
-        if meta.artifact_payload.is_empty() {
-            return Err(MarketplaceError::InvalidSignature(
-                "artifact_payload must not be empty".to_string(),
-            ));
-        }
-
-        if key_id.starts_with("noven-verified-") {
-            Ok(PackageTrustStatus::Verified)
-        } else {
-            Ok(PackageTrustStatus::Community)
-        }
-    }
-}
-
-pub type StoreFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, MarketplaceError>> + Send + 'a>>;
-
-pub trait PackageStore: Send + Sync {
-    fn list_packages(&self) -> StoreFuture<'_, Vec<PackageSummary>>;
-    fn search_packages<'a>(
-        &'a self,
-        query: &'a str,
-        kind: Option<PackageKind>,
-    ) -> StoreFuture<'a, Vec<PackageSummary>>;
-    fn get_package<'a>(&'a self, id: &'a str) -> StoreFuture<'a, PackageDetail>;
-    fn download_version<'a>(
-        &'a self,
-        id: &'a str,
-        version: &'a str,
-    ) -> StoreFuture<'a, DownloadResponse>;
-    fn rate_package<'a>(
-        &'a self,
-        id: &'a str,
-        rating: RatingInput,
-    ) -> StoreFuture<'a, PackageSummary>;
-    fn publish_package(
-        &self,
-        req: PublishRequest,
-        trust_status: PackageTrustStatus,
-    ) -> StoreFuture<'_, PackageDetail>;
-}
-
-struct StoredPackage {
-    detail: PackageDetail,
-    ratings: Vec<RatingInput>,
-}
-
-#[derive(Default)]
-pub struct InMemoryPackageStore {
-    packages: RwLock<HashMap<String, StoredPackage>>,
-}
-
-impl InMemoryPackageStore {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn with_tier1_defaults() -> Self {
-        let mut map = HashMap::new();
-        let now = Utc::now().to_rfc3339();
-        let seed = [
-            (
-                "noven.pack.godot-csharp",
-                "Godot & C# Pack",
-                "Noven Team",
-                "GDScript (TcpClient :6005) & C# (csharp-ls) support for Noven IDE",
-                PackageKind::LanguagePack,
-                vec!["lsp:tcp:127.0.0.1:6005".to_string(), "dap:tcp:127.0.0.1:6006".to_string()],
-            ),
-            (
-                "noven.pack.cpp-cmake",
-                "C/C++ & CMake Pack",
-                "Noven Team",
-                "clangd, lldb-dap, and compile_commands.json generator",
-                PackageKind::LanguagePack,
-                vec!["lsp:stdio:clangd".to_string(), "dap:stdio:lldb-dap".to_string()],
-            ),
-            (
-                "noven.pack.go-devops",
-                "Go & DevOps Pack",
-                "Noven Team",
-                "gopls, dlv dap, YAML SchemaStore, and SQLite RO inspector",
-                PackageKind::LanguagePack,
-                vec!["lsp:stdio:gopls".to_string(), "dap:stdio:dlv".to_string()],
-            ),
-        ];
-
-        for (id, name, author, desc, kind, perms) in seed {
-            let summary = PackageSummary {
-                id: id.to_string(),
-                name: name.to_string(),
-                author: author.to_string(),
-                description: desc.to_string(),
-                kind,
-                latest_version: "1.0.0".to_string(),
-                trust_status: PackageTrustStatus::Verified,
-                downloads: 0,
-                average_rating: 5.0,
-                rating_count: 1,
-            };
-            let version = PackageVersion {
-                version: "1.0.0".to_string(),
-                sha256: "a".repeat(64),
-                ed25519_signature: "b".repeat(128),
-                public_key_id: "noven-verified-root".to_string(),
-                artifact_payload: format!("{{\"id\":\"{id}\"}}"),
-                published_at: now.clone(),
-            };
-            map.insert(
-                id.to_string(),
-                StoredPackage {
-                    detail: PackageDetail {
-                        summary,
-                        versions: vec![version],
-                        permissions: perms,
-                    },
-                    ratings: vec![RatingInput {
-                        score: 5,
-                        review: Some("Official Tier-1 Pack".to_string()),
-                        author: "noven-team".to_string(),
-                    }],
-                },
-            );
-        }
-
-        Self {
-            packages: RwLock::new(map),
-        }
-    }
-}
-
-impl PackageStore for InMemoryPackageStore {
-    fn list_packages(&self) -> StoreFuture<'_, Vec<PackageSummary>> {
-        Box::pin(async move {
-            let guard = self.packages.read().await;
-            let mut items: Vec<PackageSummary> =
-                guard.values().map(|p| p.detail.summary.clone()).collect();
-            items.sort_by(|a, b| a.id.cmp(&b.id));
-            Ok(items)
-        })
-    }
-
-    fn search_packages<'a>(
-        &'a self,
-        query: &'a str,
-        kind: Option<PackageKind>,
-    ) -> StoreFuture<'a, Vec<PackageSummary>> {
-        Box::pin(async move {
-            let needle = query.trim().to_ascii_lowercase();
-            let guard = self.packages.read().await;
-            let mut items: Vec<PackageSummary> = guard
-                .values()
-                .map(|p| &p.detail.summary)
-                .filter(|s| kind.is_none() || kind == Some(s.kind))
-                .filter(|s| {
-                    needle.is_empty()
-                        || s.id.to_ascii_lowercase().contains(&needle)
-                        || s.name.to_ascii_lowercase().contains(&needle)
-                        || s.description.to_ascii_lowercase().contains(&needle)
-                        || s.author.to_ascii_lowercase().contains(&needle)
-                })
-                .cloned()
-                .collect();
-            items.sort_by(|a, b| b.downloads.cmp(&a.downloads).then_with(|| a.id.cmp(&b.id)));
-            Ok(items)
-        })
-    }
-
-    fn get_package<'a>(&'a self, id: &'a str) -> StoreFuture<'a, PackageDetail> {
-        Box::pin(async move {
-            let guard = self.packages.read().await;
-            guard
-                .get(id)
-                .map(|p| p.detail.clone())
-                .ok_or_else(|| MarketplaceError::NotFound(format!("Package '{id}'")))
-        })
-    }
-
-    fn download_version<'a>(
-        &'a self,
-        id: &'a str,
-        version: &'a str,
-    ) -> StoreFuture<'a, DownloadResponse> {
-        Box::pin(async move {
-            let mut guard = self.packages.write().await;
-            let pkg = guard
-                .get_mut(id)
-                .ok_or_else(|| MarketplaceError::NotFound(format!("Package '{id}'")))?;
-            let ver = pkg
-                .detail
-                .versions
-                .iter()
-                .find(|v| v.version == version)
-                .cloned()
-                .ok_or_else(|| {
-                    MarketplaceError::NotFound(format!("Package '{id}' version '{version}'"))
-                })?;
-
-            pkg.detail.summary.downloads += 1;
-            Ok(DownloadResponse {
-                package_id: id.to_string(),
-                version: ver.version,
-                sha256: ver.sha256,
-                ed25519_signature: ver.ed25519_signature,
-                public_key_id: ver.public_key_id,
-                trust_status: pkg.detail.summary.trust_status,
-                downloads: pkg.detail.summary.downloads,
-                artifact_payload: ver.artifact_payload,
-            })
-        })
-    }
-
-    fn rate_package<'a>(
-        &'a self,
-        id: &'a str,
-        rating: RatingInput,
-    ) -> StoreFuture<'a, PackageSummary> {
-        Box::pin(async move {
-            if !(1..=5).contains(&rating.score) {
-                return Err(MarketplaceError::Validation(
-                    "Rating score must be between 1 and 5".to_string(),
-                ));
-            }
-            if rating.author.trim().is_empty() {
-                return Err(MarketplaceError::Validation(
-                    "Rating author must not be empty".to_string(),
-                ));
-            }
-
-            let mut guard = self.packages.write().await;
-            let pkg = guard
-                .get_mut(id)
-                .ok_or_else(|| MarketplaceError::NotFound(format!("Package '{id}'")))?;
-
-            pkg.ratings.push(rating);
-            let count = pkg.ratings.len() as u64;
-            let sum: u64 = pkg.ratings.iter().map(|r| u64::from(r.score)).sum();
-            pkg.detail.summary.rating_count = count;
-            pkg.detail.summary.average_rating = (sum as f64) / (count as f64);
-
-            Ok(pkg.detail.summary.clone())
-        })
-    }
-
-    fn publish_package(
-        &self,
-        req: PublishRequest,
-        trust_status: PackageTrustStatus,
-    ) -> StoreFuture<'_, PackageDetail> {
-        Box::pin(async move {
-            let mut guard = self.packages.write().await;
-            let id = req.manifest.id.clone();
-            let now = Utc::now().to_rfc3339();
-            let new_version = PackageVersion {
-                version: req.manifest.version.clone(),
-                sha256: req.sha256,
-                ed25519_signature: req.ed25519_signature,
-                public_key_id: req.public_key_id,
-                artifact_payload: req.artifact_payload,
-                published_at: now,
-            };
-
-            if let Some(existing) = guard.get_mut(&id) {
-                if existing
-                    .detail
-                    .versions
-                    .iter()
-                    .any(|v| v.version == new_version.version)
-                {
-                    return Err(MarketplaceError::Conflict(format!(
-                        "Version '{}' already exists for package '{id}'",
-                        new_version.version
-                    )));
-                }
-                existing.detail.summary.latest_version = new_version.version.clone();
-                existing.detail.summary.name = req.manifest.name;
-                existing.detail.summary.description = req.manifest.description;
-                existing.detail.summary.trust_status = trust_status;
-                existing.detail.permissions = req.manifest.permissions;
-                existing.detail.versions.push(new_version);
-                return Ok(existing.detail.clone());
-            }
-
-            let detail = PackageDetail {
-                summary: PackageSummary {
-                    id: id.clone(),
-                    name: req.manifest.name,
-                    author: req.manifest.author,
-                    description: req.manifest.description,
-                    kind: req.manifest.kind,
-                    latest_version: new_version.version.clone(),
-                    trust_status,
-                    downloads: 0,
-                    average_rating: 0.0,
-                    rating_count: 0,
-                },
-                versions: vec![new_version],
-                permissions: req.manifest.permissions,
-            };
-            guard.insert(
-                id,
-                StoredPackage {
-                    detail: detail.clone(),
-                    ratings: Vec::new(),
-                },
-            );
-            Ok(detail)
-        })
-    }
-}
-
 #[derive(Clone)]
 pub struct AppState {
     pub store: Arc<dyn PackageStore>,
@@ -595,7 +74,7 @@ pub struct AppState {
 impl AppState {
     pub fn in_memory() -> Self {
         Self {
-            store: Arc::new(InMemoryPackageStore::with_tier1_defaults()),
+            store: Arc::new(MarketplaceStore::with_tier1_defaults()),
             verifier: Arc::new(DefaultSignatureVerifier),
         }
     }
@@ -616,8 +95,9 @@ async fn health_handler() -> Json<HealthResponse> {
 
 async fn list_packages_handler(
     State(state): State<AppState>,
+    Query(params): Query<ListParams>,
 ) -> Result<Json<Vec<PackageSummary>>, MarketplaceError> {
-    let items = state.store.list_packages().await?;
+    let items = state.store.list_packages(params.kind, params.verified).await?;
     Ok(Json(items))
 }
 
@@ -626,7 +106,10 @@ async fn search_packages_handler(
     Query(params): Query<SearchParams>,
 ) -> Result<Json<Vec<PackageSummary>>, MarketplaceError> {
     let q = params.q.unwrap_or_default();
-    let items = state.store.search_packages(&q, params.kind).await?;
+    let items = state
+        .store
+        .search_packages(&q, params.kind, params.verified)
+        .await?;
     Ok(Json(items))
 }
 
@@ -641,9 +124,28 @@ async fn get_package_handler(
 async fn download_version_handler(
     State(state): State<AppState>,
     Path((id, ver)): Path<(String, String)>,
-) -> Result<Json<DownloadResponse>, MarketplaceError> {
-    let payload = state.store.download_version(&id, &ver).await?;
-    Ok(Json(payload))
+    headers: HeaderMap,
+) -> Result<Response, MarketplaceError> {
+    let if_none_match = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok());
+
+    match state.store.download_version(&id, &ver, if_none_match).await? {
+        DownloadOutcome::NotModified { etag } => {
+            let mut resp = StatusCode::NOT_MODIFIED.into_response();
+            if let Ok(val) = HeaderValue::from_str(&etag) {
+                resp.headers_mut().insert(header::ETAG, val);
+            }
+            Ok(resp)
+        }
+        DownloadOutcome::Content { response, etag } => {
+            let mut resp = (StatusCode::OK, Json(response)).into_response();
+            if let Ok(val) = HeaderValue::from_str(&etag) {
+                resp.headers_mut().insert(header::ETAG, val);
+            }
+            Ok(resp)
+        }
+    }
 }
 
 async fn rate_package_handler(
@@ -659,7 +161,7 @@ async fn publish_handler(
     State(state): State<AppState>,
     Json(req): Json<PublishRequest>,
 ) -> Result<(StatusCode, Json<PackageDetail>), MarketplaceError> {
-    validate_package_manifest(&req.manifest)?;
+    scan_publish_request(&req)?;
     let trust_status = state.verifier.verify(&SignatureMetadata {
         package_id: &req.manifest.id,
         version: &req.manifest.version,
@@ -691,6 +193,7 @@ pub fn create_router(state: AppState) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{DownloadResponse, NvPkgManifest, PackageKind, PackageTrustStatus};
     use tokio::net::TcpListener;
 
     fn sample_valid_theme_manifest() -> NvPkgManifest {
@@ -700,9 +203,11 @@ mod tests {
             version: "1.2.0".to_string(),
             author: "damian".to_string(),
             description: "High contrast dark theme".to_string(),
+            tags: vec!["dark".to_string(), "neon".to_string(), "cyber".to_string()],
             kind: PackageKind::Theme,
             entry_paths: vec!["themes/obsidian-neon.nvtheme".to_string()],
             permissions: vec!["theme:apply".to_string()],
+            wasm_permissions: vec![],
             nvtheme: Some(serde_json::json!({
                 "schema_version": 1,
                 "id": "obsidian-neon",
@@ -719,31 +224,72 @@ mod tests {
         }
     }
 
+    fn sample_publish_req(manifest: NvPkgManifest, key_id: &str) -> PublishRequest {
+        PublishRequest {
+            manifest,
+            sha256: "0".repeat(64),
+            ed25519_signature: "1".repeat(128),
+            public_key_id: key_id.to_string(),
+            artifact_payload: "{\"theme\":true}".to_string(),
+        }
+    }
+
+    async fn spawn_test_server() -> (String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let router = create_router(AppState::in_memory());
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        (format!("http://{addr}"), handle)
+    }
+
     #[test]
-    fn test_manifest_validation_rejects_traversal_absolute_semver_and_unsafe_css() {
+    fn test_manifest_validation_rejects_traversal_absolute_semver_and_exec() {
         let valid = sample_valid_theme_manifest();
         assert!(validate_package_manifest(&valid).is_ok());
 
-        let mut bad_traversal = valid.clone();
-        bad_traversal.entry_paths = vec!["../../etc/passwd".to_string()];
-        assert!(matches!(
-            validate_package_manifest(&bad_traversal),
-            Err(MarketplaceError::SecurityViolation(_))
-        ));
+        for bad_path in [
+            "../../etc/passwd",
+            "themes/../../secret.json",
+            "C:\\Windows\\System32\\cmd.exe",
+            "/usr/local/bin/evil",
+            "\\server\\share\\file",
+            "themes/evil\0.nvtheme",
+        ] {
+            let mut m = valid.clone();
+            m.entry_paths = vec![bad_path.to_string()];
+            assert!(
+                matches!(
+                    validate_package_manifest(&m),
+                    Err(MarketplaceError::SecurityViolation(_))
+                ),
+                "expected rejection for path '{bad_path}'"
+            );
+        }
 
-        let mut bad_abs = valid.clone();
-        bad_abs.entry_paths = vec!["C:\\Windows\\System32\\cmd.exe".to_string()];
-        assert!(matches!(
-            validate_package_manifest(&bad_abs),
-            Err(MarketplaceError::SecurityViolation(_))
-        ));
-
-        let mut bad_unix_abs = valid.clone();
-        bad_unix_abs.entry_paths = vec!["/usr/local/bin/evil".to_string()];
-        assert!(matches!(
-            validate_package_manifest(&bad_unix_abs),
-            Err(MarketplaceError::SecurityViolation(_))
-        ));
+        for exec_path in [
+            "bin/hook.js",
+            "src/index.mjs",
+            "scripts/install.cjs",
+            "scripts/setup.sh",
+            "tools/run.ps1",
+            "tools/run.bat",
+            "native/plugin.exe",
+            "native/lib.dll",
+            "native/lib.so",
+            "native/lib.dylib",
+        ] {
+            let mut m = valid.clone();
+            m.entry_paths = vec![exec_path.to_string()];
+            assert!(
+                matches!(
+                    validate_package_manifest(&m),
+                    Err(MarketplaceError::SecurityViolation(_))
+                ),
+                "expected rejection for executable path '{exec_path}'"
+            );
+        }
 
         let mut bad_semver = valid.clone();
         bad_semver.version = "v1.0".to_string();
@@ -752,32 +298,83 @@ mod tests {
             Err(MarketplaceError::Validation(_))
         ));
 
-        let mut bad_id = valid.clone();
+        let mut bad_id = valid;
         bad_id.id = "../evil".to_string();
         assert!(matches!(
             validate_package_manifest(&bad_id),
             Err(MarketplaceError::Validation(_))
         ));
+    }
 
-        let mut bad_css = valid;
-        bad_css.nvtheme = Some(serde_json::json!({
-            "schema_version": 1,
-            "id": "obsidian-neon",
-            "name": "Evil Theme",
-            "variant": "dark",
-            "ui_tokens": {
-                "--bg-primary": "url(https://evil.example/leak.png)"
-            }
-        }));
+    #[test]
+    fn test_security_scan_rejects_css_injection_and_wasm_permission_violations() {
+        let base = sample_valid_theme_manifest();
+
+        for bad_value in [
+            "url(https://evil.example/leak.png)",
+            "URL (data:image/svg+xml,evil)",
+            "@import 'https://evil.example/x.css';",
+            "expression(alert(1))",
+            "expression (alert(1))",
+            "<script>alert(1)</script>",
+            "javascript:alert(1)",
+            "behavior:url(evil.htc)",
+        ] {
+            let mut m = base.clone();
+            m.nvtheme = Some(serde_json::json!({
+                "schema_version": 1,
+                "id": "obsidian-neon",
+                "name": "Evil Theme",
+                "variant": "dark",
+                "ui_tokens": {
+                    "--bg-primary": bad_value
+                }
+            }));
+            assert!(
+                matches!(
+                    validate_package_manifest(&m),
+                    Err(MarketplaceError::SecurityViolation(_))
+                ),
+                "expected rejection for CSS payload '{bad_value}'"
+            );
+        }
+
+        // Unknown permission in manifest
+        let mut unknown_perm = base.clone();
+        unknown_perm.permissions = vec!["root:all".to_string()];
         assert!(matches!(
-            validate_package_manifest(&bad_css),
+            validate_package_manifest(&unknown_perm),
+            Err(MarketplaceError::SecurityViolation(_))
+        ));
+
+        // Undeclared WASM permission in manifest
+        let mut undeclared_wasm = base.clone();
+        undeclared_wasm.wasm_permissions = vec!["fs:read".to_string()];
+        assert!(matches!(
+            validate_package_manifest(&undeclared_wasm),
+            Err(MarketplaceError::SecurityViolation(_))
+        ));
+
+        // Declared WASM permission passes
+        let mut declared_wasm = base.clone();
+        declared_wasm.permissions = vec!["theme:apply".to_string(), "wasm:clock".to_string()];
+        declared_wasm.wasm_permissions = vec!["wasm:clock".to_string()];
+        assert!(validate_package_manifest(&declared_wasm).is_ok());
+
+        // Undeclared WASM permission inside artifact_payload JSON
+        let mut payload_req = sample_publish_req(base, "community-1");
+        payload_req.artifact_payload = r#"{"wasm_permissions":["net:localhost"]}"#.to_string();
+        assert!(matches!(
+            scan_publish_request(&payload_req),
             Err(MarketplaceError::SecurityViolation(_))
         ));
     }
 
     #[test]
-    fn test_signature_verifier_rejects_malformed_and_distinguishes_verified() {
+    fn test_signature_verifier_validates_ed25519_format_and_trust_status() {
         let verifier = DefaultSignatureVerifier;
+
+        // Invalid SHA-256
         let bad_sha = SignatureMetadata {
             package_id: "demo-pack",
             version: "1.0.0",
@@ -791,6 +388,18 @@ mod tests {
             Err(MarketplaceError::InvalidSignature(_))
         ));
 
+        // Too-short hex signature (only 32 bytes instead of 64 bytes)
+        let short_sig = SignatureMetadata {
+            sha256: &"f".repeat(64),
+            ed25519_signature: &"e".repeat(64),
+            ..bad_sha
+        };
+        assert!(matches!(
+            verifier.verify(&short_sig),
+            Err(MarketplaceError::InvalidSignature(_))
+        ));
+
+        // Valid hex Ed25519 signature + verified key
         let verified_ok = SignatureMetadata {
             package_id: "demo-pack",
             version: "1.0.0",
@@ -804,7 +413,10 @@ mod tests {
             PackageTrustStatus::Verified
         );
 
+        // Valid base64 Ed25519 signature (88 chars with ==) + community key
+        let b64_sig = format!("{}==", "A".repeat(86));
         let community_ok = SignatureMetadata {
+            ed25519_signature: &b64_sig,
             public_key_id: "community-key-42",
             ..verified_ok
         };
@@ -812,26 +424,103 @@ mod tests {
             verifier.verify(&community_ok).unwrap(),
             PackageTrustStatus::Community
         );
+
+        // Malformed public_key_id
+        let bad_key = SignatureMetadata {
+            public_key_id: "bad key with spaces",
+            ..verified_ok
+        };
+        assert!(matches!(
+            verifier.verify(&bad_key),
+            Err(MarketplaceError::InvalidSignature(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_etag_and_304_not_modified_and_atomic_downloads() {
+        let (base, server_handle) = spawn_test_server().await;
+        let client = reqwest::Client::new();
+
+        let dl_url = format!("{base}/v1/packages/noven.pack.godot-csharp/versions/1.0.0/download");
+
+        // First download returns 200 with deterministic ETag and increments counter to 1
+        let r1 = client.get(&dl_url).send().await.unwrap();
+        assert_eq!(r1.status(), reqwest::StatusCode::OK);
+        let etag1 = r1
+            .headers()
+            .get(header::ETAG)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        let body1: DownloadResponse = r1.json().await.unwrap();
+        assert_eq!(body1.downloads, 1);
+
+        // Conditional request with matching If-None-Match returns 304 and does NOT increment
+        let r304 = client
+            .get(&dl_url)
+            .header(header::IF_NONE_MATCH, &etag1)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r304.status(), reqwest::StatusCode::NOT_MODIFIED);
+        assert_eq!(
+            r304.headers().get(header::ETAG).unwrap().to_str().unwrap(),
+            etag1
+        );
+
+        // Weak ETag format also matches -> 304
+        let r304_weak = client
+            .get(&dl_url)
+            .header(header::IF_NONE_MATCH, format!("W/{etag1}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r304_weak.status(), reqwest::StatusCode::NOT_MODIFIED);
+
+        // 20 concurrent downloads produce exact final count of 21 (1 + 20)
+        let mut tasks = Vec::new();
+        for _ in 0..20 {
+            let c = client.clone();
+            let u = dl_url.clone();
+            tasks.push(tokio::spawn(async move {
+                let resp = c.get(&u).send().await.unwrap();
+                assert_eq!(resp.status(), reqwest::StatusCode::OK);
+                let d: DownloadResponse = resp.json().await.unwrap();
+                d.downloads
+            }));
+        }
+        let mut seen = Vec::new();
+        for t in tasks {
+            seen.push(t.await.unwrap());
+        }
+        seen.sort();
+        let expected: Vec<u64> = (2..=21).collect();
+        assert_eq!(seen, expected);
+
+        let detail: PackageDetail = client
+            .get(format!("{base}/v1/packages/noven.pack.godot-csharp"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(detail.summary.downloads, 21);
+
+        server_handle.abort();
     }
 
     #[tokio::test]
     async fn test_marketplace_router_end_to_end() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let router = create_router(AppState::in_memory());
-
-        let server_handle = tokio::spawn(async move {
-            axum::serve(listener, router).await.unwrap();
-        });
-
-        let base = format!("http://{addr}");
+        let (base, server_handle) = spawn_test_server().await;
         let client = reqwest::Client::new();
 
         // 1. Health check
         let health = client.get(format!("{base}/health")).send().await.unwrap();
         assert_eq!(health.status(), reqwest::StatusCode::OK);
 
-        // 2. List seeded Tier-1 packages
+        // 2. List seeded Tier-1 packages & filter by kind / verified
         let list: Vec<PackageSummary> = client
             .get(format!("{base}/v1/packages"))
             .send()
@@ -842,17 +531,23 @@ mod tests {
             .unwrap();
         assert!(list.iter().any(|p| p.id == "noven.pack.godot-csharp"));
 
+        let verified_only: Vec<PackageSummary> = client
+            .get(format!("{base}/v1/packages?verified=true"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(verified_only.len(), 3);
+
         // 3. Publish a valid community theme package
-        let publish_req = PublishRequest {
-            manifest: sample_valid_theme_manifest(),
-            sha256: "0".repeat(64),
-            ed25519_signature: "1".repeat(128),
-            public_key_id: "community-author-1".to_string(),
-            artifact_payload: "{\"theme\":true}".to_string(),
-        };
         let pub_resp = client
             .post(format!("{base}/v1/publish"))
-            .json(&publish_req)
+            .json(&sample_publish_req(
+                sample_valid_theme_manifest(),
+                "community-author-1",
+            ))
             .send()
             .await
             .unwrap();
@@ -860,9 +555,62 @@ mod tests {
         let published: PackageDetail = pub_resp.json().await.unwrap();
         assert_eq!(published.summary.trust_status, PackageTrustStatus::Community);
 
-        // 4. Search by query
+        // Duplicate version publish returns 409 Conflict
+        let dup_resp = client
+            .post(format!("{base}/v1/publish"))
+            .json(&sample_publish_req(
+                sample_valid_theme_manifest(),
+                "community-author-1",
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dup_resp.status(), reqwest::StatusCode::CONFLICT);
+
+        // Publish with CSS injection rejected with 422 Unprocessable Entity
+        let mut bad_theme = sample_valid_theme_manifest();
+        bad_theme.id = "evil-theme".to_string();
+        bad_theme.nvtheme = Some(serde_json::json!({
+            "schema_version": 1,
+            "id": "evil-theme",
+            "variant": "dark",
+            "ui_tokens": { "--bg": "@import 'https://evil.test/a.css';" }
+        }));
+        let bad_resp = client
+            .post(format!("{base}/v1/publish"))
+            .json(&sample_publish_req(bad_theme, "community-author-1"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_resp.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Publish with JS entrypoint rejected with 422 Unprocessable Entity
+        let mut js_pkg = sample_valid_theme_manifest();
+        js_pkg.id = "evil-js-theme".to_string();
+        js_pkg.entry_paths = vec!["themes/inject.js".to_string()];
+        let js_resp = client
+            .post(format!("{base}/v1/publish"))
+            .json(&sample_publish_req(js_pkg, "noven-verified-1"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(js_resp.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Filter by kind=theme and verified=false
+        let themes: Vec<PackageSummary> = client
+            .get(format!("{base}/v1/packages?kind=theme&verified=false"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(themes.len(), 1);
+        assert_eq!(themes[0].id, "obsidian-neon");
+
+        // 4. Search across id/name/description/tags (case-insensitive)
         let found: Vec<PackageSummary> = client
-            .get(format!("{base}/v1/search?q=obsidian"))
+            .get(format!("{base}/v1/search?q=OBSIDIAN"))
             .send()
             .await
             .unwrap()
@@ -872,9 +620,22 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].id, "obsidian-neon");
 
-        // 5. Get package detail & download version (increments download count)
+        let by_tag: Vec<PackageSummary> = client
+            .get(format!("{base}/v1/search?q=CYBER"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(by_tag.len(), 1);
+        assert_eq!(by_tag[0].id, "obsidian-neon");
+
+        // 5. Get package detail & download version
         let dl: DownloadResponse = client
-            .get(format!("{base}/v1/packages/obsidian-neon/versions/1.2.0/download"))
+            .get(format!(
+                "{base}/v1/packages/obsidian-neon/versions/1.2.0/download"
+            ))
             .send()
             .await
             .unwrap()
@@ -883,8 +644,23 @@ mod tests {
             .unwrap();
         assert_eq!(dl.downloads, 1);
 
-        // 6. Rate package
-        let rated: PackageSummary = client
+        // 6. Rating validation: 0 and 6 rejected with 400 Bad Request
+        for invalid_score in [0, 6] {
+            let err_resp = client
+                .post(format!("{base}/v1/packages/obsidian-neon/ratings"))
+                .json(&RatingInput {
+                    score: invalid_score,
+                    review: None,
+                    author: "tester".to_string(),
+                })
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(err_resp.status(), reqwest::StatusCode::BAD_REQUEST);
+        }
+
+        // Valid ratings recalculate average accurately
+        let r1: PackageSummary = client
             .post(format!("{base}/v1/packages/obsidian-neon/ratings"))
             .json(&RatingInput {
                 score: 4,
@@ -897,8 +673,24 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(rated.rating_count, 1);
-        assert!((rated.average_rating - 4.0).abs() < f64::EPSILON);
+        assert_eq!(r1.rating_count, 1);
+        assert!((r1.average_rating - 4.0).abs() < f64::EPSILON);
+
+        let r2: PackageSummary = client
+            .post(format!("{base}/v1/packages/obsidian-neon/ratings"))
+            .json(&RatingInput {
+                score: 2,
+                review: Some("Too bright".to_string()),
+                author: "reviewer".to_string(),
+            })
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(r2.rating_count, 2);
+        assert!((r2.average_rating - 3.0).abs() < f64::EPSILON);
 
         server_handle.abort();
     }
