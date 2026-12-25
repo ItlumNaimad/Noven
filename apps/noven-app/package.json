@@ -2,7 +2,7 @@
   "name": "@noven/app",
   "description": "Noven - Personal Knowledge & Project Workspace",
   "private": true,
-  "version": "0.9.6",
+  "version": "0.9.7",
   "type": "module",
   "scripts": {
     "dev": "vite",

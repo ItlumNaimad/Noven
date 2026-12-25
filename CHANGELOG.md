@@ -4,6 +4,23 @@ Wszystkie istotne zmiany w projekcie **Noven** są dokumentowane tutaj według k
 
 ---
 
+## [0.9.7-beta.1] — 2026-12-25 (Sprint 3 Pre-Release — Marketplace/WASM/.nvtheme v1, SQLite FTS5 BM25, Note Outline & Time-Blocking)
+
+### Dodano
+- **Noven IDE Marketplace, WASM Sandbox, `.nvtheme` v1 & Marketplace API (`#38`, `#39`, `#40`, `#41`):**
+  - Dodano klienta **Marketplace (`apps/noven-ide/src-tauri/src/marketplace.rs`, `MarketplacePanel.tsx`)** oraz piaskownicę rozszerzeń **WASM (`extensions.rs`, `ExtensionsPermissionsPanel.tsx`)** z zarządzaniem uprawnieniami.
+  - Rozbudowano pakiet `@noven/ui-tokens` o specyfikację motywów **`.nvtheme` v1 (`nvtheme.ts`, `themeManager.ts`)** oraz utwardzono backend **`services/marketplace-api`** (`security.rs`, `store.rs`).
+- **Wyszukiwarka SQLite FTS5 BM25 & Note Outline (`#42`):**
+  - Wdrożono pełnotekstowe wyszukiwanie **SQLite FTS5 BM25 (`search_fts.rs`, `routes/search.rs`)**, serwis struktury notatek **`note_outline.rs`** oraz narzędzie MCP `noven_get_note_outline` (**56 narzędzi MCP**).
+- **Renderowanie `.nvt` SVG/Lucide & Autozapis Checklists w `TaskModal` (`#43`, `#44`):**
+  - Rozszerzono `crates/noven-nvt-core/src/renderer.rs` o bezpieczne renderowanie SVG/Lucide oraz dodano autozapis list kontrolnych (`checklistAutosave.ts`) w `TaskModal.tsx`.
+- **Time-Blocking & Deep-Work Windows (`#45`):**
+  - Dodano planowanie bloków czasu i okien głębokiej pracy (`time_blocking.rs`, `TimeBlockingCard.tsx`, `timeBlocking.ts`) w *Kokpicie Dnia* wraz z testami jednostkowymi.
+- **Sprint 3 Autonomous Release (`#46`):**
+  - Zmergowano gałęzie Team 1 i Team 2, podbito wersję monorepo do `0.9.7` (`v0.9.7-beta.1`) i zaktualizowano opis wydania w `.github/workflows/release.yml`.
+
+---
+
 ## [0.9.6-beta.1] — 2026-12-23 (Sprint 2 Pre-Release — Noven IDE DAP & Tier-1 Packs, Task Relations, Active AI Context & Morning Briefing)
 
 ### Dodano
