@@ -1,6 +1,12 @@
 import { batch, createMemo, createSignal } from 'solid-js';
 import { THEMES, themeManager } from '@noven/ui-tokens';
 import { ideApi } from '../services/ideApi';
+import {
+  clampIdeFontSize,
+  loadIdeSessionState,
+  recordRecentWorkspace,
+  saveIdeSessionState,
+} from '../utils/idePersistence';
 import { editorStore } from './editorStore';
 import type {
   ActivityPanel,
@@ -158,11 +164,22 @@ const [dapOutputs, setDapOutputs] = createSignal<DapOutputEvent[]>([]);
 const MAX_DAP_OUTPUTS = 200;
 
 // Layout panels & HUD state
-const [bottomTab, setBottomTab] = createSignal<BottomPanelTab>('terminal');
+const [bottomTab, setBottomTabSignal] = createSignal<BottomPanelTab>('terminal');
 const [showContextHud, setShowContextHud] = createSignal<boolean>(true);
 const [explorerTab, setExplorerTab] = createSignal<ExplorerTab>('files');
-const [activeActivityPanel, setActiveActivityPanel] = createSignal<ActivityPanel>('explorer');
+const [activeActivityPanel, setActiveActivityPanelSignal] =
+  createSignal<ActivityPanel>('explorer');
 const [selectedAtomId, setSelectedAtomId] = createSignal<string | null>(null);
+
+function setBottomTab(tab: BottomPanelTab): void {
+  setBottomTabSignal(tab);
+  saveIdeSessionState({ bottomDockTab: tab });
+}
+
+function setActiveActivityPanel(panel: ActivityPanel): void {
+  setActiveActivityPanelSignal(panel);
+  saveIdeSessionState({ activeActivityPanel: panel });
+}
 
 // Theme state
 const [availableThemes, setAvailableThemes] = createSignal<ThemeDescriptor[]>([]);
@@ -626,28 +643,30 @@ async function openWorkspace(
   });
 
   if (nextWorkspacePath) {
-    setRecentWorkspaces((prev) => {
-      const norm = normalizeResource(nextWorkspacePath);
-      const existing = prev.find((w) => normalizeResource(w.path) === norm);
-      const entry: RecentWorkspace = existing
-        ? {
-            ...existing,
-            lastOpened: 'Just now',
-            preferredMode: targetMode,
-            projectId: projectId ?? existing.projectId ?? null,
-          }
-        : {
-            id: `ws-${Date.now().toString(36)}`,
-            name: resolvedName,
-            path: nextWorkspacePath,
-            stack: 'Workspace',
-            lastOpened: 'Just now',
-            preferredMode: targetMode,
-            projectId: projectId ?? null,
-          };
-      return [entry, ...prev.filter((w) => normalizeResource(w.path) !== norm)].slice(0, 8);
-    });
+    const norm = normalizeResource(nextWorkspacePath);
+    const existing = recentWorkspaces().find((w) => normalizeResource(w.path) === norm);
+    const entry: RecentWorkspace = existing
+      ? {
+          ...existing,
+          lastOpened: 'Just now',
+          preferredMode: targetMode,
+          projectId: projectId ?? existing.projectId ?? null,
+        }
+      : {
+          id: `ws-${Date.now().toString(36)}`,
+          name: resolvedName,
+          path: nextWorkspacePath,
+          stack: 'Workspace',
+          lastOpened: 'Just now',
+          preferredMode: targetMode,
+          projectId: projectId ?? null,
+        };
+    setRecentWorkspaces((prev) =>
+      [entry, ...prev.filter((w) => normalizeResource(w.path) !== norm)].slice(0, 8)
+    );
+    recordRecentWorkspace(entry);
   }
+  saveIdeSessionState({ lastMode: targetMode });
 
   appendOutputLog(`[Workspace] Opened ${resolvedName} (${targetMode})`);
   logActivity('noven_ide', `Opened ${resolvedName} in ${targetMode} mode`, 'sync');
@@ -699,6 +718,7 @@ async function openLiteFile(filePath: string, projectId?: string | null): Promis
 
 function switchMode(nextMode: IdeMode): void {
   setMode(nextMode);
+  saveIdeSessionState({ lastMode: nextMode });
   appendOutputLog(`[Mode] Switched to ${nextMode}`);
 }
 
@@ -1174,8 +1194,27 @@ async function initIdeBridge(): Promise<void> {
   // Attempt WS connection without throwing if Noven App is offline
   void ideApi.connectAppWs().catch(() => false);
 
-  if (launchRes.status === 'fulfilled') {
-    const launch = launchRes.value;
+  // Hydrate persisted IDE layout & recent workspaces
+  const persisted = loadIdeSessionState();
+  batch(() => {
+    setActiveActivityPanelSignal(persisted.activeActivityPanel);
+    setBottomTabSignal(persisted.bottomDockTab);
+    editorStore.setFontSize(clampIdeFontSize(persisted.fontSize));
+    if (persisted.recentWorkspaces.length > 0) {
+      setRecentWorkspaces(persisted.recentWorkspaces);
+    }
+  });
+
+  const launch = launchRes.status === 'fulfilled' ? launchRes.value : null;
+  const hasCliOverride = Boolean(
+    launch &&
+      (launch.lite_path ||
+        launch.project_id ||
+        launch.workspace_path ||
+        (launch.initial_mode && launch.initial_mode !== 'welcome'))
+  );
+
+  if (launch && hasCliOverride) {
     if (launch.lite_path) {
       await openLiteFile(launch.lite_path, launch.project_id);
     } else if (launch.project_id || launch.workspace_path) {
@@ -1184,7 +1223,11 @@ async function initIdeBridge(): Promise<void> {
         launch.project_id,
         launch.initial_mode === 'lite' ? 'lite' : 'full'
       );
+    } else {
+      setMode(launch.initial_mode);
     }
+  } else {
+    setMode(persisted.lastMode);
   }
 }
 
