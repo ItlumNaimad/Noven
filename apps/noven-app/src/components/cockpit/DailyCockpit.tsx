@@ -16,6 +16,7 @@ import {
 import { ProjectProgressCards } from './ProjectProgressCards';
 import { TodayTasksSection } from './TodayTasksSection';
 import { MorningBriefingCard } from './MorningBriefingCard';
+import { TimeBlockingCard } from './TimeBlockingCard';
 import { WeeklyPlannerView } from './WeeklyPlannerView';
 import { CalendarEventsView } from './CalendarEventsView';
 import { CreateEventModal } from './CreateEventModal';
@@ -84,6 +85,9 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
   const [showBriefingCard, setShowBriefingCard] = createSignal<boolean>(
     readPref<boolean>('showBriefingCard', true)
   );
+  const [showTimeBlockingCard, setShowTimeBlockingCard] = createSignal<boolean>(
+    readPref<boolean>('showTimeBlockingCard', true)
+  );
   const [showUpcomingWidget, setShowUpcomingWidget] = createSignal<boolean>(
     readPref<boolean>('showUpcomingWidget', true)
   );
@@ -107,6 +111,7 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
   createEffect(() => writePref('activeSubTab', activeSubTab()));
   createEffect(() => writePref('showProjectsSection', showProjectsSection()));
   createEffect(() => writePref('showBriefingCard', showBriefingCard()));
+  createEffect(() => writePref('showTimeBlockingCard', showTimeBlockingCard()));
   createEffect(() => writePref('showUpcomingWidget', showUpcomingWidget()));
   createEffect(() => writePref('showUrgentWidget', showUrgentWidget()));
 
@@ -547,6 +552,13 @@ export const DailyCockpit: Component<DailyCockpitProps> = (props) => {
               onToggleExpanded={() => setShowBriefingCard((v) => !v)}
               onOpenTask={openInspectTask}
               onApplyFocusBlock={handleApplyFocusBlock}
+            />
+
+            <TimeBlockingCard
+              tasks={allTasks()}
+              events={allEvents()}
+              expanded={showTimeBlockingCard()}
+              onToggleExpanded={() => setShowTimeBlockingCard((v) => !v)}
             />
 
             {/* Top: Projects Progress & Deadlines (collapsible) */}

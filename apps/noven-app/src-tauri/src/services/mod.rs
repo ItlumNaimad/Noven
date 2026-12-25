@@ -3,6 +3,7 @@ pub mod note_service;
 pub mod project_service;
 pub mod sprint_service;
 pub mod note_outline;
+pub mod time_blocking;
 
 pub use task_service::TaskService;
 pub use note_service::NoteService;
