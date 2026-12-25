@@ -1,4 +1,9 @@
-import { validateNvThemeV1, type NvThemeV1 } from './nvtheme.ts';
+import {
+  NVTHEME_VARIANTS,
+  validateNvThemeV1,
+  type NvThemeV1,
+  type NvThemeVariant,
+} from './nvtheme.ts';
 import { ACCENT_PRESETS, THEMES, type ThemeAppearanceOptions } from './themes.ts';
 
 export interface ThemeAppearanceInput {
@@ -44,6 +49,80 @@ function setStorageItem(key: string, value: string): void {
   }
 }
 
+const VALID_NVTHEME_VARIANTS = new Set<string>(NVTHEME_VARIANTS);
+
+export function applyNvThemeTokens(
+  theme: NvThemeV1,
+  variant?: NvThemeVariant,
+  root?: HTMLElement | null
+): NvThemeV1 {
+  const validation = validateNvThemeV1(theme);
+  if (!validation.valid || !validation.theme) {
+    throw new Error(`Invalid NvThemeV1: ${validation.errors.join('; ')}`);
+  }
+
+  const validTheme = validation.theme;
+  const targetVariant: NvThemeVariant = variant ?? validTheme.variant;
+  if (!VALID_NVTHEME_VARIANTS.has(targetVariant)) {
+    throw new Error(
+      `Invalid NvThemeVariant: ${String(variant)} (expected one of: ${NVTHEME_VARIANTS.join(', ')})`
+    );
+  }
+
+  const docRoot =
+    typeof document !== 'undefined' && document.documentElement
+      ? document.documentElement
+      : null;
+  const targetRoot = root !== undefined ? root : docRoot;
+  const isDocumentRoot = Boolean(targetRoot && docRoot && targetRoot === docRoot);
+  const baseTheme = THEMES[targetVariant] || THEMES.dark;
+
+  if (isDocumentRoot) {
+    themeManager.clearCustomThemeTokens();
+  }
+
+  const accentOverride = validTheme.ui_tokens['--accent'];
+  const activeAccent =
+    accentOverride || (isDocumentRoot ? themeManager.getCurrentAccent() : '#6366f1');
+  const preset = ACCENT_PRESETS.find((p) => p.color.toLowerCase() === activeAccent.toLowerCase());
+  const hover = preset ? preset.hover : activeAccent;
+  const subtle = preset ? preset.subtle : hexToRgba(activeAccent, 0.15) || 'rgba(99, 102, 241, 0.15)';
+  const border = hexToRgba(activeAccent, 0.38) || 'rgba(99, 102, 241, 0.38)';
+
+  if (targetRoot) {
+    for (const [prop, val] of Object.entries(baseTheme.colors)) {
+      targetRoot.style.setProperty(prop, val);
+    }
+
+    targetRoot.style.setProperty('--accent', activeAccent);
+    targetRoot.style.setProperty('--accent-hover', hover);
+    targetRoot.style.setProperty('--accent-subtle', subtle);
+    targetRoot.style.setProperty('--accent-border', border);
+    targetRoot.style.setProperty('--border-focus', activeAccent);
+    targetRoot.style.setProperty('--sidebar-icon-active', activeAccent);
+    targetRoot.style.setProperty('--chart-primary', activeAccent);
+
+    for (const [prop, val] of Object.entries(validTheme.ui_tokens)) {
+      const normalizedProp = prop.startsWith('--') ? prop : `--${prop}`;
+      targetRoot.style.setProperty(normalizedProp, val);
+      if (isDocumentRoot) {
+        appliedCustomTokenKeys.add(normalizedProp);
+      }
+    }
+
+    targetRoot.style.colorScheme = baseTheme.type;
+    targetRoot.setAttribute('data-theme', targetVariant);
+    targetRoot.setAttribute('data-nvtheme', validTheme.id);
+  }
+
+  if (isDocumentRoot || root === undefined) {
+    activeNvTheme = validTheme;
+    activeTerminalAnsi = validTheme.terminal_ansi ? { ...validTheme.terminal_ansi } : null;
+  }
+
+  return validTheme;
+}
+
 export const themeManager = {
   clearCustomThemeTokens() {
     if (typeof document !== 'undefined' && document.documentElement) {
@@ -67,51 +146,7 @@ export const themeManager = {
   },
 
   applyNvTheme(theme: NvThemeV1, options?: ThemeAppearanceOptions): NvThemeV1 {
-    const validation = validateNvThemeV1(theme);
-    if (!validation.valid || !validation.theme) {
-      throw new Error(`Invalid NvThemeV1: ${validation.errors.join('; ')}`);
-    }
-
-    const validTheme = validation.theme;
-    const baseTheme = THEMES[validTheme.variant] || THEMES.dark;
-
-    this.clearCustomThemeTokens();
-
-    const accentOverride = validTheme.ui_tokens['--accent'];
-    const activeAccent = accentOverride || this.getCurrentAccent();
-    const preset = ACCENT_PRESETS.find((p) => p.color.toLowerCase() === activeAccent.toLowerCase());
-    const hover = preset ? preset.hover : activeAccent;
-    const subtle = preset ? preset.subtle : hexToRgba(activeAccent, 0.15) || 'rgba(99, 102, 241, 0.15)';
-    const border = hexToRgba(activeAccent, 0.38) || 'rgba(99, 102, 241, 0.38)';
-
-    if (typeof document !== 'undefined' && document.documentElement) {
-      const root = document.documentElement;
-
-      for (const [prop, val] of Object.entries(baseTheme.colors)) {
-        root.style.setProperty(prop, val);
-      }
-
-      root.style.setProperty('--accent', activeAccent);
-      root.style.setProperty('--accent-hover', hover);
-      root.style.setProperty('--accent-subtle', subtle);
-      root.style.setProperty('--accent-border', border);
-      root.style.setProperty('--border-focus', activeAccent);
-      root.style.setProperty('--sidebar-icon-active', activeAccent);
-      root.style.setProperty('--chart-primary', activeAccent);
-
-      for (const [prop, val] of Object.entries(validTheme.ui_tokens)) {
-        const normalizedProp = prop.startsWith('--') ? prop : `--${prop}`;
-        root.style.setProperty(normalizedProp, val);
-        appliedCustomTokenKeys.add(normalizedProp);
-      }
-
-      root.style.colorScheme = baseTheme.type;
-      root.setAttribute('data-theme', validTheme.variant);
-      root.setAttribute('data-nvtheme', validTheme.id);
-    }
-
-    activeNvTheme = validTheme;
-    activeTerminalAnsi = validTheme.terminal_ansi ? { ...validTheme.terminal_ansi } : null;
+    const validTheme = applyNvThemeTokens(theme, theme.variant);
 
     if (options?.fontSizeBase !== undefined) {
       this.applyFontSize(options.fontSizeBase);
