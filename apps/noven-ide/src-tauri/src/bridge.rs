@@ -1453,46 +1453,176 @@ impl IdeBridgeState {
         })
     }
 
-    pub fn find_noven_app_binary() -> Option<PathBuf> {
-        if let Ok(env_bin) = std::env::var("NOVEN_APP_BIN") {
-            let trimmed = env_bin.trim();
-            if !trimmed.is_empty() {
-                let path = PathBuf::from(trimmed);
-                if path.exists() {
-                    return Some(path);
-                }
-            }
-        }
-
-        let exe_names: &[&str] = if cfg!(windows) {
+    pub(crate) fn noven_app_exe_names() -> &'static [&'static str] {
+        if cfg!(windows) {
             &["Noven.exe", "noven-app.exe", "app.exe"]
         } else {
             &["noven", "noven-app", "app"]
+        }
+    }
+
+    /// Builds ordered candidate executable paths for locating Noven App.
+    ///
+    /// Priority order:
+    /// 1. `NOVEN_APP_BIN` environment override
+    /// 2. Sibling executable in the same directory as `current_exe`
+    /// 3. Monorepo `target/release` and `target/debug` relative to `current_exe` / workspace
+    /// 4. Standard install paths (`%LOCALAPPDATA%\Programs\Noven\...`, `<ProgramFiles>\Noven\...`)
+    /// 5. Unix standard install paths on non-Windows (`/Applications/...`, `/usr/local/bin`, `/usr/bin`)
+    pub(crate) fn resolve_noven_app_binary_candidates(
+        env_override: Option<&str>,
+        current_exe: Option<&Path>,
+        local_app_data: Option<&str>,
+        program_files: Option<&str>,
+    ) -> Vec<PathBuf> {
+        let exe_names = Self::noven_app_exe_names();
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        let mut seen: HashSet<PathBuf> = HashSet::new();
+
+        let mut push_unique = |path: PathBuf| {
+            if seen.insert(path.clone()) {
+                candidates.push(path);
+            }
         };
 
-        if let Ok(current_exe) = std::env::current_exe() {
-            if let Some(parent) = current_exe.parent() {
+        // 1. NOVEN_APP_BIN override
+        if let Some(raw) = env_override.map(str::trim).filter(|s| !s.is_empty()) {
+            push_unique(PathBuf::from(raw));
+        }
+
+        // 2. Sibling binary in same directory as current_exe
+        if let Some(exe) = current_exe {
+            if let Some(parent) = exe.parent() {
                 for name in exe_names {
-                    let candidate = parent.join(name);
-                    if candidate.exists() {
-                        return Some(candidate);
+                    push_unique(parent.join(name));
+                }
+            }
+
+            // 3. Monorepo target/release & target/debug relative to current_exe / workspace
+            let mut target_dirs: Vec<PathBuf> = Vec::new();
+            for ancestor in exe.ancestors().skip(1).take(7) {
+                if ancestor
+                    .file_name()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("target"))
+                {
+                    target_dirs.push(ancestor.to_path_buf());
+                } else {
+                    let nested_target = ancestor.join("target");
+                    if nested_target.is_dir() {
+                        target_dirs.push(nested_target);
+                    }
+                }
+            }
+            for target_dir in target_dirs {
+                for profile in ["release", "debug"] {
+                    for name in exe_names {
+                        push_unique(target_dir.join(profile).join(name));
                     }
                 }
             }
         }
 
+        // 4. Standard install paths
+        if let Some(local_dir) = local_app_data.map(str::trim).filter(|s| !s.is_empty()) {
+            let base = PathBuf::from(local_dir).join("Programs").join("Noven");
+            for name in exe_names {
+                push_unique(base.join(name));
+            }
+        }
+
+        let effective_program_files = program_files
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or(if cfg!(windows) {
+                Some(r"C:\Program Files")
+            } else {
+                None
+            });
+        if let Some(pf_dir) = effective_program_files {
+            let base = PathBuf::from(pf_dir).join("Noven");
+            for name in exe_names {
+                push_unique(base.join(name));
+            }
+        }
+
+        // 5. Unix standard install locations
+        #[cfg(not(windows))]
+        {
+            let unix_bases = [
+                Path::new("/Applications/Noven.app/Contents/MacOS"),
+                Path::new("/usr/local/bin"),
+                Path::new("/usr/bin"),
+            ];
+            for base in unix_bases {
+                for name in exe_names {
+                    push_unique(base.join(name));
+                }
+            }
+        }
+
+        candidates
+    }
+
+    fn current_noven_app_binary_candidates() -> Vec<PathBuf> {
+        let env_override = std::env::var("NOVEN_APP_BIN").ok();
+        let current_exe = std::env::current_exe().ok();
+        let local_app_data = std::env::var("LOCALAPPDATA").ok();
+        let program_files = std::env::var("ProgramFiles")
+            .ok()
+            .or_else(|| std::env::var("PROGRAMFILES").ok());
+
+        Self::resolve_noven_app_binary_candidates(
+            env_override.as_deref(),
+            current_exe.as_deref(),
+            local_app_data.as_deref(),
+            program_files.as_deref(),
+        )
+    }
+
+    fn find_noven_app_binary_with_candidates() -> Result<PathBuf, Vec<PathBuf>> {
+        let candidates = Self::current_noven_app_binary_candidates();
+        if let Some(found) = candidates.iter().find(|p| p.is_file()) {
+            return Ok(found.clone());
+        }
+
         if let Ok(path_var) = std::env::var("PATH") {
+            let exe_names = Self::noven_app_exe_names();
             for dir in std::env::split_paths(&path_var) {
                 for name in exe_names {
                     let candidate = dir.join(name);
                     if candidate.is_file() {
-                        return Some(candidate);
+                        return Ok(candidate);
                     }
                 }
             }
         }
 
-        None
+        Err(candidates)
+    }
+
+    fn format_missing_binary_error(candidates: &[PathBuf], action_hint: &str) -> String {
+        let exe_label = if cfg!(windows) {
+            "Noven.exe"
+        } else {
+            "noven"
+        };
+        if candidates.is_empty() {
+            return format!(
+                "Nie znaleziono pliku wykonywalnego Noven App ({exe_label}). Ustaw NOVEN_APP_BIN lub {action_hint}."
+            );
+        }
+        let searched = candidates
+            .iter()
+            .map(|p| format!("  - {}", p.display()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "Nie znaleziono pliku wykonywalnego Noven App ({exe_label}). Ustaw NOVEN_APP_BIN lub {action_hint}.\nSprawdzone lokalizacje:\n{searched}"
+        )
+    }
+
+    pub fn find_noven_app_binary() -> Option<PathBuf> {
+        Self::find_noven_app_binary_with_candidates().ok()
     }
 
     async fn check_health(&self, port: u16) -> bool {
@@ -1512,18 +1642,24 @@ impl IdeBridgeState {
 
         let initial_discovery = self.discover_api();
         if !self.check_health(initial_discovery.port).await {
-            let Some(bin_path) = Self::find_noven_app_binary() else {
-                let msg = "Nie znaleziono pliku wykonywalnego Noven App (Noven.exe). Ustaw NOVEN_APP_BIN lub uruchom Noven App ręcznie.".to_string();
-                let sync = self.refresh_sync_counts(
-                    project_id.as_deref(),
-                    Some("offline"),
-                    Some(None),
-                    Some(Some(msg.clone())),
-                );
-                if let Some(app) = app_handle {
-                    let _ = app.emit("ide:sync-state", &sync);
+            let bin_path = match Self::find_noven_app_binary_with_candidates() {
+                Ok(path) => path,
+                Err(candidates) => {
+                    let msg = Self::format_missing_binary_error(
+                        &candidates,
+                        "uruchom Noven App ręcznie",
+                    );
+                    let sync = self.refresh_sync_counts(
+                        project_id.as_deref(),
+                        Some("offline"),
+                        Some(None),
+                        Some(Some(msg.clone())),
+                    );
+                    if let Some(app) = app_handle {
+                        let _ = app.emit("ide:sync-state", &sync);
+                    }
+                    return Err(msg);
                 }
-                return Err(msg);
             };
 
             Command::new(&bin_path)
@@ -1585,12 +1721,10 @@ impl IdeBridgeState {
     ) -> Result<(), String> {
         self.close_offline_db_handle();
 
-        let Some(bin_path) = Self::find_noven_app_binary() else {
-            return Err(
-                "Nie znaleziono pliku wykonywalnego Noven App (Noven.exe). Ustaw NOVEN_APP_BIN lub otwórz Noven App ręcznie."
-                    .to_string(),
-            );
-        };
+        let bin_path = Self::find_noven_app_binary_with_candidates()
+            .map_err(|candidates| {
+                Self::format_missing_binary_error(&candidates, "otwórz Noven App ręcznie")
+            })?;
 
         let mut args: Vec<String> = Vec::new();
         if let Some(pid) = project_id.filter(|s| !s.trim().is_empty()) {
@@ -2644,5 +2778,186 @@ mod tests {
         assert_eq!(queued_res.sync.outbox_count, 1);
 
         let _ = fs::remove_dir_all(&noven_dir);
+    }
+
+    #[test]
+    fn test_resolve_noven_app_binary_candidates_priority_order() {
+        let exe_names = IdeBridgeState::noven_app_exe_names();
+        let primary_exe = exe_names[0];
+        let env_bin = if cfg!(windows) {
+            r"C:\custom\MyNoven.exe"
+        } else {
+            "/custom/my-noven"
+        };
+        let current_exe = if cfg!(windows) {
+            Path::new(r"C:\repo\target\debug\noven-ide.exe")
+        } else {
+            Path::new("/repo/target/debug/noven-ide")
+        };
+        let local_app_data = if cfg!(windows) {
+            r"C:\Users\dev\AppData\Local"
+        } else {
+            "/home/dev/.local/share"
+        };
+        let program_files = if cfg!(windows) {
+            r"C:\Program Files"
+        } else {
+            "/opt"
+        };
+
+        let candidates = IdeBridgeState::resolve_noven_app_binary_candidates(
+            Some(env_bin),
+            Some(current_exe),
+            Some(local_app_data),
+            Some(program_files),
+        );
+
+        let expected_env = PathBuf::from(env_bin);
+        let expected_sibling = current_exe.parent().unwrap().join(primary_exe);
+        let target_root = current_exe.parent().unwrap().parent().unwrap();
+        let expected_release = target_root.join("release").join(primary_exe);
+        let expected_debug = target_root.join("debug").join(primary_exe);
+        let expected_local = PathBuf::from(local_app_data)
+            .join("Programs")
+            .join("Noven")
+            .join(primary_exe);
+        let expected_pf = PathBuf::from(program_files)
+            .join("Noven")
+            .join(primary_exe);
+
+        let pos = |p: &PathBuf| {
+            candidates
+                .iter()
+                .position(|c| c == p)
+                .unwrap_or_else(|| panic!("Missing candidate: {}", p.display()))
+        };
+
+        let i_env = pos(&expected_env);
+        let i_sib = pos(&expected_sibling);
+        let i_rel = pos(&expected_release);
+        let i_dbg = pos(&expected_debug);
+        let i_loc = pos(&expected_local);
+        let i_pf = pos(&expected_pf);
+
+        assert_eq!(i_env, 0);
+        assert!(i_env < i_sib, "NOVEN_APP_BIN must precede sibling");
+        assert!(i_sib < i_rel, "sibling must precede target/release");
+        assert!(i_rel < i_loc, "target/release must precede LOCALAPPDATA");
+        assert!(i_loc < i_pf, "LOCALAPPDATA must precede Program Files");
+        // target/debug matches the sibling path here and must be deduplicated
+        assert_eq!(i_dbg, i_sib);
+
+        let unique: HashSet<_> = candidates.iter().collect();
+        assert_eq!(unique.len(), candidates.len(), "candidates must be deduplicated");
+    }
+
+    #[test]
+    fn test_resolve_noven_app_binary_candidates_env_override_and_sibling_discovery() {
+        let root = temp_noven_dir("bin_candidates");
+        let exe_names = IdeBridgeState::noven_app_exe_names();
+        let primary_exe = exe_names[0];
+
+        let override_bin = root.join("override_bin").join(primary_exe);
+        let ide_dir = root.join("target").join("debug");
+        let ide_exe = ide_dir.join("noven-ide.exe");
+        let sibling_bin = ide_dir.join(primary_exe);
+        let release_bin = root.join("target").join("release").join(primary_exe);
+
+        fs::create_dir_all(override_bin.parent().unwrap()).unwrap();
+        fs::create_dir_all(&ide_dir).unwrap();
+        fs::create_dir_all(release_bin.parent().unwrap()).unwrap();
+        fs::write(&override_bin, b"").unwrap();
+        fs::write(&sibling_bin, b"").unwrap();
+        fs::write(&release_bin, b"").unwrap();
+
+        // 1. Existing NOVEN_APP_BIN wins over sibling and target/release
+        let with_override = IdeBridgeState::resolve_noven_app_binary_candidates(
+            Some(override_bin.to_str().unwrap()),
+            Some(&ide_exe),
+            None,
+            None,
+        );
+        assert_eq!(
+            with_override.into_iter().find(|p| p.is_file()),
+            Some(override_bin.clone())
+        );
+
+        // 2. Whitespace / missing NOVEN_APP_BIN falls through to sibling
+        let missing_override = root.join("does_not_exist.exe");
+        let with_missing_override = IdeBridgeState::resolve_noven_app_binary_candidates(
+            Some(missing_override.to_str().unwrap()),
+            Some(&ide_exe),
+            None,
+            None,
+        );
+        assert_eq!(with_missing_override[0], missing_override);
+        assert_eq!(
+            with_missing_override.iter().find(|p| p.is_file()).cloned(),
+            Some(sibling_bin.clone())
+        );
+
+        // 3. Removing sibling falls through to monorepo target/release
+        fs::remove_file(&sibling_bin).unwrap();
+        let release_fallback = IdeBridgeState::resolve_noven_app_binary_candidates(
+            Some("   "),
+            Some(&ide_exe),
+            None,
+            None,
+        );
+        assert_eq!(
+            release_fallback.into_iter().find(|p| p.is_file()),
+            Some(release_bin.clone())
+        );
+
+        // 4. Error formatting lists searched locations clearly
+        let err = IdeBridgeState::format_missing_binary_error(
+            &[missing_override.clone(), sibling_bin.clone()],
+            "uruchom Noven App ręcznie",
+        );
+        assert!(err.contains("Sprawdzone lokalizacje:"));
+        assert!(err.contains(&missing_override.display().to_string()));
+        assert!(err.contains(&sibling_bin.display().to_string()));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_resolve_noven_app_binary_candidates_monorepo_ancestor_and_empty_inputs() {
+        let root = temp_noven_dir("bin_monorepo");
+        let exe_names = IdeBridgeState::noven_app_exe_names();
+        let primary_exe = exe_names[0];
+
+        let nested_exe = root
+            .join("apps")
+            .join("noven-ide")
+            .join("bin")
+            .join("noven-ide.exe");
+        let target_release = root.join("target").join("release");
+        let target_debug = root.join("target").join("debug");
+        fs::create_dir_all(&target_release).unwrap();
+        fs::create_dir_all(&target_debug).unwrap();
+
+        let candidates = IdeBridgeState::resolve_noven_app_binary_candidates(
+            None,
+            Some(&nested_exe),
+            None,
+            None,
+        );
+        let rel_pos = candidates
+            .iter()
+            .position(|p| *p == target_release.join(primary_exe))
+            .expect("monorepo target/release candidate should be discovered");
+        let dbg_pos = candidates
+            .iter()
+            .position(|p| *p == target_debug.join(primary_exe))
+            .expect("monorepo target/debug candidate should be discovered");
+        assert!(rel_pos < dbg_pos, "target/release must precede target/debug");
+
+        // All-None inputs still yield platform default install candidates
+        let defaults =
+            IdeBridgeState::resolve_noven_app_binary_candidates(None, None, None, None);
+        assert!(!defaults.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

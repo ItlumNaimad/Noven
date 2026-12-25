@@ -3,6 +3,7 @@ import { vi } from 'vitest';
 import { ideApi } from '../services/ideApi';
 import { editorStore } from '../stores/editorStore';
 import { ideStore } from '../stores/ideStore';
+import { clearIdeSessionState } from '../utils/idePersistence';
 import type {
   LockEntry,
   ProjectContext,
@@ -299,6 +300,7 @@ export async function resetIdeStoresForTest(): Promise<void> {
   ideStore.clearDiagnostics();
   ideStore.resetPomodoro();
   ideStore.setMode('welcome');
+  clearIdeSessionState();
 
   await ideStore.refreshContext();
   vi.restoreAllMocks();

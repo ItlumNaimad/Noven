@@ -20,6 +20,7 @@ import { ideApi, isTauriRuntime } from '../services/ideApi';
 import { editorStore } from '../stores/editorStore';
 import { ideStore } from '../stores/ideStore';
 import type { BottomPanelTab } from '../types/ide';
+import { OutputPanel } from './OutputPanel';
 import { ProblemsPanel } from './ProblemsPanel';
 
 export const TerminalPanel: Component = () => {
@@ -286,16 +287,10 @@ export const TerminalPanel: Component = () => {
         </Show>
 
         <Show when={ideStore.bottomTab() === 'output'}>
-          <div class="bottom-pane bottom-pane--scroll" data-testid="output-panel">
-            <Show
-              when={ideStore.outputLogs().length > 0}
-              fallback={<div class="bottom-empty">Output channel initialized.</div>}
-            >
-              <For each={ideStore.outputLogs()}>
-                {(line) => <div class="output-log-line">{line}</div>}
-              </For>
-            </Show>
-          </div>
+          <OutputPanel
+            onStartLspPreset={(cfg) => void ideStore.startLspSession(cfg)}
+            onStartDapPreset={(cfg) => void ideStore.startDapSession(cfg)}
+          />
         </Show>
 
         <Show when={ideStore.bottomTab() === 'git'}>

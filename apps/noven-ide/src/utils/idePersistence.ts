@@ -1,0 +1,269 @@
+import type {
+  ActivityPanel,
+  BottomPanelTab,
+  IdeMode,
+  RecentWorkspace,
+} from '../types/ide';
+
+export const IDE_SESSION_STORAGE_KEY = 'noven_ide_session_v1';
+export const IDE_SESSION_VERSION = 1 as const;
+export const IDE_FONT_SIZE_MIN = 11;
+export const IDE_FONT_SIZE_MAX = 22;
+export const IDE_DEFAULT_FONT_SIZE = 14;
+export const IDE_MAX_RECENT_WORKSPACES = 8;
+
+const VALID_IDE_MODES: readonly IdeMode[] = ['welcome', 'lite', 'full'];
+const VALID_ACTIVITY_PANELS: readonly ActivityPanel[] = [
+  'explorer',
+  'search',
+  'git',
+  'debug',
+  'marketplace',
+  'extensions',
+  'kanban',
+];
+const VALID_BOTTOM_PANEL_TABS: readonly BottomPanelTab[] = [
+  'terminal',
+  'problems',
+  'output',
+  'git',
+];
+
+export interface IdeSessionState {
+  version: typeof IDE_SESSION_VERSION;
+  lastMode: IdeMode;
+  activeActivityPanel: ActivityPanel;
+  bottomDockOpen: boolean;
+  bottomDockTab: BottomPanelTab;
+  fontSize: number;
+  recentWorkspaces: RecentWorkspace[];
+}
+
+export function createDefaultIdeSessionState(): IdeSessionState {
+  return {
+    version: IDE_SESSION_VERSION,
+    lastMode: 'welcome',
+    activeActivityPanel: 'explorer',
+    bottomDockOpen: false,
+    bottomDockTab: 'terminal',
+    fontSize: IDE_DEFAULT_FONT_SIZE,
+    recentWorkspaces: [],
+  };
+}
+
+export function clampIdeFontSize(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return IDE_DEFAULT_FONT_SIZE;
+  }
+  const rounded = Math.round(value);
+  return Math.min(IDE_FONT_SIZE_MAX, Math.max(IDE_FONT_SIZE_MIN, rounded));
+}
+
+export function normalizeWorkspacePath(path: string): string {
+  const slashed = path.trim().replace(/\\/g, '/');
+  if (slashed === '' || slashed === '/') {
+    return slashed;
+  }
+  const trimmed = slashed.replace(/\/+$/, '');
+  return (trimmed || '/').toLowerCase();
+}
+
+function basenameFromPath(path: string): string {
+  const slashed = path.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  const parts = slashed.split('/');
+  return parts[parts.length - 1] || path.trim();
+}
+
+function isIdeMode(value: unknown): value is IdeMode {
+  return typeof value === 'string' && VALID_IDE_MODES.includes(value as IdeMode);
+}
+
+function isActivityPanel(value: unknown): value is ActivityPanel {
+  return (
+    typeof value === 'string' &&
+    VALID_ACTIVITY_PANELS.includes(value as ActivityPanel)
+  );
+}
+
+function isBottomPanelTab(value: unknown): value is BottomPanelTab {
+  return (
+    typeof value === 'string' &&
+    VALID_BOTTOM_PANEL_TABS.includes(value as BottomPanelTab)
+  );
+}
+
+function sanitizeRecentWorkspace(raw: unknown): RecentWorkspace | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const entry = raw as Record<string, unknown>;
+  if (typeof entry.path !== 'string' || entry.path.trim() === '') {
+    return null;
+  }
+  const path = entry.path.trim();
+  const preferredMode = entry.preferredMode === 'lite' ? 'lite' : 'full';
+  const name =
+    typeof entry.name === 'string' && entry.name.trim() !== ''
+      ? entry.name.trim()
+      : basenameFromPath(path);
+  const id =
+    typeof entry.id === 'string' && entry.id.trim() !== ''
+      ? entry.id.trim()
+      : `ws-${normalizeWorkspacePath(path)}`;
+  const stack =
+    typeof entry.stack === 'string' && entry.stack.trim() !== ''
+      ? entry.stack.trim()
+      : 'Workspace';
+  const lastOpened =
+    typeof entry.lastOpened === 'string' && entry.lastOpened.trim() !== ''
+      ? entry.lastOpened.trim()
+      : 'Just now';
+  const projectId =
+    typeof entry.projectId === 'string' ? entry.projectId : null;
+
+  return {
+    id,
+    name,
+    path,
+    stack,
+    lastOpened,
+    preferredMode,
+    projectId,
+  };
+}
+
+export function dedupeRecentWorkspaces(
+  items: unknown,
+  maxItems = IDE_MAX_RECENT_WORKSPACES
+): RecentWorkspace[] {
+  if (!Array.isArray(items) || maxItems <= 0) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const result: RecentWorkspace[] = [];
+  for (const raw of items) {
+    const entry = sanitizeRecentWorkspace(raw);
+    if (!entry) continue;
+    const key = normalizeWorkspacePath(entry.path);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    result.push(entry);
+    if (result.length >= maxItems) break;
+  }
+  return result;
+}
+
+export function sanitizeIdeSessionState(raw: unknown): IdeSessionState {
+  const defaults = createDefaultIdeSessionState();
+  if (!raw || typeof raw !== 'object') {
+    return defaults;
+  }
+  const data = raw as Record<string, unknown>;
+  if ('version' in data && data.version !== IDE_SESSION_VERSION) {
+    return defaults;
+  }
+  return {
+    version: IDE_SESSION_VERSION,
+    lastMode: isIdeMode(data.lastMode) ? data.lastMode : defaults.lastMode,
+    activeActivityPanel: isActivityPanel(data.activeActivityPanel)
+      ? data.activeActivityPanel
+      : defaults.activeActivityPanel,
+    bottomDockOpen:
+      typeof data.bottomDockOpen === 'boolean'
+        ? data.bottomDockOpen
+        : defaults.bottomDockOpen,
+    bottomDockTab: isBottomPanelTab(data.bottomDockTab)
+      ? data.bottomDockTab
+      : defaults.bottomDockTab,
+    fontSize: clampIdeFontSize(data.fontSize),
+    recentWorkspaces: dedupeRecentWorkspaces(data.recentWorkspaces),
+  };
+}
+
+function resolveStorage(storage?: Storage | null): Storage | null {
+  if (storage !== undefined) {
+    return storage;
+  }
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+    if (
+      typeof globalThis !== 'undefined' &&
+      'localStorage' in globalThis &&
+      globalThis.localStorage
+    ) {
+      return globalThis.localStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function loadIdeSessionState(storage?: Storage | null): IdeSessionState {
+  const target = resolveStorage(storage);
+  if (!target) {
+    return createDefaultIdeSessionState();
+  }
+  try {
+    const raw = target.getItem(IDE_SESSION_STORAGE_KEY);
+    if (!raw) {
+      return createDefaultIdeSessionState();
+    }
+    return sanitizeIdeSessionState(JSON.parse(raw));
+  } catch {
+    return createDefaultIdeSessionState();
+  }
+}
+
+export function saveIdeSessionState(
+  state: Partial<IdeSessionState> | IdeSessionState,
+  storage?: Storage | null
+): IdeSessionState {
+  const base = loadIdeSessionState(storage);
+  const next = sanitizeIdeSessionState({
+    ...base,
+    ...state,
+    version: IDE_SESSION_VERSION,
+  });
+  const target = resolveStorage(storage);
+  if (target) {
+    try {
+      target.setItem(IDE_SESSION_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore quota or restricted storage errors
+    }
+  }
+  return next;
+}
+
+export function recordRecentWorkspace(
+  workspace: RecentWorkspace,
+  storage?: Storage | null
+): IdeSessionState {
+  const current = loadIdeSessionState(storage);
+  const nextRecent = dedupeRecentWorkspaces([
+    workspace,
+    ...current.recentWorkspaces,
+  ]);
+  return saveIdeSessionState(
+    {
+      ...current,
+      recentWorkspaces: nextRecent,
+    },
+    storage
+  );
+}
+
+export function clearIdeSessionState(storage?: Storage | null): void {
+  const target = resolveStorage(storage);
+  if (!target) {
+    return;
+  }
+  try {
+    target.removeItem(IDE_SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore restricted storage errors
+  }
+}
