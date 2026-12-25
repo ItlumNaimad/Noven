@@ -2,7 +2,7 @@
   "name": "@noven/ide",
   "description": "Noven IDE — Code, NovumText & Multi-Agent Development Environment",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -100,12 +100,25 @@ jobs:
         shell: pwsh
         run: node scripts/extract-release-notes.mjs --tag "${{ github.ref_name }}" --github-output
 
-      - name: Build Tauri Application & Create GitHub Release
+      - name: Build Tauri Application (Noven App) & Create GitHub Release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: apps/noven-app
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Noven ${{ github.ref_name }} (Windows x64)'
+          releaseBody: ${{ steps.release_notes.outputs.body }}
+          releaseDraft: false
+          prerelease: true
+          args: ${{ matrix.args }}
+
+      - name: Build Tauri Application (Noven IDE) & Upload to GitHub Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/noven-ide
           tagName: ${{ github.ref_name }}
           releaseName: 'Noven ${{ github.ref_name }} (Windows x64)'
           releaseBody: ${{ steps.release_notes.outputs.body }}

@@ -1,6 +1,6 @@
 [package]
 name = "noven-ide"
-version = "0.1.0"
+version = "0.2.0"
 description = "Noven IDE - Code, NovumText & Multi-Agent Development Environment"
 authors.workspace = true
 license.workspace = true

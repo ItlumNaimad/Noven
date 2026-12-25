@@ -4,6 +4,22 @@ Wszystkie istotne zmiany w projekcie **Noven** są dokumentowane tutaj według k
 
 ---
 
+## [0.9.8-beta.1] — 2026-12-25 (Sprint 4 Pre-Release — Dual Standalone Release: Noven App 0.9.8 + Noven IDE 0.2.0, GCal OAuth2 PKCE & Live-Test UX)
+
+### Dodano
+- **Noven IDE `v0.2.0` — Command Palette, Presety LSP/DAP, Launcher i Persystencja Sesji (`#47`, `#48`, `#49`, `#50`):**
+  - Dodano **IdeCommandPalette (`IdeCommandPalette.tsx`, `fuzzySearch.ts`)** z szybkim wyszukiwaniem akcji, plików i komend.
+  - Dodano **OutputPanel (`OutputPanel.tsx`)** oraz presety toolchainów **LSP/DAP (`lspDapPresets.ts`)** i testy (`output_presets.test.ts`).
+  - Wdrożono **persystencję sesji IDE (`idePersistence.ts`, `ideStore.ts`)**, rozbudowany most `bridge.rs` i `LICENSE-installer.txt`.
+- **Noven App `v0.9.8` — Google Calendar OAuth2 PKCE, IDE Launcher, FTS5/NVTheme UI & Dokumentacja QA (`#51`, `#52`, `#53`, `#54`):**
+  - Dodano integrację **Google Calendar OAuth2 PKCE (`google_calendar.rs`, `googleCalendar.ts`)** wraz z testami jednostkowymi.
+  - Rozbudowano **launcher Noven IDE (`project_commands.rs`)**, **wyszukiwanie w Command Palette (`commandSearch.ts`)** oraz **importer motywów `.nvtheme` (`NvThemeImporter.tsx`)** w `SettingsModal.tsx`.
+  - Dodano przewodnik testowania aplikacji **`docs/TESTING_APPS_GUIDE.md`** oraz zaktualizowano `docs/FUTURE_IDEAS.md`.
+- **Sprint 4 Dual-App Release (`#55`):**
+  - Zmergowano gałęzie Team 1 i Team 2, podbito wersję **Noven App & workspace do `0.9.8`** oraz **Noven IDE do `0.2.0`**, a także rozbudowano `.github/workflows/release.yml` o budowanie i publikację obu aplikacji w jednym GitHub Pre-Release (`v0.9.8-beta.1`).
+
+---
+
 ## [0.9.7-beta.1] — 2026-12-25 (Sprint 3 Pre-Release — Marketplace/WASM/.nvtheme v1, SQLite FTS5 BM25, Note Outline & Time-Blocking)
 
 ### Dodano
