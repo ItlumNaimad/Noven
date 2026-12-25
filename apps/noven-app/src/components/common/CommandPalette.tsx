@@ -34,6 +34,12 @@ import { toastStore } from '../../services/toastStore';
 import { activePreset, setLayoutType } from '../../stores/bentoStore';
 import { isPomodoroRunning, startPomodoro, pausePomodoro } from '../../stores/timerStore';
 import type { Task, Note, Project } from '../../types/kanban';
+import {
+  mergeRankedSearchResults,
+  type SearchRankBadge,
+  type SearchableNote,
+  type SearchableTask,
+} from '../../utils/commandSearch';
 import '../../styles/command-palette.css';
 
 export type CommandCategory = 'KOMENDY' | 'PROJEKTY' | 'ZADANIA' | 'NOTATKI';
@@ -72,6 +78,7 @@ export interface CommandItem {
   subtitle?: string;
   icon: CommandIconKind;
   shortcut?: string;
+  rankBadge?: SearchRankBadge;
   action: () => void;
 }
 
@@ -689,15 +696,62 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
   });
 
   const filteredItems = createMemo<CommandItem[]>(() => {
-    const q = query().trim().toLowerCase();
-    if (!q) return allItems();
+    const rawQuery = query().trim();
+    const items = allItems();
+    if (!rawQuery) return items;
 
-    return allItems().filter(
+    const q = rawQuery.toLowerCase();
+    const matchedActions = items.filter(
       (item) =>
-        item.title.toLowerCase().includes(q) ||
-        (item.subtitle && item.subtitle.toLowerCase().includes(q)) ||
-        item.category.toLowerCase().includes(q)
+        (item.category === 'KOMENDY' || item.category === 'PROJEKTY') &&
+        (item.title.toLowerCase().includes(q) ||
+          (item.subtitle && item.subtitle.toLowerCase().includes(q)) ||
+          item.category.toLowerCase().includes(q))
     );
+
+    const taskItemById = new Map<string, CommandItem>();
+    const noteItemById = new Map<string, CommandItem>();
+    for (const item of items) {
+      if (item.category === 'ZADANIA' && item.id.startsWith('task-')) {
+        taskItemById.set(item.id.slice(5), item);
+      } else if (item.category === 'NOTATKI' && item.id.startsWith('note-')) {
+        noteItemById.set(item.id.slice(5), item);
+      }
+    }
+
+    const searchableTasks: SearchableTask[] = tasks().map((entry) => ({
+      id: entry.task.id,
+      project_id: entry.projectId,
+      projectName: entry.projectName,
+      title: entry.task.title,
+      description: entry.task.description,
+      short_id: entry.task.short_id,
+      priority: entry.task.priority,
+      completed_at: entry.task.completed_at,
+    }));
+
+    const searchableNotes: SearchableNote[] = notes().map((entry) => ({
+      id: entry.note.id,
+      project_id: entry.projectId,
+      projectName: entry.projectName,
+      title: entry.note.title,
+      content: entry.note.content,
+    }));
+
+    const ranked = mergeRankedSearchResults(rawQuery, null, searchableTasks, searchableNotes);
+    const matchedEntities: CommandItem[] = [];
+    for (const hit of ranked) {
+      const base =
+        hit.entity_type === 'task' ? taskItemById.get(hit.id) : noteItemById.get(hit.id);
+      if (!base) continue;
+      matchedEntities.push({
+        ...base,
+        subtitle: hit.snippet || base.subtitle,
+        rankBadge: hit.rankBadge,
+      });
+    }
+
+    return [...matchedActions, ...matchedEntities];
   });
 
   const groupedSections = createMemo(() => {
@@ -796,6 +850,15 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
                           </div>
 
                           <div class="cp-item-right">
+                            <Show when={entry.item.rankBadge}>
+                              {(badge) => (
+                                <span
+                                  class={`cp-rank-badge cp-rank-badge-${badge().toLowerCase()}`}
+                                >
+                                  {badge()}
+                                </span>
+                              )}
+                            </Show>
                             <Show when={entry.item.shortcut}>
                               <kbd>{entry.item.shortcut}</kbd>
                             </Show>

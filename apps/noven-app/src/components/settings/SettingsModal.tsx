@@ -1,4 +1,4 @@
-import { type Component, createSignal, createEffect, onCleanup, For, Show, Switch, Match } from 'solid-js';
+import { type Component, createSignal, createEffect, createMemo, onCleanup, For, Show, Switch, Match } from 'solid-js';
 import { confirmAction } from '../../stores/confirmStore';
 import { invoke } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
@@ -42,6 +42,16 @@ import {
   previewTimerSound,
 } from '../../stores/timerStore';
 import type { SoundType } from '../../services/soundService';
+import { NvThemeImporter } from './NvThemeImporter';
+import {
+  CONFLICT_STRATEGY_OPTIONS,
+  DEFAULT_GOOGLE_CALENDAR_SCOPE,
+  DEFAULT_GOOGLE_LOOPBACK_PORT,
+  buildGoogleRedirectUri,
+  formatGoogleSyncReadiness,
+  validateGoogleOAuthConfig,
+  type ConflictResolutionStrategy,
+} from '../../utils/googleCalendar';
 import '../../styles/settings.css';
 
 interface SettingsModalProps {
@@ -152,6 +162,23 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
   const [showApiKey, setShowApiKey] = createSignal(false);
   const [showLoreSubtitles, setShowLoreSubtitles] = createSignal(
     localStorage.getItem('noven_show_lore_subtitles') !== 'false'
+  );
+  const [gcalClientId, setGcalClientId] = createSignal('');
+  const [gcalLoopbackPort, setGcalLoopbackPort] = createSignal(DEFAULT_GOOGLE_LOOPBACK_PORT);
+  const [gcalConflictStrategy, setGcalConflictStrategy] =
+    createSignal<ConflictResolutionStrategy>('last_write_wins');
+
+  const gcalConfig = createMemo(() => ({
+    client_id: gcalClientId(),
+    loopback_port: gcalLoopbackPort(),
+    scopes: [DEFAULT_GOOGLE_CALENDAR_SCOPE],
+  }));
+  const gcalValidation = createMemo(() => validateGoogleOAuthConfig(gcalConfig()));
+  const gcalReadiness = createMemo(() =>
+    formatGoogleSyncReadiness({
+      config: gcalConfig(),
+      connected: false,
+    })
   );
 
   const toggleLoreSubtitles = (val: boolean) => {
@@ -717,6 +744,8 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                       </label>
                     </div>
                   </div>
+
+                  <NvThemeImporter />
                 </Match>
 
                 {/* EDYTOR NOTATEK */}
@@ -1468,6 +1497,118 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                         </div>
                       )}
                     </Show>
+                  </div>
+
+                  {/* 3) INTEGRACJA GOOGLE CALENDAR (OAuth 2.0 PKCE) */}
+                  <div
+                    class="settings-group"
+                    style={{
+                      'margin-top': '16px',
+                      background: 'var(--bg-primary)',
+                      padding: '16px',
+                      'border-radius': 'var(--radius-md)',
+                      border: '1px solid var(--border)',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        'align-items': 'center',
+                        'justify-content': 'space-between',
+                        gap: '10px',
+                        'flex-wrap': 'wrap',
+                        'margin-bottom': '10px',
+                      }}
+                    >
+                      <div class="settings-row-info">
+                        <span class="settings-row-label">Google Calendar (OAuth 2.0 PKCE S256)</span>
+                        <span class="settings-row-hint">
+                          Podgląd gotowości konfiguracji — brak zapisanych sekretów w aplikacji
+                        </span>
+                      </div>
+                      <span
+                        style={{
+                          'font-size': '11px',
+                          'font-family': 'var(--font-mono, monospace)',
+                          padding: '2px 8px',
+                          'border-radius': 'var(--radius-sm)',
+                          border: `1px solid ${gcalValidation().valid ? 'var(--success)' : 'var(--border)'}`,
+                          color: gcalValidation().valid ? 'var(--success)' : 'var(--text-secondary)',
+                          background: 'var(--bg-secondary)',
+                        }}
+                      >
+                        {gcalReadiness().label}
+                      </span>
+                    </div>
+
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <span class="settings-row-label">OAuth Client ID (Desktop App)</span>
+                        <span class="settings-row-hint">
+                          Redirect URI: <code>{buildGoogleRedirectUri(gcalLoopbackPort())}</code>
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        class="form-control"
+                        style="width: 280px; font-family: var(--font-mono, monospace); font-size: 12px;"
+                        placeholder="...apps.googleusercontent.com"
+                        value={gcalClientId()}
+                        onInput={(e) => setGcalClientId(e.currentTarget.value)}
+                      />
+                    </div>
+
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <span class="settings-row-label">Port Loopback</span>
+                        <span class="settings-row-hint">Lokalny port dla callbacku OAuth (1–65535)</span>
+                      </div>
+                      <input
+                        type="number"
+                        class="form-control"
+                        style="width: 110px; font-family: var(--font-mono, monospace); font-size: 12px;"
+                        min={1}
+                        max={65535}
+                        value={gcalLoopbackPort()}
+                        onInput={(e) => {
+                          const parsed = parseInt(e.currentTarget.value, 10);
+                          if (!Number.isNaN(parsed)) {
+                            setGcalLoopbackPort(parsed);
+                          }
+                        }}
+                      />
+                    </div>
+
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <span class="settings-row-label">Strategia konfliktów</span>
+                        <span class="settings-row-hint">
+                          {CONFLICT_STRATEGY_OPTIONS.find((o) => o.value === gcalConflictStrategy())?.description}
+                        </span>
+                      </div>
+                      <select
+                        class="form-control"
+                        style="width: 240px;"
+                        value={gcalConflictStrategy()}
+                        onChange={(e) =>
+                          setGcalConflictStrategy(e.currentTarget.value as ConflictResolutionStrategy)
+                        }
+                      >
+                        <For each={CONFLICT_STRATEGY_OPTIONS}>
+                          {(opt) => <option value={opt.value}>{opt.label}</option>}
+                        </For>
+                      </select>
+                    </div>
+
+                    <div
+                      style={{
+                        'margin-top': '8px',
+                        'font-size': '11.5px',
+                        color: gcalValidation().valid ? 'var(--success)' : 'var(--text-muted)',
+                      }}
+                    >
+                      {gcalReadiness().detail}
+                    </div>
                   </div>
                 </Match>
 

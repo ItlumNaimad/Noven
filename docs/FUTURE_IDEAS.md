@@ -1,7 +1,7 @@
 # Rejestr Przyszłych Pomysłów i Funkcji (Future Ideas Registry)
 
 > **Status dokumentu:** Aktywny rejestr pomysłów (Issues & Discovery)  
-> **Ostatnia aktualizacja:** 2026-12-12  
+> **Ostatnia aktualizacja:** 2026-12-25  
 > **Powiązane zgłoszenie:** Refs #22  
 
 Ten dokument gromadzi propozycje nowych funkcji, ulepszeń UX/UI, narzędzi AI/MCP oraz usprawnień architektury i synchronizacji odkrytych podczas rozwoju aplikacji **Noven**.
@@ -20,25 +20,25 @@ Ten dokument gromadzi propozycje nowych funkcji, ulepszeń UX/UI, narzędzi AI/M
 
 ## Spis Pomysłów
 
-| ID | Tytuł | Kategoria | Priorytet / Horyzont | Źródło |
-|----|-------|-----------|----------------------|--------|
-| `IDEA-001` | Integracja z Google Calendar (dwukierunkowa synchronizacja OAuth2 i time-blocking) | Integracje Zewnętrzne | Wysoki / Krótki–Średni | `feature-scout` (wymaganie bazowe) |
-| `IDEA-002` | Karta „Poranny Briefing AI” w Kokpicie Dnia | AI & MCP | Wysoki / Krótki | `feature-scout` |
-| `IDEA-003` | Strukturalne Podzadania i Blokery (`subtasks` & zależności między zadaniami) | UI/UX & Produktywność | Wysoki / Średni | `feature-scout` |
-| `IDEA-004` | Narzędzie MCP `noven_get_active_context` (świadomość aktualnego widoku w UI) | AI & MCP | Średni / Krótki | `feature-scout` |
-| `IDEA-005` | Interaktywne bloki Decyzji i Propozycji AI w NovumText (`decision{}`, `proposal{}`) | NovumText (.nvt) | Średni / Średni | `feature-scout` |
-| `IDEA-006` | Podgląd diffu i 3-way merge przy zewnętrznej edycji notatki (`NoteSplitView`) | Architektura & Sync | Wysoki / Krótki | `sync-worker` |
-| `IDEA-007` | Źródło zmiany (`source`) w payloadach Tauri i wskaźnik aktywności AI | Architektura & Sync | Średni / Krótki | `sync-worker` |
-| `IDEA-008` | Selektywne odświeżanie kanałowe (patch) zamiast pełnego `fetchCockpit()` | Architektura & Sync | Średni / Średni | `sync-worker` |
-| `IDEA-009` | Mini pasek postępu checklisty bezpośrednio na karcie `TaskCard` | UI/UX & Produktywność | Średni / Krótki | `ui-worker` |
-| `IDEA-010` | Filtrowanie tablicy Kanban według źródła (`AI / MCP / Novus / NVT / UI`) | UI/UX & Produktywność | Średni / Krótki | `ui-worker` |
-| `IDEA-011` | Debounced auto-save checklisty w trybie Podgląd w `TaskModal` | UI/UX & Produktywność | Średni / Krótki | `ui-worker` |
-| `IDEA-012` | Interaktywne akcje z poziomu live widgetów (`task_list{}` / `kanban{}`) | NovumText (.nvt) | Wysoki / Krótki | `nvt-worker` |
-| `IDEA-013` | Parametry `sprint=active` i `sort` w `task_list{}` oraz `kanban{}` | NovumText (.nvt) | Średni / Krótki | `nvt-worker` |
-| `IDEA-014` | Unikalne ID gradientów SVG w wykresach i ikony Lucide w `ModuleHeader` | NovumText (.nvt) | Niski / Krótki | `nvt-worker` |
-| `IDEA-015` | Batch endpoint i narzędzie MCP dla zadań (`noven_batch_tasks`) | AI & MCP | Wysoki / Krótki | `mcp-worker` |
-| `IDEA-016` | Narzędzie `noven_get_project_context` (kompaktowy snapshot startowy dla agenta) | AI & MCP | Wysoki / Krótki | `mcp-worker` |
-| `IDEA-017` | Spis treści notatki (`noven_get_note_outline`) oraz indeks SQLite FTS5 dla `/api/search` | AI & MCP | Średni / Średni | `mcp-worker` |
+| ID | Tytuł | Kategoria | Priorytet / Horyzont | Status | Źródło |
+|----|-------|-----------|----------------------|--------|--------|
+| `IDEA-001` | Integracja z Google Calendar (dwukierunkowa synchronizacja OAuth2 i time-blocking) | Integracje Zewnętrzne | Wysoki / Krótki–Średni | 🟡 Phase 1+2 gotowe (`v0.9.7` Time-Blocking + `v0.9.8` OAuth2 PKCE engine; wymaga własnego Google Cloud Client ID dla live sync) | `feature-scout` (wymaganie bazowe) |
+| `IDEA-002` | Karta „Poranny Briefing AI” w Kokpicie Dnia | AI & MCP | Wysoki / Krótki | ✅ Wdrożone (`v0.9.6-beta.1`) | `feature-scout` |
+| `IDEA-003` | Strukturalne Podzadania i Blokery (`subtasks` & zależności między zadaniami) | UI/UX & Produktywność | Wysoki / Średni | ✅ Wdrożone (`v0.9.6-beta.1`) | `feature-scout` |
+| `IDEA-004` | Narzędzie MCP `noven_get_active_context` (świadomość aktualnego widoku w UI) | AI & MCP | Średni / Krótki | ✅ Wdrożone (`v0.9.6-beta.1`) | `feature-scout` |
+| `IDEA-005` | Interaktywne bloki Decyzji i Propozycji AI w NovumText (`decision{}`, `proposal{}`) | NovumText (.nvt) | Średni / Średni | ✅ Wdrożone (`v0.9.6-beta.1`) | `feature-scout` |
+| `IDEA-006` | Podgląd diffu i 3-way merge przy zewnętrznej edycji notatki (`NoteSplitView`) | Architektura & Sync | Wysoki / Krótki | ✅ Wdrożone (`v0.9.5-beta.1`) | `sync-worker` |
+| `IDEA-007` | Źródło zmiany (`source`) w payloadach Tauri i wskaźnik aktywności AI | Architektura & Sync | Średni / Krótki | ✅ Wdrożone (`v0.9.6-beta.1`) | `sync-worker` |
+| `IDEA-008` | Selektywne odświeżanie kanałowe (patch) zamiast pełnego `fetchCockpit()` | Architektura & Sync | Średni / Średni | ✅ Wdrożone (`v0.9.6-beta.1`) | `sync-worker` |
+| `IDEA-009` | Mini pasek postępu checklisty bezpośrednio na karcie `TaskCard` | UI/UX & Produktywność | Średni / Krótki | ✅ Wdrożone (`v0.9.5-beta.1`) | `ui-worker` |
+| `IDEA-010` | Filtrowanie tablicy Kanban według źródła (`AI / MCP / Novus / NVT / UI`) | UI/UX & Produktywność | Średni / Krótki | ✅ Wdrożone (`v0.9.5-beta.1`) | `ui-worker` |
+| `IDEA-011` | Debounced auto-save checklisty w trybie Podgląd w `TaskModal` | UI/UX & Produktywność | Średni / Krótki | ✅ Wdrożone (`v0.9.7-beta.1`) | `ui-worker` |
+| `IDEA-012` | Interaktywne akcje z poziomu live widgetów (`task_list{}` / `kanban{}`) | NovumText (.nvt) | Wysoki / Krótki | ✅ Wdrożone (`v0.9.5-beta.1`) | `nvt-worker` |
+| `IDEA-013` | Parametry `sprint=active` i `sort` w `task_list{}` oraz `kanban{}` | NovumText (.nvt) | Średni / Krótki | ✅ Wdrożone (`v0.9.5-beta.1`) | `nvt-worker` |
+| `IDEA-014` | Unikalne ID gradientów SVG w wykresach i ikony Lucide w `ModuleHeader` | NovumText (.nvt) | Niski / Krótki | ✅ Wdrożone (`v0.9.7-beta.1`) | `nvt-worker` |
+| `IDEA-015` | Batch endpoint i narzędzie MCP dla zadań (`noven_batch_tasks`) | AI & MCP | Wysoki / Krótki | ✅ Wdrożone (`v0.9.5-beta.1`) | `mcp-worker` |
+| `IDEA-016` | Narzędzie `noven_get_project_context` (kompaktowy snapshot startowy dla agenta) | AI & MCP | Wysoki / Krótki | ✅ Wdrożone (`v0.9.5-beta.1`) | `mcp-worker` |
+| `IDEA-017` | Spis treści notatki (`noven_get_note_outline`) oraz indeks SQLite FTS5 dla `/api/search` | AI & MCP | Średni / Średni | ✅ Wdrożone (`v0.9.7-beta.1`) | `mcp-worker` |
 
 ---
 

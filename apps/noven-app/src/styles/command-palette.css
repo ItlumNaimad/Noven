@@ -185,6 +185,24 @@
   border-radius: 4px;
 }
 
+.cp-rank-badge {
+  font-family: var(--font-mono, monospace);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  background: var(--surface-subtle);
+}
+
+.cp-rank-badge-bm25 {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-subtle);
+}
+
 .command-palette-footer {
   display: flex;
   align-items: center;
