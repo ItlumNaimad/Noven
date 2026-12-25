@@ -16,12 +16,15 @@ import type {
   IdeDomainEvent,
   IdeStatusResponse,
   IdeThemeChangedEvent,
+  InstalledMarketplacePackage,
   LaunchContext,
   LockEntry,
   LspDiagnostic,
   LspDiagnosticsEvent,
   LspSessionConfig,
   LspSessionInfo,
+  MarketplaceCatalogItem,
+  MarketplaceCategory,
   MutationBridgeResult,
   MutationRequest,
   NvtPreviewResult,
@@ -731,6 +734,39 @@ export const ideApi = {
         nvt_doc_path: `${targetDir}/00-Starter.nvt`,
         files_created: [`${targetDir}/00-Starter.nvt`],
       })
+    );
+  },
+
+  // Marketplace (Issue #38)
+  async marketplaceSearch(
+    query?: string | null,
+    category?: MarketplaceCategory | null
+  ): Promise<MarketplaceCatalogItem[]> {
+    return invokeTauri<MarketplaceCatalogItem[]>(
+      'marketplace_search',
+      {
+        query: query ?? null,
+        category: category ?? null,
+      },
+      () => []
+    );
+  },
+
+  async marketplaceImportVsix(manifestJson: string): Promise<InstalledMarketplacePackage> {
+    return invokeTauri<InstalledMarketplacePackage>(
+      'marketplace_import_vsix',
+      { manifestJson },
+      () => {
+        throw new Error('Tauri runtime unavailable for declarative VSIX import');
+      }
+    );
+  },
+
+  async marketplaceListInstalled(): Promise<InstalledMarketplacePackage[]> {
+    return invokeTauri<InstalledMarketplacePackage[]>(
+      'marketplace_list_installed',
+      undefined,
+      () => []
     );
   },
 };

@@ -4,6 +4,7 @@ pub mod dap;
 pub mod diff_locks;
 pub mod fs_git;
 pub mod lsp;
+pub mod marketplace;
 pub mod nvt_live;
 pub mod pty;
 pub mod toolchains;
@@ -602,6 +603,7 @@ pub fn run() {
     let pty_manager = PtyManager::new();
     let lsp_supervisor = Arc::new(LspSupervisor::new());
     let dap_bridge = Arc::new(DapBridge::new());
+    let marketplace_state = Arc::new(marketplace::MarketplaceState::new());
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -628,6 +630,7 @@ pub fn run() {
         .manage(pty_manager)
         .manage(lsp_supervisor)
         .manage(dap_bridge)
+        .manage(marketplace_state)
         .setup(move |app| {
             bridge::start_ws_listener(app.handle().clone(), Arc::clone(&setup_bridge));
             Ok(())
@@ -684,6 +687,9 @@ pub fn run() {
             commands::detect_tier1_toolchains,
             commands::generate_cmake_compile_commands,
             commands::scaffold_tier1_starter,
+            marketplace::marketplace_search,
+            marketplace::marketplace_import_vsix,
+            marketplace::marketplace_list_installed,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Noven IDE tauri application");

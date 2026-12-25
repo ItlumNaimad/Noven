@@ -8,7 +8,13 @@ export type BottomPanelTab = 'terminal' | 'problems' | 'output' | 'git';
 
 export type ExplorerTab = 'files' | 'noven';
 
-export type ActivityPanel = 'explorer' | 'search' | 'git' | 'debug' | 'kanban';
+export type ActivityPanel =
+  | 'explorer'
+  | 'search'
+  | 'git'
+  | 'debug'
+  | 'marketplace'
+  | 'kanban';
 
 export type IdeTabKind = 'editor' | 'kanban' | 'conflict';
 
@@ -518,4 +524,40 @@ export interface ScaffoldStarterResult {
   target_dir: string;
   nvt_doc_path: string;
   files_created: string[];
+}
+
+// Marketplace (Issue #38)
+export type MarketplaceTrustLevel = 'verified' | 'community' | 'local_unverified';
+export type MarketplaceCategory = 'theme' | 'language_pack' | 'extension' | 'snippet_pack';
+
+export interface MarketplaceCatalogItem {
+  id: string;
+  name: string;
+  publisher: string;
+  version: string;
+  description: string;
+  category: MarketplaceCategory;
+  trust_level: MarketplaceTrustLevel;
+  downloads?: number;
+}
+
+export interface MarketplaceDeclarativeAsset {
+  kind: string;
+  id?: string | null;
+  label?: string | null;
+  path: string;
+}
+
+export interface InstalledMarketplacePackage {
+  id: string;
+  name: string;
+  publisher: string;
+  version: string;
+  description: string;
+  category: MarketplaceCategory;
+  trust_level: MarketplaceTrustLevel;
+  source: string;
+  sha256: string;
+  assets: MarketplaceDeclarativeAsset[];
+  installed_at: string;
 }
