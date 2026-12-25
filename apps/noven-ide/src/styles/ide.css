@@ -2763,3 +2763,92 @@ button {
 .marketplace-item-card:hover {
   background: rgba(255, 255, 255, 0.02);
 }
+
+/* Command Palette & Quick Open (Issue #47) */
+.ide-palette-backdrop {
+  animation: ide-palette-fade 120ms ease-out;
+}
+
+.ide-palette-modal {
+  border-color: var(--border, #2a2a3a);
+}
+
+.ide-palette-item:hover:not(.is-active) {
+  background: var(--bg-hover, rgba(255, 255, 255, 0.04));
+}
+
+.ide-palette-item:focus-visible,
+.ide-palette-mode-badge:focus-visible {
+  outline: 1px solid var(--accent, #6366f1);
+  outline-offset: -1px;
+}
+
+.ide-palette-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.ide-palette-list::-webkit-scrollbar-thumb {
+  background: var(--border, #2a2a3a);
+  border-radius: 999px;
+}
+
+@keyframes ide-palette-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* OutputPanel & LSP/DAP Presets (Issue #48) */
+.output-panel-root {
+  background: var(--bg-primary, #131316);
+}
+
+.output-toolbar {
+  padding: 4px 10px;
+}
+
+.output-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
+  background: var(--bg-secondary, #1f1f22);
+  color: var(--text-secondary, #c7c4d7);
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.output-preset-chip:hover {
+  background: var(--accent-subtle, rgba(99, 102, 241, 0.16));
+  border-color: var(--accent-border, rgba(99, 102, 241, 0.42));
+  color: var(--text-primary, #e4e1e6);
+}
+
+.output-presets-label {
+  font-family: var(--font-mono);
+  color: var(--text-muted, #908fa0);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.output-log-line--lsp {
+  color: #a5b4fc;
+}
+
+.output-log-line--dap {
+  color: #fbbf24;
+}
+
+.output-log-line--pty {
+  color: #6ee7b7;
+}
+
+.output-log-line--bridge {
+  color: var(--text-secondary, #c7c4d7);
+}

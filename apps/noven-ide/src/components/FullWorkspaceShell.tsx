@@ -7,6 +7,7 @@ import {
   createSignal,
   onCleanup,
 } from 'solid-js';
+import AlertTriangle from 'lucide-solid/icons/triangle-alert';
 import Atom from 'lucide-solid/icons/atom';
 import Bug from 'lucide-solid/icons/bug';
 import ChevronDown from 'lucide-solid/icons/chevron-down';
@@ -31,9 +32,11 @@ import Plus from 'lucide-solid/icons/plus';
 import Puzzle from 'lucide-solid/icons/puzzle';
 import RefreshCw from 'lucide-solid/icons/refresh-cw';
 import Save from 'lucide-solid/icons/save';
+import ScrollText from 'lucide-solid/icons/scroll-text';
 import Search from 'lucide-solid/icons/search';
 import Settings from 'lucide-solid/icons/settings';
 import ShieldAlert from 'lucide-solid/icons/shield-alert';
+import TerminalIcon from 'lucide-solid/icons/square-terminal';
 import Unlock from 'lucide-solid/icons/lock-open';
 import X from 'lucide-solid/icons/x';
 import Zap from 'lucide-solid/icons/zap';
@@ -47,10 +50,16 @@ import { ideApi } from '../services/ideApi';
 import { editorStore } from '../stores/editorStore';
 import { ideStore } from '../stores/ideStore';
 import type { LiteTab, LockEntry, WorkspaceTreeNode } from '../types/ide';
+import type { FlatWorkspaceFile } from '../utils/fuzzySearch';
 import { ConflictDiffView } from './ConflictDiffView';
 import { ContextHudPanel } from './ContextHudPanel';
 import { DebugPanel } from './DebugPanel';
 import { ExtensionsPermissionsPanel } from './ExtensionsPermissionsPanel';
+import {
+  IdeCommandPalette,
+  type IdeCommandItem,
+  type IdeCommandPaletteMode,
+} from './IdeCommandPalette';
 import { KanbanTabView } from './KanbanTabView';
 import {
   MarketplacePanel,
@@ -157,6 +166,8 @@ export const FullWorkspaceShell: Component = () => {
     undefined
   );
   const [installedPackageIds, setInstalledPackageIds] = createSignal<string[]>([]);
+  const [paletteOpen, setPaletteOpen] = createSignal(false);
+  const [paletteMode, setPaletteMode] = createSignal<IdeCommandPaletteMode>('commands');
 
   const activeTab = createMemo(() => editorStore.activeTab());
   const ctx = createMemo(() => ideStore.projectContext());
@@ -175,14 +186,39 @@ export const FullWorkspaceShell: Component = () => {
     }
   });
 
-  // Ctrl+S / Cmd+S handler
+  // Keyboard shortcuts: Ctrl+S (save), Ctrl+K (Command Palette), Ctrl+P (Quick Open)
   createEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+
+      if (key === 's') {
         const tab = activeTab();
         if (tab && (tab.kind ?? 'editor') === 'editor') {
           e.preventDefault();
           void handleSaveTab(Boolean(forceUnlockedIds()[tab.id]));
+        }
+        return;
+      }
+
+      if (key === 'k' && !e.shiftKey) {
+        e.preventDefault();
+        if (paletteOpen() && paletteMode() === 'commands') {
+          setPaletteOpen(false);
+        } else {
+          setPaletteMode('commands');
+          setPaletteOpen(true);
+        }
+        return;
+      }
+
+      if (key === 'p' && !e.shiftKey) {
+        e.preventDefault();
+        if (paletteOpen() && paletteMode() === 'files') {
+          setPaletteOpen(false);
+        } else {
+          setPaletteMode('files');
+          setPaletteOpen(true);
         }
       }
     };
@@ -345,6 +381,142 @@ export const FullWorkspaceShell: Component = () => {
       activate: true,
     });
   };
+
+  const handleSelectQuickOpenFile = async (file: FlatWorkspaceFile) => {
+    let content = '';
+    try {
+      content = await ideApi.readWorkspaceFile(file.path);
+    } catch {
+      content = '';
+    }
+    const lock = findLockForPath(file.path);
+    editorStore.openFileTab(file.path, content, {
+      projectId: ideStore.activeProjectId(),
+      lockedBy: lock,
+      activate: true,
+    });
+  };
+
+  const handleOpenFolder = () => {
+    void ideApi.pickWorkspaceFolder().then((folder) => {
+      if (folder) void ideStore.openWorkspace(folder, null, 'full');
+    });
+  };
+
+  const paletteCommands = createMemo<IdeCommandItem[]>(() => [
+    {
+      id: 'switch-mode',
+      label: 'Switch Lite ↔ Full Mode',
+      description: 'Return to Noven Lite editor mode',
+      category: 'View',
+      icon: Zap,
+      keywords: ['mode', 'zen', 'lite', 'full'],
+      action: () => ideStore.switchMode('lite'),
+    },
+    {
+      id: 'open-folder',
+      label: 'Open Folder',
+      description: 'Select a workspace folder to open in Full IDE',
+      category: 'Workspace',
+      icon: FolderOpen,
+      keywords: ['workspace', 'directory', 'project'],
+      action: handleOpenFolder,
+    },
+    {
+      id: 'open-in-app',
+      label: 'Open in Noven App',
+      description: 'Focus the active project in Noven Desktop',
+      category: 'Bridge',
+      icon: ExternalLink,
+      keywords: ['desktop', 'focus', 'noven'],
+      action: () => void ideStore.openCurrentInNovenApp(),
+    },
+    {
+      id: 'toggle-terminal',
+      label: 'Toggle Terminal',
+      description: 'Show the integrated PTY terminal tab',
+      category: 'Panel',
+      icon: TerminalIcon,
+      keywords: ['shell', 'pwsh', 'bottom'],
+      action: () => ideStore.setBottomTab('terminal'),
+    },
+    {
+      id: 'toggle-problems',
+      label: 'Toggle Problems',
+      description: 'Show LSP diagnostics, TODO(@noven), and conflicts',
+      category: 'Panel',
+      icon: AlertTriangle,
+      keywords: ['diagnostics', 'errors', 'warnings'],
+      action: () => ideStore.setBottomTab('problems'),
+    },
+    {
+      id: 'toggle-output',
+      label: 'Toggle Output',
+      description: 'Show filterable Output logs and LSP/DAP presets',
+      category: 'Panel',
+      icon: ScrollText,
+      keywords: ['logs', 'lsp', 'dap', 'presets'],
+      action: () => ideStore.setBottomTab('output'),
+    },
+    {
+      id: 'toggle-debug',
+      label: 'Toggle Debug',
+      description: 'Open Run & Debug (DAP) activity panel',
+      category: 'Activity',
+      icon: Bug,
+      keywords: ['dap', 'debugger', 'breakpoints'],
+      action: () => ideStore.setActiveActivityPanel('debug'),
+    },
+    {
+      id: 'toggle-marketplace',
+      label: 'Toggle Marketplace',
+      description: 'Open Marketplace & Declarative VSIX panel',
+      category: 'Activity',
+      icon: Package,
+      keywords: ['themes', 'vsix', 'packages'],
+      action: () => {
+        ideStore.setActiveActivityPanel('marketplace');
+        void refreshMarketplace();
+      },
+    },
+    {
+      id: 'toggle-extensions',
+      label: 'Toggle Extensions',
+      description: 'Open WASM Extensions Sandbox permissions panel',
+      category: 'Activity',
+      icon: Puzzle,
+      keywords: ['wasm', 'plugins', 'permissions'],
+      action: () => ideStore.setActiveActivityPanel('extensions'),
+    },
+    {
+      id: 'sync-context',
+      label: 'Sync Context',
+      description: 'Refresh Noven project context, locks, and workspace tree',
+      category: 'Bridge',
+      icon: RefreshCw,
+      keywords: ['refresh', 'sync', 'locks'],
+      action: () => void ideStore.refreshContext(),
+    },
+    {
+      id: 'generate-compile-commands',
+      label: 'Generate compile_commands.json',
+      description: 'Export CMake compilation database for clangd',
+      category: 'CMake',
+      icon: Code2,
+      keywords: ['cmake', 'clangd', 'cpp', 'compile'],
+      action: () => {
+        const ws = ideStore.workspacePath();
+        ideStore.setBottomTab('output');
+        if (ws) {
+          void ideStore.runCmakeCompileCommands(ws);
+        } else {
+          ideStore.appendOutputLog(
+            '[CMake] Open a workspace folder before generating compile_commands.json'
+          );
+        }
+      },
+    },
+  ]);
 
   const handleSaveTab = async (force = false) => {
     if (saving()) return;
@@ -1023,6 +1195,16 @@ export const FullWorkspaceShell: Component = () => {
       </div>
 
       <StatusBar />
+
+      <IdeCommandPalette
+        open={paletteOpen()}
+        mode={paletteMode()}
+        commands={paletteCommands()}
+        files={ideStore.workspaceTree()}
+        onClose={() => setPaletteOpen(false)}
+        onModeChange={setPaletteMode}
+        onSelectFile={(file) => void handleSelectQuickOpenFile(file)}
+      />
     </div>
   );
 };
