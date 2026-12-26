@@ -4,6 +4,7 @@ import type { NvThemeV1 } from '@noven/ui-tokens';
 import type {
   ActiveThemeResponse,
   CmakeCompileCommandsResult,
+  CreatedProjectResult,
   DapBreakpoint,
   DapOutputEvent,
   DapSessionConfig,
@@ -490,6 +491,29 @@ export const ideApi = {
 
   async pickQuickFile(): Promise<string | null> {
     return invokeTauri<string | null>('pick_quick_file', undefined, () => null);
+  },
+
+  async createWorkspaceProject(
+    parentDir: string,
+    name: string,
+    template: string,
+    initGit: boolean
+  ): Promise<CreatedProjectResult> {
+    return invokeTauri<CreatedProjectResult>(
+      'create_workspace_project',
+      { parentDir, name, template, initGit },
+      () => {
+        throw new Error(
+          'Tauri runtime unavailable for command: create_workspace_project'
+        );
+      }
+    );
+  },
+
+  async gitInitRepo(rootPath: string): Promise<boolean> {
+    return invokeTauri<boolean>('git_init_repo', { rootPath }, () => {
+      throw new Error('Tauri runtime unavailable for command: git_init_repo');
+    });
   },
 
   // PTY Terminal (M2B)
