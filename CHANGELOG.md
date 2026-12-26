@@ -4,6 +4,22 @@ Wszystkie istotne zmiany w projekcie **Noven** są dokumentowane tutaj według k
 
 ---
 
+## [0.9.10-beta.1] — 2026-12-26 (Sprint 6 Pre-Release — Noven Photo 0.1.0 MVP, App/IDE Photo Bridge & NVT Canvas Mode)
+
+### Dodano
+- **Noven Photo `v0.1.0` — Nowa aplikacja desktopowa do edycji obrazów (`#66`, `#67`, `#68`, `#69`, `#70`):**
+  - Zaprojektowano specyfikację formatu i architektury **`docs/NOVEN_PHOTO_SPEC.md`** oraz dodano niezależną aplikację Tauri v2 + SolidJS **`apps/noven-photo`** (engine `canvasEngine.ts`, operacje backendowe `image_ops.rs`, format `.nvphoto` `nvphoto_format.rs`, usuwanie tła `bg_removal.rs`, most IPC `bridge.rs`).
+  - Wdrożono interfejs studia (`QuickStartView.tsx`, `StudioWorkspace.tsx`, `ToolOptionsBar.tsx`, `InspectorPanel.tsx`, `ExportModal.tsx`) wraz z testami jednostkowymi (`canvas_engine.test.ts`, `export_modal.test.ts`, `photo_studio_ui.test.ts`).
+- **Noven IDE `v0.3.1` — Most Noven Photo (`#71`):**
+  - Dodano **`photo_bridge.rs`** oraz integrację w `FullWorkspaceShell.tsx` i `ideApi.ts` umożliwiającą otwieranie i edycję grafik bezpośrednio w Noven Photo, wraz z testami (`photo_bridge.test.ts`).
+- **Noven App `v0.9.10` — Tryb NVT Canvas i Launcher Noven Photo (`#65`, `#72`):**
+  - Dodano tryb **NVT Canvas** (`canvas_commands.rs`, `NvtCanvasView.tsx`, `nvtCanvas.ts`, `nvt-canvas.css`) zintegrowany z `NotesDashboard.tsx` oraz testami (`nvt_canvas.test.ts`).
+  - Dodano launcher **Noven Photo** (`photo_launcher.rs`, `CommandPalette.tsx`, `InsertImageModal.tsx`) wraz z testami (`photo_launcher.test.ts`).
+- **Sprint 6 Triple-App Autonomous Release (`#73`):**
+  - Zmergowano gałęzie Team 4, Team 1 i Team 2, rozbudowano **`.github/workflows/release.yml`** o budowanie i publikację wszystkich trzech aplikacji (**Noven App `0.9.10`**, **Noven IDE `0.3.1`**, **Noven Photo `0.1.0`**) w jednym GitHub Pre-Release (**`v0.9.10-beta.1`**).
+
+---
+
 ## [0.9.9-beta.1] — 2026-12-26 (Sprint 5 Pre-Release — IDE Search/Git/Themes/Marketplace Sync & App Live FTS5, GCal DB/UI & Time-Blocking MCP)
 
 ### Dodano
