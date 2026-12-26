@@ -4,6 +4,24 @@ Wszystkie istotne zmiany w projekcie **Noven** są dokumentowane tutaj według k
 
 ---
 
+## [0.9.9-beta.1] — 2026-12-26 (Sprint 5 Pre-Release — IDE Search/Git/Themes/Marketplace Sync & App Live FTS5, GCal DB/UI & Time-Blocking MCP)
+
+### Dodano
+- **Noven IDE `v0.3.0` — Wyszukiwanie Full-Text, Source Control Git Panel, Synchronizacja Marketplace & ThemePicker (`#56`, `#57`, `#58`, `#59`):**
+  - Dodano pełnotekstowe wyszukiwanie w przestrzeni roboczej (**`search.rs`, `SearchPanel.tsx`** pod skrótem `Ctrl+Shift+F`) wraz z testami (`search_panel.test.ts`).
+  - Dodano bezpieczne akcje Git respektujące hooki oraz panel kontroli wersji (**`git_actions.rs`, `GitPanel.tsx`**) wraz z testami (`git_panel.test.ts`).
+  - Wdrożono zdalną synchronizację Marketplace z obsługą `ETag` i bezpieczny lokalny instalator paczek (**`marketplace.rs`**) oraz testy (`marketplace_sync.test.ts`).
+  - Dodano lokalny loader motywów **`.nvtheme`** oraz **`ThemePickerModal.tsx`** z synchronizacją na żywo (**`themes_fs.rs`**) i testami (`theme_picker.test.ts`).
+- **Noven App `v0.9.9` — Live SQLite FTS5, Google Calendar DB/UI & Time-Blocking MCP (`#60`, `#61`, `#62`, `#63`):**
+  - Dodano triggery na żywo dla **SQLite FTS5**, komendę Tauri **`search_fts_bm25`** (`search_fts.rs`, `search_commands.rs`) oraz podłączenie do **`CommandPalette.tsx`**.
+  - Wdrożono schemat SQLite **`gcal_sync`** i komendy Tauri **OAuth2 PKCE** (`gcal_sync.rs`, `gcal_commands.rs`, `migrations.rs`).
+  - Dodano endpoint REST **`/api/projects/:pid/time-blocking`** (`routes/time_blocking.rs`) oraz narzędzie MCP **`noven_get_time_blocking`** (`mcp-server/`).
+  - Zastąpiono statyczny blok gotowości Google Calendar interaktywnym komponentem **`GoogleCalendarSettings.tsx`** w `SettingsModal.tsx` wraz z testami (`gcal_settings_ui.test.ts`).
+- **Sprint 5 Autonomous Release (`#64`):**
+  - Zmergowano gałęzie Team 1 i Team 2, podbito wersję **Noven App & workspace do `0.9.9`** oraz **Noven IDE do `0.3.0`** i przygotowano pre-release **`v0.9.9-beta.1`**.
+
+---
+
 ## [0.9.8-beta.1] — 2026-12-25 (Sprint 4 Pre-Release — Dual Standalone Release: Noven App 0.9.8 + Noven IDE 0.2.0, GCal OAuth2 PKCE & Live-Test UX)
 
 ### Dodano
