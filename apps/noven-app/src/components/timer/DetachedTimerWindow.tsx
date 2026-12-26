@@ -1,7 +1,7 @@
 import { type Component, createSignal, onMount, onCleanup, Show, createMemo } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { Timer, Flame, Play, Pause, RotateCcw, Minus, X } from 'lucide-solid';
+import { Timer, Flame, Play, Pause, RotateCcw, Minus, X, GripHorizontal } from 'lucide-solid';
 import type { Sprint } from '../../types/sprint';
 
 import {
@@ -96,15 +96,17 @@ export const DetachedTimerWindow: Component<DetachedTimerWindowProps> = (props) 
     }
   };
 
-  const handleDragStart = async (e: MouseEvent | PointerEvent) => {
-    if (e.button === 0 && !(e.target as HTMLElement).closest('button, select, input')) {
-      try {
-        await getCurrentWindow().startDragging();
-      } catch (err) {
-        console.error('Failed to drag window:', err);
-      }
+  const handleDragStart = (e: MouseEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (e.button === 0 && target && !target.closest('button, select, input, a')) {
+      e.preventDefault();
+      void getCurrentWindow()
+        .startDragging()
+        .catch((err) => console.error('Failed to drag window:', err));
     }
   };
+
+  const fullTitle = () => (isPomodoro() ? 'Noven Pomodoro' : (sprint()?.name || 'Zegar Sprintu'));
 
   const totalSec = () => POMODORO_TIMES[pomodoroMode()] || (25 * 60);
   const progressRatio = () => {
@@ -124,25 +126,33 @@ export const DetachedTimerWindow: Component<DetachedTimerWindowProps> = (props) 
   };
 
   return (
-    <div class="timer-detached-container">
+    <div class="timer-detached-container" onMouseDown={handleDragStart}>
       {/* Pasek Przeciągania Okna (Frameless Window Drag Region) */}
-      <div
-        class="timer-drag-header"
-        data-tauri-drag-region
-        onMouseDown={handleDragStart}
-        onPointerDown={handleDragStart}
-      >
-        <div class="timer-title" data-tauri-drag-region>
-          <span style={{ display: 'inline-flex', 'align-items': 'center' }}>
+      <div class="timer-drag-header">
+        <div class="timer-title">
+          <span style={{ display: 'inline-flex', 'align-items': 'center', 'flex-shrink': 0, opacity: 0.65 }}>
+            <GripHorizontal size={12} />
+          </span>
+          <span style={{ display: 'inline-flex', 'align-items': 'center', 'flex-shrink': 0 }}>
             {isPomodoro() ? <Timer size={14} color={modeColor()} /> : <Flame size={14} color="#f59e0b" />}
           </span>
-          <span>{isPomodoro() ? 'Noven Pomodoro' : (sprint()?.name || 'Zegar Sprintu')}</span>
+          <span class="timer-title-text" title={fullTitle()}>{fullTitle()}</span>
         </div>
-        <div style={{ display: 'flex', 'align-items': 'center', gap: '4px' }}>
-          <button class="timer-window-btn" onClick={handleMinimize} title="Minimalizuj okno">
+        <div class="timer-header-actions">
+          <button
+            class="timer-window-btn"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={handleMinimize}
+            title="Minimalizuj okno"
+          >
             <Minus size={12} />
           </button>
-          <button class="timer-window-btn" onClick={handleClose} title="Zamknij okno">
+          <button
+            class="timer-window-btn"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={handleClose}
+            title="Zamknij okno"
+          >
             <X size={12} />
           </button>
         </div>

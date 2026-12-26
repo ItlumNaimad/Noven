@@ -16,7 +16,11 @@
 }
 
 .timer-drag-header {
-  height: 34px;
+  height: 36px;
+  min-height: 36px;
+  flex-shrink: 0;
+  gap: 8px;
+  overflow: hidden;
   padding: 0 12px;
   display: flex;
   align-items: center;
@@ -39,9 +43,26 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
   color: #94a3b8;
   cursor: grab;
   pointer-events: none;
+}
+
+.timer-title-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.timer-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .timer-window-btn {
