@@ -53,7 +53,7 @@ const DEFAULT_HIGHLIGHT_SPECS: Array<{
   { key: 'link', tag: tags.link, color: 'var(--accent-hover, #818cf8)', textDecoration: 'underline' },
   { key: 'url', tag: tags.url, color: 'var(--info, #38bdf8)' },
   { key: 'meta', tag: tags.meta, color: 'var(--text-muted, #908fa0)' },
-  { key: 'monospace', tag: tags.monospace, color: '#e2e8f0', fontFamily: 'var(--font-mono, monospace)' },
+  { key: 'monospace', tag: tags.monospace, color: 'var(--text-primary, #e4e1e6)', fontFamily: 'var(--font-mono, monospace)' },
   { key: 'bracket', tag: tags.bracket, color: 'var(--text-secondary, #c7c4d7)' },
   { key: 'operator', tag: tags.operator, color: 'var(--text-muted, #908fa0)' },
 ];

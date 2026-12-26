@@ -8,7 +8,8 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
-    }
+    },
+    "./editor-base.css": "./src/editor-base.css"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
