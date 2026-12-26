@@ -18,6 +18,7 @@ import type {
   IdeDomainEvent,
   IdeStatusResponse,
   IdeThemeChangedEvent,
+  InstallPackageResult,
   InstalledExtension,
   InstalledMarketplacePackage,
   LaunchContext,
@@ -28,6 +29,7 @@ import type {
   LspSessionInfo,
   MarketplaceCatalogItem,
   MarketplaceCategory,
+  MarketplaceSyncResult,
   MutationBridgeResult,
   MutationRequest,
   NvtPreviewResult,
@@ -771,6 +773,34 @@ export const ideApi = {
       'marketplace_list_installed',
       undefined,
       () => []
+    );
+  },
+
+  async marketplaceSyncRemote(url?: string | null): Promise<MarketplaceSyncResult> {
+    return invokeTauri<MarketplaceSyncResult>(
+      'marketplace_sync_remote',
+      { url: url ?? null },
+      () => ({
+        source: 'offline_cache',
+        not_modified: false,
+        items: [],
+        etag: null,
+        warning: 'Tauri runtime unavailable',
+      })
+    );
+  },
+
+  async marketplaceInstallPackage(
+    kind: string,
+    packageId: string,
+    payloadJson: string
+  ): Promise<InstallPackageResult> {
+    return invokeTauri<InstallPackageResult>(
+      'marketplace_install_package',
+      { kind, packageId, payloadJson },
+      () => {
+        throw new Error('Tauri runtime unavailable for marketplace_install_package');
+      }
     );
   },
 
