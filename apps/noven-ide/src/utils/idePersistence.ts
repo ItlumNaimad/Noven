@@ -10,6 +10,17 @@ export const IDE_SESSION_VERSION = 1 as const;
 export const IDE_FONT_SIZE_MIN = 11;
 export const IDE_FONT_SIZE_MAX = 22;
 export const IDE_DEFAULT_FONT_SIZE = 14;
+export const IDE_EDITOR_FONT_SIZE_MIN = 11;
+export const IDE_EDITOR_FONT_SIZE_MAX = 24;
+export const IDE_DEFAULT_EDITOR_FONT_SIZE = 14;
+export const IDE_DEFAULT_EDITOR_FONT_FAMILY = 'mono';
+export const IDE_UI_ZOOM_MIN = 0.8;
+export const IDE_UI_ZOOM_MAX = 1.5;
+export const IDE_DEFAULT_UI_ZOOM = 1.0;
+export const IDE_TERMINAL_FONT_SIZE_MIN = 10;
+export const IDE_TERMINAL_FONT_SIZE_MAX = 20;
+export const IDE_DEFAULT_TERMINAL_FONT_SIZE = 12;
+export const IDE_DEFAULT_TERMINAL_FONT_FAMILY = 'JetBrains Mono';
 export const IDE_MAX_RECENT_WORKSPACES = 8;
 
 const VALID_IDE_MODES: readonly IdeMode[] = ['welcome', 'lite', 'full'];
@@ -37,6 +48,17 @@ export interface IdeSessionState {
   bottomDockTab: BottomPanelTab;
   fontSize: number;
   recentWorkspaces: RecentWorkspace[];
+  uiZoom?: number;
+  showTabs?: boolean;
+  showStatusBar?: boolean;
+  editorFontFamily?: string;
+  editorFontSize?: number;
+  editorWordWrap?: boolean;
+  editorLineNumbers?: boolean;
+  terminalFontFamily?: string;
+  terminalFontSize?: number;
+  terminalCursorBlink?: boolean;
+  showLanguageSuggestions?: boolean;
 }
 
 export function createDefaultIdeSessionState(): IdeSessionState {
@@ -57,6 +79,30 @@ export function clampIdeFontSize(value: unknown): number {
   }
   const rounded = Math.round(value);
   return Math.min(IDE_FONT_SIZE_MAX, Math.max(IDE_FONT_SIZE_MIN, rounded));
+}
+
+export function clampIdeEditorFontSize(value: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return IDE_DEFAULT_EDITOR_FONT_SIZE;
+  }
+  const rounded = Math.round(value);
+  return Math.min(IDE_EDITOR_FONT_SIZE_MAX, Math.max(IDE_EDITOR_FONT_SIZE_MIN, rounded));
+}
+
+export function clampIdeUiZoom(value: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return IDE_DEFAULT_UI_ZOOM;
+  }
+  const clamped = Math.min(IDE_UI_ZOOM_MAX, Math.max(IDE_UI_ZOOM_MIN, value));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function clampTerminalFontSize(value: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return IDE_DEFAULT_TERMINAL_FONT_SIZE;
+  }
+  const rounded = Math.round(value);
+  return Math.min(IDE_TERMINAL_FONT_SIZE_MAX, Math.max(IDE_TERMINAL_FONT_SIZE_MIN, rounded));
 }
 
 export function normalizeWorkspacePath(path: string): string {
@@ -162,7 +208,7 @@ export function sanitizeIdeSessionState(raw: unknown): IdeSessionState {
   if ('version' in data && data.version !== IDE_SESSION_VERSION) {
     return defaults;
   }
-  return {
+  const result: IdeSessionState = {
     version: IDE_SESSION_VERSION,
     lastMode: isIdeMode(data.lastMode) ? data.lastMode : defaults.lastMode,
     activeActivityPanel: isActivityPanel(data.activeActivityPanel)
@@ -178,6 +224,42 @@ export function sanitizeIdeSessionState(raw: unknown): IdeSessionState {
     fontSize: clampIdeFontSize(data.fontSize),
     recentWorkspaces: dedupeRecentWorkspaces(data.recentWorkspaces),
   };
+
+  if ('uiZoom' in data && data.uiZoom !== undefined) {
+    result.uiZoom = clampIdeUiZoom(data.uiZoom as number);
+  }
+  if (typeof data.showTabs === 'boolean') {
+    result.showTabs = data.showTabs;
+  }
+  if (typeof data.showStatusBar === 'boolean') {
+    result.showStatusBar = data.showStatusBar;
+  }
+  if (typeof data.editorFontFamily === 'string' && data.editorFontFamily.trim() !== '') {
+    result.editorFontFamily = data.editorFontFamily.trim();
+  }
+  if ('editorFontSize' in data && data.editorFontSize !== undefined) {
+    result.editorFontSize = clampIdeEditorFontSize(data.editorFontSize as number);
+  }
+  if (typeof data.editorWordWrap === 'boolean') {
+    result.editorWordWrap = data.editorWordWrap;
+  }
+  if (typeof data.editorLineNumbers === 'boolean') {
+    result.editorLineNumbers = data.editorLineNumbers;
+  }
+  if (typeof data.terminalFontFamily === 'string' && data.terminalFontFamily.trim() !== '') {
+    result.terminalFontFamily = data.terminalFontFamily.trim();
+  }
+  if ('terminalFontSize' in data && data.terminalFontSize !== undefined) {
+    result.terminalFontSize = clampTerminalFontSize(data.terminalFontSize as number);
+  }
+  if (typeof data.terminalCursorBlink === 'boolean') {
+    result.terminalCursorBlink = data.terminalCursorBlink;
+  }
+  if (typeof data.showLanguageSuggestions === 'boolean') {
+    result.showLanguageSuggestions = data.showLanguageSuggestions;
+  }
+
+  return result;
 }
 
 function resolveStorage(storage?: Storage | null): Storage | null {

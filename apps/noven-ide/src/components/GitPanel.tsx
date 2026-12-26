@@ -39,6 +39,7 @@ export interface GitPanelActions {
   unstageFile: (rootPath: string, relPath: string) => Promise<void>;
   discardFile: (rootPath: string, relPath: string) => Promise<void>;
   commitStaged: (rootPath: string, message: string) => Promise<string>;
+  initRepo?: (rootPath: string) => Promise<boolean>;
 }
 
 export interface GitPanelProps {
@@ -79,6 +80,12 @@ const defaultGitActions: GitPanelActions = {
       throw new Error('Git commit requires Tauri runtime');
     }
     return await invoke<string>('git_commit_staged', { rootPath, message });
+  },
+  async initRepo(rootPath) {
+    if (!isTauriRuntime()) {
+      throw new Error('Git init requires Tauri runtime');
+    }
+    return await invoke<boolean>('git_init_repo', { rootPath });
   },
 };
 
@@ -143,15 +150,34 @@ export const GitPanel: Component<GitPanelProps> = (props) => {
   };
 
   let usedInitial = props.initialSummary !== undefined;
+  let lastSwitchRevision = ideStore.workspaceSwitchRevision();
   createEffect(() => {
     const root = resolvedRoot();
+    const rev = ideStore.workspaceSwitchRevision();
     if (!root) return;
-    if (usedInitial) {
+    if (usedInitial && rev === lastSwitchRevision) {
       usedInitial = false;
       return;
     }
+    usedInitial = false;
+    lastSwitchRevision = rev;
     void refresh();
   });
+
+  const handleInitRepo = () => {
+    const root = resolvedRoot();
+    if (!root || busy()) return;
+    void runAction(
+      async (targetRoot) => {
+        if (actions().initRepo) {
+          await actions().initRepo!(targetRoot);
+        } else {
+          await defaultGitActions.initRepo!(targetRoot);
+        }
+      },
+      () => 'Git repository initialized'
+    );
+  };
 
   const runAction = async (
     task: (root: string) => Promise<void | string>,
@@ -278,8 +304,64 @@ export const GitPanel: Component<GitPanelProps> = (props) => {
       <Show
         when={summary().is_repo}
         fallback={
-          <div class="explorer-empty" data-testid="git-non-repo">
-            Open a Git repository to view and commit changes.
+          <div
+            class="explorer-empty"
+            data-testid="git-non-repo"
+            style={{
+              display: 'flex',
+              'flex-direction': 'column',
+              'align-items': 'flex-start',
+              gap: '8px',
+            }}
+          >
+            <span>Open a Git repository to view and commit changes.</span>
+            <button
+              type="button"
+              data-testid="git-init-btn"
+              disabled={busy() || !resolvedRoot()}
+              onClick={handleInitRepo}
+              style={{
+                display: 'inline-flex',
+                'align-items': 'center',
+                'justify-content': 'center',
+                gap: '6px',
+                padding: '5px 10px',
+                'border-radius': 'var(--radius-sm, 4px)',
+                border: '1px solid var(--accent-border, var(--accent))',
+                background: 'var(--accent)',
+                color: '#fff',
+                'font-size': '11px',
+                'font-weight': '600',
+                cursor: busy() || !resolvedRoot() ? 'not-allowed' : 'pointer',
+                opacity: busy() || !resolvedRoot() ? '0.65' : '1',
+              }}
+            >
+              <GitBranch size={12} />
+              <span>Inicjalizuj Git (git init)</span>
+            </button>
+            <Show when={statusMessage()}>
+              {(msg) => (
+                <div
+                  data-testid="git-status-message"
+                  style={{
+                    width: '100%',
+                    'font-size': '11px',
+                    padding: '4px 6px',
+                    'border-radius': 'var(--radius-sm, 4px)',
+                    background:
+                      msg().kind === 'error'
+                        ? 'var(--error-bg, rgba(239,68,68,0.15))'
+                        : 'var(--success-bg, rgba(34,197,94,0.15))',
+                    color:
+                      msg().kind === 'error'
+                        ? 'var(--error, #ef4444)'
+                        : 'var(--success, #22c55e)',
+                  }}
+                >
+                  {msg().text}
+                </div>
+              )}
+            </Show>
           </div>
         }
       >

@@ -9,6 +9,8 @@ use uuid::Uuid;
 
 const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", "dist", ".vite", ".next"];
 const MAX_SCAN_FILE_BYTES: u64 = 1_048_576; // 1 MiB
+const MAX_PREVIEW_FILE_BYTES: u64 = 4 * 1024 * 1024; // 4 MiB
+const BINARY_SNIFF_BYTES: usize = 8192;
 const DEFAULT_MAX_TREE_DEPTH: usize = 16;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -47,6 +49,15 @@ pub struct WorkspaceWriteResult {
     pub written: bool,
     pub locked_by: Option<LockEntry>,
     pub message: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct CreatedProjectResult {
+    pub project_path: String,
+    pub name: String,
+    pub template: String,
+    pub files_created: Vec<String>,
+    pub git_initialized: bool,
 }
 
 fn normalize_slashes(raw: &str) -> String {
@@ -269,7 +280,42 @@ pub fn list_workspace_tree_impl(
 }
 
 pub fn read_workspace_file_impl(path: &str) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|e| format!("Failed to read file '{path}': {e}"))
+    let target = Path::new(path);
+    let file_name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(path);
+
+    let meta = fs::metadata(target)
+        .map_err(|e| format!("Failed to read file '{path}': {e}"))?;
+    if meta.len() > MAX_PREVIEW_FILE_BYTES {
+        let size_mb = meta.len() as f64 / (1024.0 * 1024.0);
+        return Ok(format!(
+            "[Large file: {file_name} ({size_mb:.1} MB) — exceeds 4 MB inline preview limit]"
+        ));
+    }
+
+    let bytes = fs::read(target)
+        .map_err(|e| format!("Failed to read file '{path}': {e}"))?;
+    if bytes.len() as u64 > MAX_PREVIEW_FILE_BYTES {
+        let size_mb = bytes.len() as f64 / (1024.0 * 1024.0);
+        return Ok(format!(
+            "[Large file: {file_name} ({size_mb:.1} MB) — exceeds 4 MB inline preview limit]"
+        ));
+    }
+
+    let sample_len = bytes.len().min(BINARY_SNIFF_BYTES);
+    if bytes[..sample_len].contains(&0u8) {
+        return Ok(format!(
+            "[Binary file: {file_name} ({} bytes) — unsupported binary format. Use external editor or Noven Photo for images.]",
+            bytes.len()
+        ));
+    }
+
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(err) => Ok(String::from_utf8_lossy(err.as_bytes()).into_owned()),
+    }
 }
 
 pub fn write_workspace_file_impl(
@@ -554,12 +600,336 @@ const INHERITED_GIT_ENV_VARS: &[&str] = &[
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
 ];
 
+fn is_windows_reserved_name(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    matches!(
+        base.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn validate_project_name(name: &str) -> Result<String, String> {
+    if name.contains('\0') {
+        return Err("Project name cannot contain null bytes".to_string());
+    }
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Project name cannot be empty".to_string());
+    }
+    if trimmed == "." || trimmed.contains("..") {
+        return Err(format!("Invalid project name '{trimmed}': traversal is not allowed"));
+    }
+    if trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains(':') {
+        return Err(format!(
+            "Invalid project name '{trimmed}': path separators and colons are not allowed"
+        ));
+    }
+    if is_windows_reserved_name(trimmed) {
+        return Err(format!(
+            "Invalid project name '{trimmed}': reserved Windows device name"
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn sanitize_pkg_slug(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            out.push(ch.to_ascii_lowercase());
+        } else if ch.is_whitespace() || ch == '.' {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_matches('-').trim_matches('_');
+    if trimmed.is_empty() {
+        "noven-project".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn template_files(template: &str, name: &str) -> Result<Vec<(&'static str, String)>, String> {
+    let slug = sanitize_pkg_slug(name);
+    let readme = format!(
+        "# {name}\n\nCreated with Noven IDE using the `{template}` template.\n\n## Next Steps\n\n- [ ] Review project structure\n- [ ] Configure build & tests\n"
+    );
+
+    let files = match template {
+        "blank" => vec![("README.nvt", readme)],
+        "rust" => vec![
+            (
+                "Cargo.toml",
+                format!(
+                    "[package]\nname = \"{slug}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n"
+                ),
+            ),
+            (
+                "src/main.rs",
+                format!("fn main() {{\n    println!(\"Hello from {name}!\");\n}}\n"),
+            ),
+            ("README.nvt", readme),
+        ],
+        "typescript" => vec![
+            (
+                "package.json",
+                format!(
+                    "{{\n  \"name\": \"{slug}\",\n  \"version\": \"0.1.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {{\n    \"build\": \"tsc\",\n    \"start\": \"node dist/index.js\"\n  }}\n}}\n"
+                ),
+            ),
+            (
+                "src/index.ts",
+                format!("console.log(\"Hello from {name}!\");\n"),
+            ),
+            (
+                "tsconfig.json",
+                "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"NodeNext\",\n    \"moduleResolution\": \"NodeNext\",\n    \"outDir\": \"dist\",\n    \"rootDir\": \"src\",\n    \"strict\": true,\n    \"esModuleInterop\": true,\n    \"skipLibCheck\": true\n  },\n  \"include\": [\"src\"]\n}\n".to_string(),
+            ),
+            ("README.nvt", readme),
+        ],
+        "python" => vec![
+            (
+                "main.py",
+                format!("def main() -> None:\n    print(\"Hello from {name}!\")\n\n\nif __name__ == \"__main__\":\n    main()\n"),
+            ),
+            (
+                "pyproject.toml",
+                format!(
+                    "[project]\nname = \"{slug}\"\nversion = \"0.1.0\"\nrequires-python = \">=3.11\"\n"
+                ),
+            ),
+            ("README.nvt", readme),
+        ],
+        "godot-csharp" => vec![
+            (
+                "project.godot",
+                format!(
+                    "; Engine configuration file.\nconfig_version=5\n\n[application]\nconfig/name=\"{name}\"\n\n[dotnet]\nproject/assembly_name=\"{slug}\"\n"
+                ),
+            ),
+            (
+                "Main.cs",
+                "using Godot;\n\npublic partial class Main : Node\n{\n    public override void _Ready()\n    {\n        GD.Print(\"Hello from Godot C#!\");\n    }\n}\n".to_string(),
+            ),
+            ("README.nvt", readme),
+        ],
+        "cpp-cmake" => vec![
+            (
+                "CMakeLists.txt",
+                format!(
+                    "cmake_minimum_required(VERSION 3.20)\nproject({} LANGUAGES CXX)\n\nset(CMAKE_CXX_STANDARD 20)\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\n\nadd_executable({} src/main.cpp)\n",
+                    slug.replace('-', "_"),
+                    slug.replace('-', "_")
+                ),
+            ),
+            (
+                "src/main.cpp",
+                format!(
+                    "#include <iostream>\n\nint main() {{\n    std::cout << \"Hello from {name}!\" << std::endl;\n    return 0;\n}}\n"
+                ),
+            ),
+            ("README.nvt", readme),
+        ],
+        "go-service" => vec![
+            (
+                "go.mod",
+                format!("module example.com/{slug}\n\ngo 1.22\n"),
+            ),
+            (
+                "main.go",
+                format!(
+                    "package main\n\nimport \"fmt\"\n\nfunc main() {{\n\tfmt.Println(\"Hello from {name}!\")\n}}\n"
+                ),
+            ),
+            ("README.nvt", readme),
+        ],
+        other => {
+            return Err(format!("Unsupported project template '{other}'"));
+        }
+    };
+
+    Ok(files)
+}
+
+pub fn create_workspace_project_impl(
+    parent_dir: &str,
+    name: &str,
+    template: &str,
+    init_git: bool,
+) -> Result<CreatedProjectResult, String> {
+    let clean_name = validate_project_name(name)?;
+    let parent_trimmed = parent_dir.trim();
+    if parent_trimmed.is_empty() {
+        return Err("Parent directory cannot be empty".to_string());
+    }
+
+    let parent = Path::new(parent_trimmed);
+    if parent.exists() && !parent.is_dir() {
+        return Err(format!(
+            "Parent path is not a directory: '{parent_trimmed}'"
+        ));
+    }
+
+    let norm_template = template.trim().to_ascii_lowercase();
+    let files = template_files(&norm_template, &clean_name)?;
+
+    let project_dir = parent.join(&clean_name);
+    if project_dir.exists() {
+        if !project_dir.is_dir() {
+            return Err(format!(
+                "Target path already exists and is not a directory: '{}'",
+                project_dir.display()
+            ));
+        }
+        let mut entries = fs::read_dir(&project_dir).map_err(|e| {
+            format!(
+                "Failed to inspect target directory '{}': {e}",
+                project_dir.display()
+            )
+        })?;
+        if entries.next().is_some() {
+            return Err(format!(
+                "Project directory '{}' already exists and is not empty",
+                project_dir.display()
+            ));
+        }
+    }
+
+    fs::create_dir_all(&project_dir).map_err(|e| {
+        format!(
+            "Failed to create project directory '{}': {e}",
+            project_dir.display()
+        )
+    })?;
+
+    let mut files_created = Vec::with_capacity(files.len());
+    for (rel_path, content) in files {
+        let dest = project_dir.join(rel_path);
+        if let Some(dir) = dest.parent() {
+            fs::create_dir_all(dir).map_err(|e| {
+                format!(
+                    "Failed to create directory '{}': {e}",
+                    dir.display()
+                )
+            })?;
+        }
+        fs::write(&dest, content).map_err(|e| {
+            format!("Failed to write file '{}': {e}", dest.display())
+        })?;
+        files_created.push(rel_path.to_string());
+    }
+
+    let project_path = project_dir.to_string_lossy().replace('\\', "/");
+    let git_initialized = if init_git {
+        run_git_command(&project_path, &["init"])
+            .map(|out| out.status.success())
+            .unwrap_or(false)
+    } else {
+        false
+    };
+
+    Ok(CreatedProjectResult {
+        project_path,
+        name: clean_name,
+        template: norm_template,
+        files_created,
+        git_initialized,
+    })
+}
+
+#[tauri::command]
+pub fn create_workspace_project(
+    parent_dir: String,
+    name: String,
+    template: String,
+    init_git: bool,
+) -> Result<CreatedProjectResult, String> {
+    create_workspace_project_impl(&parent_dir, &name, &template, init_git)
+}
+
+pub fn resolve_git_binary() -> PathBuf {
+    let mut probe = Command::new("git");
+    for var in INHERITED_GIT_ENV_VARS {
+        probe.env_remove(var);
+    }
+    probe.arg("--version");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        probe.creation_flags(CREATE_NO_WINDOW);
+    }
+    if probe.output().map(|o| o.status.success()).unwrap_or(false) {
+        return PathBuf::from("git");
+    }
+
+    #[cfg(windows)]
+    {
+        let mut candidates = vec![
+            PathBuf::from(r"C:\Program Files\Git\cmd\git.exe"),
+            PathBuf::from(r"C:\Program Files (x86)\Git\cmd\git.exe"),
+        ];
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            if !local_app_data.trim().is_empty() {
+                candidates.push(
+                    PathBuf::from(local_app_data)
+                        .join("Programs")
+                        .join("Git")
+                        .join("cmd")
+                        .join("git.exe"),
+                );
+            }
+        }
+        if let Ok(program_w6432) = std::env::var("ProgramW6432") {
+            if !program_w6432.trim().is_empty() {
+                candidates.push(
+                    PathBuf::from(program_w6432)
+                        .join("Git")
+                        .join("cmd")
+                        .join("git.exe"),
+                );
+            }
+        }
+        for candidate in candidates {
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+
+    PathBuf::from("git")
+}
+
 fn run_git_command(root_path: &str, args: &[&str]) -> Option<std::process::Output> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(resolve_git_binary());
     for var in INHERITED_GIT_ENV_VARS {
         cmd.env_remove(var);
     }
-    cmd.arg("-C").arg(root_path).args(args);
+    cmd.args(["-c", "safe.directory=*"])
+        .arg("-C")
+        .arg(root_path)
+        .args(args);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -990,5 +1360,96 @@ mod tests {
 
         let _ = fs::remove_dir_all(&repo_dir);
         let _ = fs::remove_dir_all(&bogus_git_dir);
+    }
+
+    #[test]
+    fn test_read_workspace_file_lossy_and_binary_notice() {
+        let dir = make_temp_dir("read_preview");
+
+        // Non-UTF-8 text file falls back cleanly via lossy UTF-8 decoding.
+        let latin1_path = dir.join("legacy.txt");
+        fs::write(&latin1_path, [b'h', b'e', b'l', b'l', b'o', b' ', 0xE9, b'\n']).unwrap();
+        let text = read_workspace_file_impl(&latin1_path.to_string_lossy()).unwrap();
+        assert!(text.starts_with("hello "));
+        assert!(text.contains('\u{FFFD}'));
+        assert!(text.ends_with('\n'));
+
+        // Binary file with NUL byte returns a friendly notice instead of failing.
+        let bin_path = dir.join("image.bin");
+        fs::write(&bin_path, [0x89u8, b'P', b'N', b'G', 0x00, 0x01, 0x02, 0x03]).unwrap();
+        let notice = read_workspace_file_impl(&bin_path.to_string_lossy()).unwrap();
+        assert!(notice.starts_with("[Binary file: image.bin (8 bytes)"));
+        assert!(notice.contains("Noven Photo"));
+
+        // File exceeding 4 MiB preview cap returns a friendly large-file notice.
+        let big_path = dir.join("huge.log");
+        let big_file = fs::File::create(&big_path).unwrap();
+        big_file.set_len(MAX_PREVIEW_FILE_BYTES + 1024).unwrap();
+        let big_notice = read_workspace_file_impl(&big_path.to_string_lossy()).unwrap();
+        assert!(big_notice.starts_with("[Large file: huge.log"));
+        assert!(big_notice.contains("exceeds 4 MB inline preview limit"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_create_workspace_project_templates_and_validation() {
+        let parent = make_temp_dir("project_creator");
+        let parent_str = parent.to_string_lossy().into_owned();
+
+        // Validation rejects invalid names and unknown templates.
+        for bad_name in ["", "   ", "a/b", "a\\b", "..", "../escape", "C:foo", "CON", "nul.txt", "bad\0name"] {
+            assert!(
+                create_workspace_project_impl(&parent_str, bad_name, "blank", false).is_err(),
+                "expected invalid name {bad_name:?} to fail"
+            );
+        }
+        assert!(create_workspace_project_impl(&parent_str, "valid-proj", "unknown", false).is_err());
+
+        let templates: &[(&str, &[&str])] = &[
+            ("blank", &["README.nvt"]),
+            ("rust", &["Cargo.toml", "src/main.rs", "README.nvt"]),
+            ("typescript", &["package.json", "src/index.ts", "tsconfig.json", "README.nvt"]),
+            ("python", &["main.py", "pyproject.toml", "README.nvt"]),
+            ("godot-csharp", &["project.godot", "Main.cs", "README.nvt"]),
+            ("cpp-cmake", &["CMakeLists.txt", "src/main.cpp", "README.nvt"]),
+            ("go-service", &["go.mod", "main.go", "README.nvt"]),
+        ];
+
+        for (tpl, expected_files) in templates {
+            let name = format!("demo-{tpl}");
+            let init_git = *tpl == "rust";
+            let res = create_workspace_project_impl(&parent_str, &name, tpl, init_git).unwrap();
+            assert_eq!(res.name, name);
+            assert_eq!(res.template, *tpl);
+            let actual: Vec<&str> = res.files_created.iter().map(|s| s.as_str()).collect();
+            assert_eq!(actual, *expected_files, "template {tpl} files mismatch");
+            let proj_path = PathBuf::from(&res.project_path);
+            for f in *expected_files {
+                assert!(proj_path.join(f).is_file(), "missing {f} in {tpl}");
+            }
+            if init_git {
+                assert!(res.git_initialized);
+                assert!(proj_path.join(".git").exists());
+            }
+        }
+
+        // Re-creating a non-empty project directory fails cleanly.
+        assert!(create_workspace_project_impl(&parent_str, "demo-blank", "blank", false).is_err());
+
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn test_resolve_git_binary_exists() {
+        let bin = resolve_git_binary();
+        assert!(!bin.as_os_str().is_empty());
+        let out = Command::new(&bin)
+            .arg("--version")
+            .output()
+            .expect("resolved git binary should execute --version");
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.to_ascii_lowercase().contains("git version"));
     }
 }

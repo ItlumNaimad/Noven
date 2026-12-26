@@ -1,12 +1,14 @@
 import { type Component, For, Show, createMemo, createSignal } from 'solid-js';
 import AlertTriangle from 'lucide-solid/icons/triangle-alert';
 import CheckCircle2 from 'lucide-solid/icons/circle-check';
+import FolderKanban from 'lucide-solid/icons/folder-kanban';
 import GitCompare from 'lucide-solid/icons/git-compare';
 import Layers from 'lucide-solid/icons/layers';
 import Moon from 'lucide-solid/icons/moon';
 import Palette from 'lucide-solid/icons/palette';
 import PanelRight from 'lucide-solid/icons/panel-right';
 import RefreshCw from 'lucide-solid/icons/refresh-cw';
+import Settings from 'lucide-solid/icons/settings';
 import Sparkles from 'lucide-solid/icons/sparkles';
 import Sun from 'lucide-solid/icons/sun';
 import Zap from 'lucide-solid/icons/zap';
@@ -193,6 +195,29 @@ export const TitleBar: Component = () => {
             </For>
           </select>
         </div>
+
+        <button
+          type="button"
+          class="ide-pill ide-titlebar-projects-btn"
+          data-testid="open-project-manager-btn"
+          onClick={() => ideStore.setProjectManagerOpen(true)}
+          title="Manage / Create Projects"
+          aria-label="Projects"
+        >
+          <FolderKanban size={13} />
+          <span>Projects</span>
+        </button>
+
+        <button
+          type="button"
+          class="ide-titlebar-icon-btn"
+          data-testid="open-ide-settings-btn"
+          onClick={() => ideStore.setIdeSettingsOpen(true)}
+          title="IDE Settings (Ctrl+,)"
+          aria-label="IDE Settings"
+        >
+          <Settings size={14} />
+        </button>
 
         <button
           type="button"

@@ -2,7 +2,15 @@ import { batch, createMemo, createSignal } from 'solid-js';
 import { THEMES, themeManager, type NvThemeV1 } from '@noven/ui-tokens';
 import { ideApi } from '../services/ideApi';
 import {
+  IDE_DEFAULT_EDITOR_FONT_FAMILY,
+  IDE_DEFAULT_EDITOR_FONT_SIZE,
+  IDE_DEFAULT_TERMINAL_FONT_FAMILY,
+  IDE_DEFAULT_TERMINAL_FONT_SIZE,
+  IDE_DEFAULT_UI_ZOOM,
+  clampIdeEditorFontSize,
   clampIdeFontSize,
+  clampIdeUiZoom,
+  clampTerminalFontSize,
   loadIdeSessionState,
   recordRecentWorkspace,
   saveIdeSessionState,
@@ -171,6 +179,102 @@ const [activeActivityPanel, setActiveActivityPanelSignal] =
   createSignal<ActivityPanel>('explorer');
 const [selectedAtomId, setSelectedAtomId] = createSignal<string | null>(null);
 
+// Modal & workspace switching signals (Sprint 7)
+const [ideSettingsOpen, setIdeSettingsOpen] = createSignal<boolean>(false);
+const [projectManagerOpen, setProjectManagerOpen] = createSignal<boolean>(false);
+const [workspaceSwitchRevision, setWorkspaceSwitchRevision] = createSignal<number>(0);
+
+// View, Editor, Terminal & Language Advisor persisted preferences (Sprint 7)
+const [uiZoom, setUiZoomSignal] = createSignal<number>(IDE_DEFAULT_UI_ZOOM);
+const [showTabs, setShowTabsSignal] = createSignal<boolean>(true);
+const [showStatusBar, setShowStatusBarSignal] = createSignal<boolean>(true);
+const [editorFontFamily, setEditorFontFamilySignal] = createSignal<string>(
+  IDE_DEFAULT_EDITOR_FONT_FAMILY
+);
+const [editorFontSize, setEditorFontSizeSignal] = createSignal<number>(
+  IDE_DEFAULT_EDITOR_FONT_SIZE
+);
+const [editorWordWrap, setEditorWordWrapSignal] = createSignal<boolean>(true);
+const [editorLineNumbers, setEditorLineNumbersSignal] = createSignal<boolean>(true);
+const [terminalFontFamily, setTerminalFontFamilySignal] = createSignal<string>(
+  IDE_DEFAULT_TERMINAL_FONT_FAMILY
+);
+const [terminalFontSize, setTerminalFontSizeSignal] = createSignal<number>(
+  IDE_DEFAULT_TERMINAL_FONT_SIZE
+);
+const [terminalCursorBlink, setTerminalCursorBlinkSignal] = createSignal<boolean>(true);
+const [showLanguageSuggestions, setShowLanguageSuggestionsSignal] =
+  createSignal<boolean>(true);
+
+function setUiZoom(value: number): void {
+  const clamped = clampIdeUiZoom(value);
+  setUiZoomSignal(clamped);
+  saveIdeSessionState({ uiZoom: clamped });
+}
+
+function setShowTabs(value: boolean): void {
+  setShowTabsSignal(value);
+  saveIdeSessionState({ showTabs: value });
+}
+
+function setShowStatusBar(value: boolean): void {
+  setShowStatusBarSignal(value);
+  saveIdeSessionState({ showStatusBar: value });
+}
+
+function setEditorFontFamily(family: string): void {
+  const next = family.trim() || IDE_DEFAULT_EDITOR_FONT_FAMILY;
+  setEditorFontFamilySignal(next);
+  editorStore.setFontFamily(next);
+  saveIdeSessionState({ editorFontFamily: next });
+}
+
+function setEditorFontSize(size: number): void {
+  const clamped = clampIdeEditorFontSize(size);
+  setEditorFontSizeSignal(clamped);
+  editorStore.setFontSize(clamped);
+  saveIdeSessionState({ editorFontSize: clamped });
+}
+
+function setEditorWordWrap(value: boolean): void {
+  setEditorWordWrapSignal(value);
+  saveIdeSessionState({ editorWordWrap: value });
+}
+
+function setEditorLineNumbers(value: boolean): void {
+  setEditorLineNumbersSignal(value);
+  saveIdeSessionState({ editorLineNumbers: value });
+}
+
+function setTerminalFontFamily(family: string): void {
+  const next = family.trim() || IDE_DEFAULT_TERMINAL_FONT_FAMILY;
+  setTerminalFontFamilySignal(next);
+  saveIdeSessionState({ terminalFontFamily: next });
+}
+
+function setTerminalFontSize(size: number): void {
+  const clamped = clampTerminalFontSize(size);
+  setTerminalFontSizeSignal(clamped);
+  saveIdeSessionState({ terminalFontSize: clamped });
+}
+
+function setTerminalCursorBlink(value: boolean): void {
+  setTerminalCursorBlinkSignal(value);
+  saveIdeSessionState({ terminalCursorBlink: value });
+}
+
+function setShowLanguageSuggestions(value: boolean): void {
+  setShowLanguageSuggestionsSignal(value);
+  saveIdeSessionState({ showLanguageSuggestions: value });
+}
+
+function removeRecentWorkspace(path: string): void {
+  const norm = normalizeResource(path);
+  const next = recentWorkspaces().filter((w) => normalizeResource(w.path) !== norm);
+  setRecentWorkspaces(next);
+  saveIdeSessionState({ recentWorkspaces: next });
+}
+
 function setBottomTab(tab: BottomPanelTab): void {
   setBottomTabSignal(tab);
   saveIdeSessionState({ bottomDockTab: tab });
@@ -192,9 +296,11 @@ const [pomodoroRunning, setPomodoroRunning] = createSignal<boolean>(false);
 let pomodoroTargetEndTime: number | null = null;
 let pomodoroInterval: ReturnType<typeof setInterval> | null = null;
 
-// Bridge init / listener cleanup
+// Bridge init / listener cleanup & async race guards
 let bridgeInitialized = false;
 let unlistenFns: Array<() => void> = [];
+let workspaceFilesReqSeq = 0;
+let contextReqSeq = 0;
 
 const hasConflicts = createMemo(() => conflicts().length > 0);
 
@@ -566,11 +672,21 @@ async function refreshLocks(): Promise<LockEntry[]> {
 }
 
 async function refreshWorkspaceFiles(rootPath: string): Promise<void> {
+  const reqId = ++workspaceFilesReqSeq;
+  const targetNorm = normalizeResource(rootPath);
   const [treeRes, gitRes, todoRes] = await Promise.allSettled([
     ideApi.listWorkspaceTree(rootPath, 5),
     ideApi.getWorkspaceGitStatus(rootPath),
     ideApi.scanTodoNoven(rootPath),
   ]);
+
+  const currentPath = workspacePath();
+  if (
+    reqId !== workspaceFilesReqSeq ||
+    (currentPath !== null && normalizeResource(currentPath) !== targetNorm)
+  ) {
+    return;
+  }
 
   if (treeRes.status === 'fulfilled') {
     setWorkspaceTree(treeRes.value);
@@ -583,12 +699,20 @@ async function refreshWorkspaceFiles(rootPath: string): Promise<void> {
   }
 }
 
-async function refreshContext(): Promise<ProjectContext | null> {
+async function refreshContext(options?: {
+  skipFiles?: boolean;
+}): Promise<ProjectContext | null> {
+  const reqId = ++contextReqSeq;
   const pid = activeProjectId();
   const wsPath = workspacePath();
 
   try {
     const bridge = await ideApi.fetchProjectContext(pid, wsPath);
+    if (reqId !== contextReqSeq) {
+      return projectContext();
+    }
+
+    let discoveredDir: string | null = null;
     batch(() => {
       if (bridge.project_id) {
         setActiveProjectId(bridge.project_id);
@@ -597,6 +721,13 @@ async function refreshContext(): Promise<ProjectContext | null> {
         setProjectContext(bridge.context);
         if (bridge.context.project?.name && !wsPath) {
           setWorkspaceName(bridge.context.project.name);
+        }
+        const projectDir = bridge.context.project?.project_dir?.trim();
+        if (projectDir && !workspacePath()) {
+          discoveredDir = projectDir;
+          setWorkspacePath(projectDir);
+          setWorkspaceName(basename(projectDir));
+          setWorkspaceSwitchRevision((n) => n + 1);
         }
         if (bridge.context.active_locks) {
           setActiveLocks(bridge.context.active_locks);
@@ -612,12 +743,17 @@ async function refreshContext(): Promise<ProjectContext | null> {
       });
     });
 
-    if (wsPath) {
+    if (discoveredDir) {
+      await refreshWorkspaceFiles(discoveredDir);
+    } else if (!options?.skipFiles && wsPath) {
       await refreshWorkspaceFiles(wsPath);
     }
     await refreshLocks();
     return bridge.context;
   } catch (err) {
+    if (reqId !== contextReqSeq) {
+      return projectContext();
+    }
     const msg = err instanceof Error ? err.message : String(err);
     updateSyncStatePartial({ status: 'offline', last_error: msg });
     await refreshLocks();
@@ -630,11 +766,28 @@ async function openWorkspace(
   projectId?: string | null,
   targetMode: 'lite' | 'full' = 'full'
 ): Promise<void> {
+  const prevPath = workspacePath();
+  const prevProjectId = activeProjectId();
+  const pathChanged =
+    Boolean(nextWorkspacePath) &&
+    (!prevPath || normalizeResource(prevPath) !== normalizeResource(nextWorkspacePath!));
+  const projectChanged = projectId !== undefined && projectId !== prevProjectId;
+  const switching = pathChanged || projectChanged;
+
   const resolvedName = nextWorkspacePath ? basename(nextWorkspacePath) : workspaceName();
   batch(() => {
+    if (switching) {
+      workspaceFilesReqSeq += 1;
+      setWorkspaceTree([]);
+      setGitStatus(null);
+      setTodoItems([]);
+      setWorkspaceSwitchRevision((n) => n + 1);
+    }
     if (nextWorkspacePath) {
       setWorkspacePath(nextWorkspacePath);
       setWorkspaceName(resolvedName);
+    } else if (projectChanged) {
+      setWorkspacePath(null);
     }
     if (projectId !== undefined) {
       setActiveProjectId(projectId);
@@ -671,7 +824,14 @@ async function openWorkspace(
   appendOutputLog(`[Workspace] Opened ${resolvedName} (${targetMode})`);
   logActivity('noven_ide', `Opened ${resolvedName} in ${targetMode} mode`, 'sync');
 
-  await refreshContext();
+  if (nextWorkspacePath) {
+    await Promise.allSettled([
+      refreshWorkspaceFiles(nextWorkspacePath),
+      refreshContext({ skipFiles: true }),
+    ]);
+  } else {
+    await refreshContext();
+  }
 }
 
 async function openLiteFile(filePath: string, projectId?: string | null): Promise<void> {
@@ -1217,7 +1377,32 @@ async function initIdeBridge(): Promise<void> {
   batch(() => {
     setActiveActivityPanelSignal(persisted.activeActivityPanel);
     setBottomTabSignal(persisted.bottomDockTab);
-    editorStore.setFontSize(clampIdeFontSize(persisted.fontSize));
+    const hydratedEditorFontSize = clampIdeEditorFontSize(
+      persisted.editorFontSize ?? persisted.fontSize
+    );
+    setEditorFontSizeSignal(hydratedEditorFontSize);
+    editorStore.setFontSize(
+      persisted.editorFontSize !== undefined
+        ? hydratedEditorFontSize
+        : clampIdeFontSize(persisted.fontSize)
+    );
+    const hydratedEditorFontFamily =
+      persisted.editorFontFamily ?? IDE_DEFAULT_EDITOR_FONT_FAMILY;
+    setEditorFontFamilySignal(hydratedEditorFontFamily);
+    editorStore.setFontFamily(hydratedEditorFontFamily);
+    setUiZoomSignal(clampIdeUiZoom(persisted.uiZoom ?? IDE_DEFAULT_UI_ZOOM));
+    setShowTabsSignal(persisted.showTabs ?? true);
+    setShowStatusBarSignal(persisted.showStatusBar ?? true);
+    setEditorWordWrapSignal(persisted.editorWordWrap ?? true);
+    setEditorLineNumbersSignal(persisted.editorLineNumbers ?? true);
+    setTerminalFontFamilySignal(
+      persisted.terminalFontFamily ?? IDE_DEFAULT_TERMINAL_FONT_FAMILY
+    );
+    setTerminalFontSizeSignal(
+      clampTerminalFontSize(persisted.terminalFontSize ?? IDE_DEFAULT_TERMINAL_FONT_SIZE)
+    );
+    setTerminalCursorBlinkSignal(persisted.terminalCursorBlink ?? true);
+    setShowLanguageSuggestionsSignal(persisted.showLanguageSuggestions ?? true);
     if (persisted.recentWorkspaces.length > 0) {
       setRecentWorkspaces(persisted.recentWorkspaces);
     }
@@ -1338,6 +1523,38 @@ export const ideStore = {
   selectedAtomId,
   setSelectedAtomId,
 
+  // Modal & workspace switch signals (Sprint 7)
+  ideSettingsOpen,
+  setIdeSettingsOpen,
+  projectManagerOpen,
+  setProjectManagerOpen,
+  workspaceSwitchRevision,
+  setWorkspaceSwitchRevision,
+
+  // View, Editor, Terminal & Language Advisor settings (Sprint 7)
+  uiZoom,
+  setUiZoom,
+  showTabs,
+  setShowTabs,
+  showStatusBar,
+  setShowStatusBar,
+  editorFontFamily,
+  setEditorFontFamily,
+  editorFontSize,
+  setEditorFontSize,
+  editorWordWrap,
+  setEditorWordWrap,
+  editorLineNumbers,
+  setEditorLineNumbers,
+  terminalFontFamily,
+  setTerminalFontFamily,
+  terminalFontSize,
+  setTerminalFontSize,
+  terminalCursorBlink,
+  setTerminalCursorBlink,
+  showLanguageSuggestions,
+  setShowLanguageSuggestions,
+
   // Theme state
   availableThemes,
   activeTheme,
@@ -1353,6 +1570,7 @@ export const ideStore = {
   initIdeBridge,
   disposeIdeBridge,
   openWorkspace,
+  removeRecentWorkspace,
   openLiteFile,
   switchMode,
   refreshContext,

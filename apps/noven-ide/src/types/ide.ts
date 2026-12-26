@@ -287,6 +287,14 @@ export interface WorkspaceWriteResult {
   message?: string | null;
 }
 
+export interface CreatedProjectResult {
+  project_path: string;
+  name: string;
+  template: string;
+  files_created: string[];
+  git_initialized: boolean;
+}
+
 export interface PtyOutputEvent {
   session_id: string;
   data: string;
