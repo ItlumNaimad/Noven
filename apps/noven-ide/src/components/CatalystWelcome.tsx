@@ -175,6 +175,16 @@ export const CatalystWelcome: Component = () => {
           <button
             type="button"
             class="lite-icon-btn"
+            data-testid="welcome-project-manager-btn"
+            onClick={() => ideStore.setProjectManagerOpen(true)}
+          >
+            <FolderPlus size={14} />
+            <span>New / Manage Projects</span>
+          </button>
+
+          <button
+            type="button"
+            class="lite-icon-btn"
             data-testid="open-folder-btn"
             disabled={pickerBusy()}
             onClick={() => void handleOpenFolder()}

@@ -29,6 +29,17 @@ export const TerminalPanel: Component = () => {
   let fitAddon: FitAddon | undefined;
   let resizeObserver: ResizeObserver | undefined;
   let activePtyId: string | null = null;
+  let lastSpawnedWorkspacePath: string | null = null;
+
+  const resolveTerminalFontFamily = (raw: string | undefined): string => {
+    const trimmed = raw?.trim();
+    if (!trimmed || trimmed === 'monospace') return 'monospace';
+    if (trimmed.includes(',') || trimmed.includes('var(')) return trimmed;
+    const quoted = trimmed.includes(' ') ? `'${trimmed}'` : trimmed;
+    return trimmed === 'JetBrains Mono'
+      ? `${quoted}, monospace`
+      : `${quoted}, 'JetBrains Mono', monospace`;
+  };
 
   const [useDomFallback, setUseDomFallback] = createSignal(false);
   const [fallbackLines, setFallbackLines] = createSignal<string[]>([
@@ -82,6 +93,7 @@ export const TerminalPanel: Component = () => {
 
   const spawnPtySession = async () => {
     const cwd = ideStore.workspacePath();
+    lastSpawnedWorkspacePath = cwd ?? null;
     const cols = termInstance?.cols || 100;
     const rows = termInstance?.rows || 24;
 
@@ -129,9 +141,9 @@ export const TerminalPanel: Component = () => {
 
     try {
       termInstance = new Terminal({
-        cursorBlink: true,
-        fontSize: 12,
-        fontFamily: 'var(--font-mono, monospace)',
+        cursorBlink: ideStore.terminalCursorBlink(),
+        fontSize: ideStore.terminalFontSize(),
+        fontFamily: resolveTerminalFontFamily(ideStore.terminalFontFamily()),
         convertEol: true,
         theme: buildXtermTheme(),
       });
@@ -175,6 +187,46 @@ export const TerminalPanel: Component = () => {
       } catch {
         // ignore
       }
+    }
+  });
+
+  createEffect(() => {
+    // Sync terminal typography and cursor options reactively
+    const fontFamily = resolveTerminalFontFamily(ideStore.terminalFontFamily());
+    const fontSize = ideStore.terminalFontSize();
+    const cursorBlink = ideStore.terminalCursorBlink();
+    if (termInstance) {
+      try {
+        termInstance.options.fontFamily = fontFamily;
+        termInstance.options.fontSize = fontSize;
+        termInstance.options.cursorBlink = cursorBlink;
+        fitAddon?.fit();
+        if (activePtyId) {
+          void ideApi.ptyResize(activePtyId, termInstance.cols, termInstance.rows);
+        }
+      } catch {
+        // Ignore fit/resize errors when container is hidden
+      }
+    }
+  });
+
+  createEffect(() => {
+    // Respawn PTY cleanly when active workspace changes after initial spawn
+    const nextWorkspace = ideStore.workspacePath();
+    if (
+      lastSpawnedWorkspacePath !== null &&
+      nextWorkspace &&
+      nextWorkspace !== lastSpawnedWorkspacePath &&
+      activePtyId
+    ) {
+      const msg = `[PTY] Workspace changed to ${nextWorkspace}`;
+      ideStore.appendOutputLog(msg);
+      if (termInstance) {
+        termInstance.writeln(`\r\n\x1b[36m${msg}\x1b[0m`);
+      } else {
+        setFallbackLines((prev) => [...prev, msg].slice(-200));
+      }
+      void spawnPtySession();
     }
   });
 
@@ -276,8 +328,21 @@ export const TerminalPanel: Component = () => {
           <Show
             when={!useDomFallback()}
             fallback={
-              <div class="terminal-dom-fallback" data-testid="terminal-dom-fallback">
-                <div class="terminal-dom-output">
+              <div
+                class="terminal-dom-fallback"
+                data-testid="terminal-dom-fallback"
+                style={{
+                  'font-family': resolveTerminalFontFamily(ideStore.terminalFontFamily()),
+                  'font-size': `${ideStore.terminalFontSize()}px`,
+                }}
+              >
+                <div
+                  class="terminal-dom-output"
+                  style={{
+                    'font-family': resolveTerminalFontFamily(ideStore.terminalFontFamily()),
+                    'font-size': `${ideStore.terminalFontSize()}px`,
+                  }}
+                >
                   <For each={fallbackLines()}>
                     {(line) => <div class="terminal-dom-line">{line}</div>}
                   </For>

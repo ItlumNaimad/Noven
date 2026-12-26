@@ -19,6 +19,7 @@ import Eye from 'lucide-solid/icons/eye';
 import FileCode from 'lucide-solid/icons/file-code';
 import FileText from 'lucide-solid/icons/file-text';
 import Folder from 'lucide-solid/icons/folder';
+import FolderKanban from 'lucide-solid/icons/folder-kanban';
 import FolderOpen from 'lucide-solid/icons/folder-open';
 import FolderTree from 'lucide-solid/icons/folder-tree';
 import Gem from 'lucide-solid/icons/gem';
@@ -52,6 +53,7 @@ import { editorStore } from '../stores/editorStore';
 import { ideStore } from '../stores/ideStore';
 import type { LiteTab, LockEntry, WorkspaceTreeNode } from '../types/ide';
 import type { FlatWorkspaceFile } from '../utils/fuzzySearch';
+import { detectLanguageAdvisory } from '../utils/languageAdvisor';
 import { ConflictDiffView } from './ConflictDiffView';
 import { ContextHudPanel } from './ContextHudPanel';
 import { DebugPanel } from './DebugPanel';
@@ -63,6 +65,7 @@ import {
   type IdeCommandPaletteMode,
 } from './IdeCommandPalette';
 import { KanbanTabView } from './KanbanTabView';
+import { LanguageSuggestionBanner } from './LanguageSuggestionBanner';
 import {
   MarketplacePanel,
   type MarketplaceCategoryFilter,
@@ -204,9 +207,26 @@ export const FullWorkspaceShell: Component = () => {
   const [installedPackageIds, setInstalledPackageIds] = createSignal<string[]>([]);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [paletteMode, setPaletteMode] = createSignal<IdeCommandPaletteMode>('commands');
+  const [dismissedAdvisoryIds, setDismissedAdvisoryIds] = createSignal<Record<string, boolean>>({});
 
   const activeTab = createMemo(() => editorStore.activeTab());
   const ctx = createMemo(() => ideStore.projectContext());
+
+  const activeAdvisory = createMemo(() => {
+    if (!ideStore.showLanguageSuggestions()) return null;
+    const tab = activeTab();
+    if (!tab || (tab.kind ?? 'editor') !== 'editor') return null;
+    const advisory = detectLanguageAdvisory(tab.path, tab.content);
+    if (!advisory) return null;
+    if (dismissedAdvisoryIds()[advisory.id]) return null;
+    return advisory;
+  });
+
+  // Reset expanded directory state whenever the active workspace switches
+  createEffect(() => {
+    ideStore.workspaceSwitchRevision();
+    setExpandedDirs({});
+  });
 
   const isPreviewableTab = createMemo(() => {
     const tab = activeTab();
@@ -464,6 +484,24 @@ export const FullWorkspaceShell: Component = () => {
       icon: FolderOpen,
       keywords: ['workspace', 'directory', 'project'],
       action: handleOpenFolder,
+    },
+    {
+      id: 'manage-projects',
+      label: 'Manage / Create Project',
+      description: 'Open Project Manager to switch, open, or scaffold a project',
+      category: 'Workspace',
+      icon: FolderKanban,
+      keywords: ['project', 'create', 'new', 'manager', 'recent', 'switch'],
+      action: () => ideStore.setProjectManagerOpen(true),
+    },
+    {
+      id: 'open-ide-settings',
+      label: 'Open IDE Settings',
+      description: 'Configure view, editor, terminal, theme, and language hints',
+      category: 'Preferences',
+      icon: Settings,
+      keywords: ['settings', 'preferences', 'zoom', 'font', 'theme', 'options'],
+      action: () => ideStore.setIdeSettingsOpen(true),
     },
     {
       id: 'open-in-app',
@@ -742,9 +780,10 @@ export const FullWorkspaceShell: Component = () => {
             <button
               type="button"
               class="activity-btn"
-              onClick={() => ideStore.switchMode('welcome')}
-              title="Catalyst Welcome & Settings"
-              aria-label="Catalyst Welcome"
+              data-testid="activity-settings-btn"
+              onClick={() => ideStore.setIdeSettingsOpen(true)}
+              title="IDE Settings (Ctrl+,)"
+              aria-label="IDE Settings"
             >
               <Settings size={18} />
             </button>
@@ -992,64 +1031,66 @@ export const FullWorkspaceShell: Component = () => {
         {/* Zone 3 + Zone 4: Center Column (Editor + Bottom Panel) */}
         <div class="full-center-column">
           <div class="full-editor-header">
-            <div class="lite-tabs" role="tablist" aria-label="Full IDE tabs">
-              <For each={editorStore.tabs()}>
-                {(tab) => {
-                  const isActive = () => tab.id === activeTab()?.id;
-                  return (
-                    <div
-                      role="tab"
-                      aria-selected={isActive()}
-                      data-testid={`full-tab-${tab.id}`}
-                      class={`lite-tab ${isActive() ? 'is-active' : ''}`}
-                      onClick={() => editorStore.setActiveTabId(tab.id)}
-                    >
-                      <Show when={tab.kind === 'kanban'}>
-                        <KanbanIcon size={13} />
-                      </Show>
-                      <Show when={tab.kind === 'conflict'}>
-                        <GitCompare size={13} />
-                      </Show>
-                      <Show when={(tab.kind ?? 'editor') === 'editor'}>
-                        <Show when={tab.format === 'nvt'} fallback={<FileText size={13} />}>
-                          <Gem size={13} />
+            <Show when={ideStore.showTabs()}>
+              <div class="lite-tabs" role="tablist" aria-label="Full IDE tabs">
+                <For each={editorStore.tabs()}>
+                  {(tab) => {
+                    const isActive = () => tab.id === activeTab()?.id;
+                    return (
+                      <div
+                        role="tab"
+                        aria-selected={isActive()}
+                        data-testid={`full-tab-${tab.id}`}
+                        class={`lite-tab ${isActive() ? 'is-active' : ''}`}
+                        onClick={() => editorStore.setActiveTabId(tab.id)}
+                      >
+                        <Show when={tab.kind === 'kanban'}>
+                          <KanbanIcon size={13} />
                         </Show>
-                      </Show>
-                      <span class="lite-tab-title">
-                        {tab.title}
-                        {tab.dirty ? ' *' : ''}
-                      </span>
-                      <Show when={tab.lockedBy}>
-                        <Lock size={11} />
-                      </Show>
-                      <Show when={editorStore.tabs().length > 1}>
-                        <button
-                          type="button"
-                          class="lite-tab-close"
-                          aria-label={`Close ${tab.title}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            editorStore.closeTab(tab.id, 1);
-                          }}
-                        >
-                          <X size={12} />
-                        </button>
-                      </Show>
-                    </div>
-                  );
-                }}
-              </For>
+                        <Show when={tab.kind === 'conflict'}>
+                          <GitCompare size={13} />
+                        </Show>
+                        <Show when={(tab.kind ?? 'editor') === 'editor'}>
+                          <Show when={tab.format === 'nvt'} fallback={<FileText size={13} />}>
+                            <Gem size={13} />
+                          </Show>
+                        </Show>
+                        <span class="lite-tab-title">
+                          {tab.title}
+                          {tab.dirty ? ' *' : ''}
+                        </span>
+                        <Show when={tab.lockedBy}>
+                          <Lock size={11} />
+                        </Show>
+                        <Show when={editorStore.tabs().length > 1}>
+                          <button
+                            type="button"
+                            class="lite-tab-close"
+                            aria-label={`Close ${tab.title}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              editorStore.closeTab(tab.id, 1);
+                            }}
+                          >
+                            <X size={12} />
+                          </button>
+                        </Show>
+                      </div>
+                    );
+                  }}
+                </For>
 
-              <button
-                type="button"
-                class="lite-icon-btn"
-                onClick={() => editorStore.addUntitledTab()}
-                title="New Note Tab"
-                aria-label="New Tab"
-              >
-                <Plus size={13} />
-              </button>
-            </div>
+                <button
+                  type="button"
+                  class="lite-icon-btn"
+                  onClick={() => editorStore.addUntitledTab()}
+                  title="New Note Tab"
+                  aria-label="New Tab"
+                >
+                  <Plus size={13} />
+                </button>
+              </div>
+            </Show>
 
             <div class="full-editor-actions">
               <Show when={isPreviewableTab()}>
@@ -1175,6 +1216,25 @@ export const FullWorkspaceShell: Component = () => {
               <ConflictDiffView conflictId={activeTab()!.conflictId!} />
             </Show>
 
+            <Show when={activeAdvisory()}>
+              {(advisory) => (
+                <LanguageSuggestionBanner
+                  advisory={advisory()}
+                  onSearchMarketplace={(q) => {
+                    ideStore.setActiveActivityPanel('marketplace');
+                    void refreshMarketplace(q);
+                  }}
+                  onOpenSettings={() => ideStore.setIdeSettingsOpen(true)}
+                  onDismiss={() =>
+                    setDismissedAdvisoryIds((prev) => ({
+                      ...prev,
+                      [advisory().id]: true,
+                    }))
+                  }
+                />
+              )}
+            </Show>
+
             <Show when={(activeTab()?.kind ?? 'editor') === 'editor' && activeTab()}>
               {(tab) => (
                 <div class="full-editor-split">
@@ -1189,10 +1249,10 @@ export const FullWorkspaceShell: Component = () => {
                         syntaxTokens={editorStore.syntaxTokens()}
                         format={tab().language ?? tab().format}
                         readOnly={isTabReadOnly(tab())}
-                        wordWrap={true}
-                        lineNumbers={true}
-                        fontSize={editorStore.fontSize()}
-                        fontFamily={editorStore.fontFamily()}
+                        wordWrap={ideStore.editorWordWrap()}
+                        lineNumbers={ideStore.editorLineNumbers()}
+                        fontSize={ideStore.editorFontSize()}
+                        fontFamily={ideStore.editorFontFamily()}
                         extraExtensions={editorExtraExtensions()}
                         onChange={(nextVal) => editorStore.updateTabContent(tab().id, nextVal)}
                       />
@@ -1223,7 +1283,9 @@ export const FullWorkspaceShell: Component = () => {
         </Show>
       </div>
 
-      <StatusBar />
+      <Show when={ideStore.showStatusBar()}>
+        <StatusBar />
+      </Show>
 
       <IdeCommandPalette
         open={paletteOpen()}
