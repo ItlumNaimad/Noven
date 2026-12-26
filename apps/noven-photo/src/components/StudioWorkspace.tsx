@@ -17,6 +17,7 @@ import Move from 'lucide-solid/icons/move';
 import PaintBucket from 'lucide-solid/icons/paint-bucket';
 import Pipette from 'lucide-solid/icons/pipette';
 import Redo2 from 'lucide-solid/icons/redo-2';
+import Settings from 'lucide-solid/icons/settings';
 import Shapes from 'lucide-solid/icons/shapes';
 import SquareDashed from 'lucide-solid/icons/square-dashed';
 import TypeIcon from 'lucide-solid/icons/type';
@@ -26,8 +27,12 @@ import ZoomIn from 'lucide-solid/icons/zoom-in';
 import ZoomOut from 'lucide-solid/icons/zoom-out';
 import {
   blendModeToCompositeOp,
+  blitRectIntoBuffer,
+  clearRectInBuffer,
+  colorKeyEraseBuffer,
   computeTrimBounds,
   drawShapeOnBuffer,
+  extractRectFromBuffer,
   flipHorizontalBuffer,
   flipVerticalBuffer,
   floodFillBuffer,
@@ -36,7 +41,6 @@ import {
   paintBrushDab,
   rgbaToHex,
   rotate90CwBuffer,
-  colorKeyEraseBuffer,
 } from '../engine/canvasEngine';
 import {
   activeLayer,
@@ -60,6 +64,7 @@ import {
   setActiveTool,
   setBgColor,
   setBgParams,
+  setBrushSize,
   setCompositeRgbaProvider,
   setFgColor,
   setPan,
@@ -72,7 +77,8 @@ import {
   updateLayerProps,
   zoom,
 } from '../stores/photoStore';
-import type { PhotoLayer, PhotoTool } from '../types/photo';
+import type { PhotoLayer, PhotoTool, SelectionRect } from '../types/photo';
+import { photoSettings, setPhotoSettingsOpen } from '../utils/photoSettings';
 import { InspectorPanel } from './InspectorPanel';
 import { ToolOptionsBar } from './ToolOptionsBar';
 
@@ -105,6 +111,20 @@ const TOOL_DEFS: ToolDef[] = [
 const SHORTCUT_TO_TOOL: Record<string, PhotoTool> = Object.fromEntries(
   TOOL_DEFS.map((item) => [item.shortcut.toLowerCase(), item.id]),
 ) as Record<string, PhotoTool>;
+
+const CODE_TO_TOOL: Record<string, PhotoTool> = {
+  KeyV: 'move',
+  KeyM: 'marquee',
+  KeyW: 'wand',
+  KeyK: 'colorkey',
+  KeyB: 'brush',
+  KeyE: 'eraser',
+  KeyG: 'fill',
+  KeyI: 'eyedropper',
+  KeyU: 'shape',
+  KeyT: 'text',
+  KeyC: 'crop',
+};
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 8;
@@ -146,6 +166,13 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
 
   let isPointerDown = false;
   let isPanning = false;
+  let isMovingSelection = false;
+  let isMovingLayer = false;
+  let moveSelectionMoved = false;
+  let moveLayerMoved = false;
+  let moveLayerId: string | null = null;
+  let moveStartLayerPos: { x: number; y: number } | null = null;
+  let moveStartSelPos: { x: number; y: number } | null = null;
   let panStartX = 0;
   let panStartY = 0;
   let panOriginX = 0;
@@ -153,6 +180,23 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
   let lastPt: { x: number; y: number } | null = null;
   let dragStartPt: { x: number; y: number } | null = null;
   let shapePreviewSnapshot: Uint8ClampedArray | null = null;
+
+  let floatingPixels: { data: Uint8ClampedArray; width: number; height: number } | null = null;
+  let floatingBaseData: Uint8ClampedArray | null = null;
+  let floatingOrigin: { x: number; y: number } | null = null;
+  let floatingStartRect: SelectionRect | null = null;
+  let floatingLayerId: string | null = null;
+  let floatingIsPasted = false;
+  let internalClipboard: { data: Uint8ClampedArray; width: number; height: number } | null = null;
+
+  const clearFloatingState = () => {
+    floatingPixels = null;
+    floatingBaseData = null;
+    floatingOrigin = null;
+    floatingStartRect = null;
+    floatingLayerId = null;
+    floatingIsPasted = false;
+  };
 
   const docWidth = createMemo(() => photoDoc()?.width ?? 512);
   const docHeight = createMemo(() => photoDoc()?.height ?? 512);
@@ -243,6 +287,9 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
     if (!doc) return;
 
     const activeIds = new Set(doc.layers.map((l) => l.id));
+    if (floatingLayerId && !activeIds.has(floatingLayerId)) {
+      clearFloatingState();
+    }
     for (const id of layerBuffers.keys()) {
       if (!activeIds.has(id)) {
         layerBuffers.delete(id);
@@ -276,9 +323,11 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
     renderComposite();
   });
 
-  const commitActiveBuffer = (label: string, buf: { data: Uint8ClampedArray; width: number; height: number }) => {
-    const layer = activeLayer();
-    if (!layer) return;
+  const commitLayerBuffer = (
+    layer: PhotoLayer,
+    label: string,
+    buf: { data: Uint8ClampedArray; width: number; height: number },
+  ) => {
     pushHistory(label);
     const dataUrl = bufferToDataUrl(buf);
     if (dataUrl) {
@@ -292,6 +341,300 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
       updateLayerProps(layer.id, { width: buf.width, height: buf.height });
     }
     renderComposite();
+  };
+
+  const commitActiveBuffer = (
+    label: string,
+    buf: { data: Uint8ClampedArray; width: number; height: number },
+  ) => {
+    const layer = activeLayer();
+    if (!layer) return;
+    commitLayerBuffer(layer, label, buf);
+  };
+
+  const findLayerById = (id: string | null): PhotoLayer | null => {
+    if (!id) return null;
+    const doc = photoDoc();
+    if (!doc) return null;
+    return doc.layers.find((item) => item.id === id) ?? null;
+  };
+
+  const isPointInSelection = (pt: { x: number; y: number }, sel: SelectionRect | null): boolean => {
+    if (!sel) return false;
+    return pt.x >= sel.x && pt.x < sel.x + sel.width && pt.y >= sel.y && pt.y < sel.y + sel.height;
+  };
+
+  const clientDeltaToCanvas = (dxClient: number, dyClient: number): { dx: number; dy: number } => {
+    const canvas = displayCanvasRef;
+    const doc = photoDoc();
+    if (!canvas || !doc) return { dx: 0, dy: 0 };
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      const z = Math.max(0.01, zoom());
+      return { dx: Math.round(dxClient / z), dy: Math.round(dyClient / z) };
+    }
+    return {
+      dx: Math.round((dxClient / rect.width) * doc.width),
+      dy: Math.round((dyClient / rect.height) * doc.height),
+    };
+  };
+
+  const commitFloatingSelection = (label = 'Move Selection') => {
+    if (!floatingPixels || !floatingBaseData) return;
+    const targetLayer = findLayerById(floatingLayerId) ?? activeLayer();
+    if (!targetLayer || targetLayer.locked) {
+      clearFloatingState();
+      return;
+    }
+    const buf = ensureLayerBuffer(targetLayer);
+    const sel =
+      targetLayer.id === activeLayer()?.id && selection()
+        ? selection()!
+        : floatingOrigin
+          ? {
+              x: floatingOrigin.x,
+              y: floatingOrigin.y,
+              width: floatingPixels.width,
+              height: floatingPixels.height,
+            }
+          : null;
+    if (!sel) {
+      buf.data = new Uint8ClampedArray(floatingBaseData);
+      clearFloatingState();
+      renderComposite();
+      return;
+    }
+    buf.data = blitRectIntoBuffer(
+      floatingBaseData,
+      buf.width,
+      buf.height,
+      floatingPixels.data,
+      floatingPixels.width,
+      floatingPixels.height,
+      sel.x,
+      sel.y,
+    );
+    clearFloatingState();
+    commitLayerBuffer(targetLayer, label, buf);
+  };
+
+  const liftSelectionIntoFloating = (
+    layer: PhotoLayer,
+    buf: { data: Uint8ClampedArray; width: number; height: number },
+    sel: SelectionRect,
+  ): boolean => {
+    if (floatingPixels && floatingBaseData && floatingLayerId === layer.id) {
+      return true;
+    }
+    if (floatingPixels && floatingLayerId !== layer.id) {
+      commitFloatingSelection('Move Selection');
+    }
+    const extracted = extractRectFromBuffer(buf.data, buf.width, buf.height, sel);
+    if (extracted.width <= 0 || extracted.height <= 0) return false;
+    const cleared = clearRectInBuffer(buf.data, buf.width, buf.height, sel);
+    const originX = Math.max(0, Math.floor(sel.x));
+    const originY = Math.max(0, Math.floor(sel.y));
+    floatingPixels = extracted;
+    floatingBaseData = cleared.data;
+    floatingOrigin = { x: originX, y: originY };
+    floatingStartRect = {
+      x: originX,
+      y: originY,
+      width: extracted.width,
+      height: extracted.height,
+    };
+    floatingLayerId = layer.id;
+    floatingIsPasted = false;
+    return true;
+  };
+
+  const handleDeleteSelection = () => {
+    const sel = selection();
+    if (!sel) return;
+    const layer = activeLayer();
+    if (!layer || layer.locked) return;
+    const buf = ensureLayerBuffer(layer);
+    if (floatingPixels && floatingBaseData && floatingLayerId === layer.id) {
+      buf.data = new Uint8ClampedArray(floatingBaseData);
+      clearFloatingState();
+    } else {
+      if (floatingPixels) {
+        commitFloatingSelection('Move Selection');
+      }
+      const cleared = clearRectInBuffer(buf.data, buf.width, buf.height, sel);
+      buf.data = cleared.data;
+    }
+    setSelection(null);
+    setSelectedPixelsCount(0);
+    commitActiveBuffer('Delete Selection', buf);
+  };
+
+  const handleCopySelection = () => {
+    const sel = selection();
+    if (!sel) return;
+    const layer = activeLayer();
+    if (!layer) return;
+    const buf = ensureLayerBuffer(layer);
+    const copied =
+      floatingPixels && floatingLayerId === layer.id
+        ? {
+            data: new Uint8ClampedArray(floatingPixels.data),
+            width: floatingPixels.width,
+            height: floatingPixels.height,
+          }
+        : extractRectFromBuffer(buf.data, buf.width, buf.height, sel);
+    if (copied.width <= 0 || copied.height <= 0) return;
+    internalClipboard = copied;
+
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.write === 'function' &&
+      typeof ClipboardItem !== 'undefined' &&
+      !navigator.userAgent.includes('jsdom')
+    ) {
+      const c = document.createElement('canvas');
+      c.width = copied.width;
+      c.height = copied.height;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        const img = ctx.createImageData(copied.width, copied.height);
+        img.data.set(copied.data);
+        ctx.putImageData(img, 0, 0);
+        c.toBlob((blob) => {
+          if (!blob) return;
+          void navigator.clipboard
+            .write([new ClipboardItem({ 'image/png': blob })])
+            .catch(() => {});
+        }, 'image/png');
+      }
+    }
+  };
+
+  const handleCutSelection = () => {
+    if (!selection()) return;
+    handleCopySelection();
+    handleDeleteSelection();
+  };
+
+  const handlePasteInternalSelection = (): boolean => {
+    if (!internalClipboard) return false;
+    const layer = activeLayer();
+    if (!layer || layer.locked) return false;
+    if (floatingPixels) {
+      commitFloatingSelection('Move Selection');
+    }
+    const buf = ensureLayerBuffer(layer);
+    const px =
+      buf.width > internalClipboard.width + 16
+        ? 16
+        : Math.max(0, Math.floor((buf.width - internalClipboard.width) / 2));
+    const py =
+      buf.height > internalClipboard.height + 16
+        ? 16
+        : Math.max(0, Math.floor((buf.height - internalClipboard.height) / 2));
+
+    floatingBaseData = new Uint8ClampedArray(buf.data);
+    floatingPixels = {
+      data: new Uint8ClampedArray(internalClipboard.data),
+      width: internalClipboard.width,
+      height: internalClipboard.height,
+    };
+    floatingOrigin = { x: px, y: py };
+    floatingStartRect = null;
+    floatingLayerId = layer.id;
+    floatingIsPasted = true;
+
+    setSelection({
+      x: px,
+      y: py,
+      width: internalClipboard.width,
+      height: internalClipboard.height,
+    });
+    buf.data = blitRectIntoBuffer(
+      floatingBaseData,
+      buf.width,
+      buf.height,
+      floatingPixels.data,
+      floatingPixels.width,
+      floatingPixels.height,
+      px,
+      py,
+    );
+    renderComposite();
+    return true;
+  };
+
+  const nudgeSelection = (dx: number, dy: number) => {
+    const sel = selection();
+    if (!sel) return;
+    const layer = activeLayer();
+    if (!layer || layer.locked) return;
+    const buf = ensureLayerBuffer(layer);
+    if (!liftSelectionIntoFloating(layer, buf, sel) || !floatingPixels || !floatingBaseData || !floatingOrigin) {
+      return;
+    }
+    const nextX = floatingOrigin.x + dx;
+    const nextY = floatingOrigin.y + dy;
+    floatingOrigin = { x: nextX, y: nextY };
+    setSelection({
+      x: nextX,
+      y: nextY,
+      width: floatingPixels.width,
+      height: floatingPixels.height,
+    });
+    buf.data = blitRectIntoBuffer(
+      floatingBaseData,
+      buf.width,
+      buf.height,
+      floatingPixels.data,
+      floatingPixels.width,
+      floatingPixels.height,
+      nextX,
+      nextY,
+    );
+    renderComposite();
+  };
+
+  const switchTool = (tool: PhotoTool) => {
+    commitFloatingSelection('Move Selection');
+    setActiveTool(tool);
+  };
+
+  const handleUndo = () => {
+    if (floatingPixels && floatingBaseData) {
+      const targetLayer = findLayerById(floatingLayerId) ?? activeLayer();
+      if (targetLayer) {
+        const buf = ensureLayerBuffer(targetLayer);
+        if (floatingStartRect) {
+          buf.data = blitRectIntoBuffer(
+            floatingBaseData,
+            buf.width,
+            buf.height,
+            floatingPixels.data,
+            floatingPixels.width,
+            floatingPixels.height,
+            floatingStartRect.x,
+            floatingStartRect.y,
+          );
+          setSelection({ ...floatingStartRect });
+        } else {
+          buf.data = new Uint8ClampedArray(floatingBaseData);
+          setSelection(null);
+        }
+      }
+      clearFloatingState();
+      renderComposite();
+      return;
+    }
+    undo();
+  };
+
+  const handleRedo = () => {
+    if (floatingPixels) {
+      commitFloatingSelection('Move Selection');
+    }
+    redo();
   };
 
   const clientToCanvas = (clientX: number, clientY: number): { x: number; y: number } | null => {
@@ -359,7 +702,9 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
     const doc = photoDoc();
     if (!doc) return;
 
-    if (e.button === 1 || spacePressed() || activeTool() === 'move') {
+    viewportRef?.focus({ preventScroll: true });
+
+    if (e.button === 1 || spacePressed()) {
       isPanning = true;
       panStartX = e.clientX;
       panStartY = e.clientY;
@@ -386,6 +731,37 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
     const layer = activeLayer();
     if (!layer || layer.locked) return;
     const buf = ensureLayerBuffer(layer);
+    const sel = selection();
+
+    if ((tool === 'move' || tool === 'marquee') && sel && isPointInSelection(pt, sel)) {
+      if (liftSelectionIntoFloating(layer, buf, sel) && floatingOrigin) {
+        isMovingSelection = true;
+        moveSelectionMoved = false;
+        panStartX = e.clientX;
+        panStartY = e.clientY;
+        moveStartSelPos = { x: floatingOrigin.x, y: floatingOrigin.y };
+        (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      }
+      return;
+    }
+
+    if (tool === 'move') {
+      if (floatingPixels) {
+        commitFloatingSelection('Move Selection');
+      }
+      isMovingLayer = true;
+      moveLayerMoved = false;
+      moveLayerId = layer.id;
+      moveStartLayerPos = { x: layer.x, y: layer.y };
+      panStartX = e.clientX;
+      panStartY = e.clientY;
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      return;
+    }
+
+    if (floatingPixels) {
+      commitFloatingSelection('Move Selection');
+    }
 
     if (tool === 'fill') {
       const [r, g, b] = hexToRgba(fgColor());
@@ -468,6 +844,54 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
 
     const pt = clientToCanvas(e.clientX, e.clientY);
     if (pt) setCursorPos(pt);
+
+    if (isMovingSelection && moveStartSelPos && floatingPixels && floatingBaseData) {
+      const { dx, dy } = clientDeltaToCanvas(e.clientX - panStartX, e.clientY - panStartY);
+      if (dx !== 0 || dy !== 0) {
+        moveSelectionMoved = true;
+      }
+      const nextX = moveStartSelPos.x + dx;
+      const nextY = moveStartSelPos.y + dy;
+      floatingOrigin = { x: nextX, y: nextY };
+      setSelection({
+        x: nextX,
+        y: nextY,
+        width: floatingPixels.width,
+        height: floatingPixels.height,
+      });
+      const layer = findLayerById(floatingLayerId) ?? activeLayer();
+      if (layer && !layer.locked) {
+        const buf = ensureLayerBuffer(layer);
+        buf.data = blitRectIntoBuffer(
+          floatingBaseData,
+          buf.width,
+          buf.height,
+          floatingPixels.data,
+          floatingPixels.width,
+          floatingPixels.height,
+          nextX,
+          nextY,
+        );
+        renderComposite();
+      }
+      return;
+    }
+
+    if (isMovingLayer && moveStartLayerPos && moveLayerId) {
+      const { dx, dy } = clientDeltaToCanvas(e.clientX - panStartX, e.clientY - panStartY);
+      if (!moveLayerMoved && (dx !== 0 || dy !== 0)) {
+        moveLayerMoved = true;
+        pushHistory('Move Layer');
+      }
+      if (moveLayerMoved) {
+        updateLayerProps(moveLayerId, {
+          x: moveStartLayerPos.x + dx,
+          y: moveStartLayerPos.y + dy,
+        });
+      }
+      return;
+    }
+
     if (!isPointerDown || !pt) return;
 
     const tool = activeTool();
@@ -509,6 +933,43 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
       isPanning = false;
       return;
     }
+    if (isMovingSelection) {
+      isMovingSelection = false;
+      const sel = selection();
+      if (sel) {
+        floatingOrigin = { x: sel.x, y: sel.y };
+      }
+      if (moveSelectionMoved) {
+        commitFloatingSelection('Move Selection');
+      } else if (!floatingIsPasted && floatingPixels && floatingBaseData) {
+        const targetLayer = findLayerById(floatingLayerId) ?? activeLayer();
+        if (targetLayer && sel) {
+          const buf = ensureLayerBuffer(targetLayer);
+          buf.data = blitRectIntoBuffer(
+            floatingBaseData,
+            buf.width,
+            buf.height,
+            floatingPixels.data,
+            floatingPixels.width,
+            floatingPixels.height,
+            sel.x,
+            sel.y,
+          );
+        }
+        clearFloatingState();
+        renderComposite();
+      }
+      moveStartSelPos = null;
+      moveSelectionMoved = false;
+      return;
+    }
+    if (isMovingLayer) {
+      isMovingLayer = false;
+      moveStartLayerPos = null;
+      moveLayerId = null;
+      moveLayerMoved = false;
+      return;
+    }
     if (!isPointerDown) return;
     isPointerDown = false;
 
@@ -540,6 +1001,7 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
     const doc = photoDoc();
     const layer = activeLayer();
     if (!doc || !layer || layer.locked) return;
+    commitFloatingSelection('Move Selection');
     const buf = ensureLayerBuffer(layer);
     const rotated = rotate90CwBuffer(buf.data, buf.width, buf.height);
     layerBuffers.set(layer.id, rotated);
@@ -564,6 +1026,7 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
   const handleFlipH = () => {
     const layer = activeLayer();
     if (!layer || layer.locked) return;
+    commitFloatingSelection('Move Selection');
     const buf = ensureLayerBuffer(layer);
     const flipped = flipHorizontalBuffer(buf.data, buf.width, buf.height);
     layerBuffers.set(layer.id, flipped);
@@ -573,6 +1036,7 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
   const handleFlipV = () => {
     const layer = activeLayer();
     if (!layer || layer.locked) return;
+    commitFloatingSelection('Move Selection');
     const buf = ensureLayerBuffer(layer);
     const flipped = flipVerticalBuffer(buf.data, buf.width, buf.height);
     layerBuffers.set(layer.id, flipped);
@@ -583,6 +1047,7 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
     const doc = photoDoc();
     const layer = activeLayer();
     if (!doc || !layer || layer.locked) return;
+    commitFloatingSelection('Move Selection');
     const buf = ensureLayerBuffer(layer);
     const bounds = computeTrimBounds(buf.data, buf.width, buf.height);
     if (bounds.isEmpty) return;
@@ -621,6 +1086,7 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
   };
 
   const handleClearSelection = () => {
+    commitFloatingSelection('Move Selection');
     setSelection(null);
     setSelectedPixelsCount(0);
   };
@@ -638,56 +1104,116 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
 
   createEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
-        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
       ) {
         return;
       }
 
-      if (e.code === 'Space') {
+      const code = e.code;
+      const key = e.key;
+      const lower = key.toLowerCase();
+
+      if (code === 'Space' || key === ' ') {
+        e.preventDefault();
         setSpacePressed(true);
         return;
       }
 
-      if (e.key === 'Escape') {
+      if (key === 'Escape' || code === 'Escape') {
+        e.preventDefault();
         handleClearSelection();
         return;
       }
 
+      if ((key === 'Delete' || key === 'Backspace' || code === 'Delete' || code === 'Backspace') && selection()) {
+        e.preventDefault();
+        handleDeleteSelection();
+        return;
+      }
+
+      if (
+        selection() &&
+        (key === 'ArrowUp' ||
+          key === 'ArrowDown' ||
+          key === 'ArrowLeft' ||
+          key === 'ArrowRight' ||
+          code === 'ArrowUp' ||
+          code === 'ArrowDown' ||
+          code === 'ArrowLeft' ||
+          code === 'ArrowRight')
+      ) {
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 1;
+        if (key === 'ArrowUp' || code === 'ArrowUp') nudgeSelection(0, -step);
+        else if (key === 'ArrowDown' || code === 'ArrowDown') nudgeSelection(0, step);
+        else if (key === 'ArrowLeft' || code === 'ArrowLeft') nudgeSelection(-step, 0);
+        else if (key === 'ArrowRight' || code === 'ArrowRight') nudgeSelection(step, 0);
+        return;
+      }
+
       if (e.ctrlKey || e.metaKey) {
-        const key = e.key.toLowerCase();
-        if (key === 'z' && e.shiftKey) {
+        if ((code === 'KeyZ' || lower === 'z') && e.shiftKey) {
           e.preventDefault();
-          redo();
-        } else if (key === 'z') {
+          handleRedo();
+        } else if (code === 'KeyZ' || lower === 'z') {
           e.preventDefault();
-          undo();
-        } else if (key === 'y') {
+          handleUndo();
+        } else if (code === 'KeyY' || lower === 'y') {
           e.preventDefault();
-          redo();
-        } else if (key === 'e') {
+          handleRedo();
+        } else if (code === 'KeyA' || lower === 'a') {
           e.preventDefault();
+          commitFloatingSelection('Move Selection');
+          setSelection({ x: 0, y: 0, width: docWidth(), height: docHeight() });
+        } else if (code === 'KeyD' || lower === 'd') {
+          e.preventDefault();
+          handleClearSelection();
+        } else if ((code === 'KeyC' || lower === 'c') && selection()) {
+          e.preventDefault();
+          handleCopySelection();
+        } else if ((code === 'KeyX' || lower === 'x') && selection()) {
+          e.preventDefault();
+          handleCutSelection();
+        } else if ((code === 'KeyV' || lower === 'v') && internalClipboard) {
+          e.preventDefault();
+          handlePasteInternalSelection();
+        } else if (code === 'KeyS' || lower === 's' || code === 'KeyE' || lower === 'e') {
+          e.preventDefault();
+          commitFloatingSelection('Move Selection');
           props.onOpenExport();
         }
         return;
       }
 
-      const lower = e.key.toLowerCase();
-      if (SHORTCUT_TO_TOOL[lower]) {
+      if (e.altKey) return;
+
+      const mappedTool = CODE_TO_TOOL[code] ?? SHORTCUT_TO_TOOL[lower];
+      if (mappedTool) {
         e.preventDefault();
-        setActiveTool(SHORTCUT_TO_TOOL[lower]);
+        switchTool(mappedTool);
         return;
       }
 
-      if (e.key === '+' || e.key === '=') {
+      if (code === 'BracketLeft' || key === '[') {
+        e.preventDefault();
+        setBrushSize((prev) => Math.max(1, prev - (e.shiftKey ? 10 : 2)));
+      } else if (code === 'BracketRight' || key === ']') {
+        e.preventDefault();
+        setBrushSize((prev) => Math.min(128, prev + (e.shiftKey ? 10 : 2)));
+      } else if (key === '+' || key === '=' || code === 'Equal' || code === 'NumpadAdd') {
         e.preventDefault();
         setZoom((prev) => clampZoom(prev + 0.25));
-      } else if (e.key === '-') {
+      } else if (key === '-' || code === 'Minus' || code === 'NumpadSubtract') {
         e.preventDefault();
         setZoom((prev) => clampZoom(prev - 0.25));
-      } else if (e.key === '0') {
+      } else if (key === '0' || code === 'Digit0' || code === 'Numpad0') {
         e.preventDefault();
         setZoom(1);
         setPan({ x: 0, y: 0 });
@@ -695,16 +1221,23 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
+      if (e.code === 'Space' || e.key === ' ') {
         setSpacePressed(false);
       }
     };
 
+    const onBlur = () => {
+      setSpacePressed(false);
+      isPanning = false;
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     onCleanup(() => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     });
   });
 
@@ -758,17 +1291,19 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
             )}
           </Show>
 
-          <div class="photo-doc-tab" data-testid="photo-doc-tab">
-            <span class="photo-doc-tab-name">{photoDoc()?.name ?? 'Untitled'}</span>
-            <Show when={photoDoc()?.dirty}>
-              <span class="photo-doc-dirty" title="Unsaved changes">
-                *
+          <Show when={photoSettings().showDocTabs}>
+            <div class="photo-doc-tab" data-testid="photo-doc-tab">
+              <span class="photo-doc-tab-name">{photoDoc()?.name ?? 'Untitled'}</span>
+              <Show when={photoDoc()?.dirty}>
+                <span class="photo-doc-dirty" title="Unsaved changes">
+                  *
+                </span>
+              </Show>
+              <span class="photo-mono" style={{ color: 'var(--photo-muted)' }}>
+                {docWidth()}x{docHeight()}
               </span>
-            </Show>
-            <span class="photo-mono" style={{ color: 'var(--photo-muted)' }}>
-              {docWidth()}x{docHeight()}
-            </span>
-          </div>
+            </div>
+          </Show>
         </div>
 
         <div class="photo-titlebar-group">
@@ -778,7 +1313,7 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
             title="Undo (Ctrl+Z)"
             aria-label="Undo"
             disabled={!canUndo()}
-            onClick={() => undo()}
+            onClick={handleUndo}
           >
             <Undo2 size={13} />
           </button>
@@ -788,7 +1323,7 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
             title="Redo (Ctrl+Shift+Z)"
             aria-label="Redo"
             disabled={!canRedo()}
-            onClick={() => redo()}
+            onClick={handleRedo}
           >
             <Redo2 size={13} />
           </button>
@@ -796,6 +1331,17 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
           <span class="photo-divider-v" />
 
           <span class="photo-badge photo-mono">{Math.round(zoom() * 100)}%</span>
+
+          <button
+            type="button"
+            class="photo-btn photo-btn-icon"
+            data-testid="photo-settings-btn"
+            title="Settings (Ctrl+,)"
+            aria-label="Settings"
+            onClick={() => setPhotoSettingsOpen(true)}
+          >
+            <Settings size={13} />
+          </button>
 
           <button
             type="button"
@@ -815,6 +1361,7 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
         onFlipV={handleFlipV}
         onTrim={handleTrimBounds}
         onClearSelection={handleClearSelection}
+        onDeleteSelection={handleDeleteSelection}
       />
 
       <div class="photo-studio-body">
@@ -834,7 +1381,7 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
                     title={`${tool.label} (${tool.shortcut})`}
                     aria-label={`${tool.label} (${tool.shortcut})`}
                     aria-pressed={activeTool() === tool.id}
-                    onClick={() => setActiveTool(tool.id)}
+                    onClick={() => switchTool(tool.id)}
                   >
                     <Icon size={15} />
                   </button>
@@ -854,39 +1401,52 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
           </button>
         </nav>
 
-        <div class="photo-viewport-wrap">
-          <div class="photo-ruler-corner">px</div>
+        <div
+          class="photo-viewport-wrap"
+          style={
+            photoSettings().showRulers
+              ? undefined
+              : {
+                  'grid-template-columns': 'minmax(0, 1fr)',
+                  'grid-template-rows': 'minmax(0, 1fr)',
+                }
+          }
+        >
+          <Show when={photoSettings().showRulers}>
+            <div class="photo-ruler-corner">px</div>
 
-          <div class="photo-ruler-top" aria-hidden="true">
-            <For each={xTicks()}>
-              {(px) => (
-                <div
-                  class="photo-ruler-tick-x is-major"
-                  style={{ left: `${Math.round(px * zoom())}px` }}
-                >
-                  <span class="photo-ruler-label-x">{px}</span>
-                </div>
-              )}
-            </For>
-          </div>
+            <div class="photo-ruler-top" aria-hidden="true">
+              <For each={xTicks()}>
+                {(px) => (
+                  <div
+                    class="photo-ruler-tick-x is-major"
+                    style={{ left: `${Math.round(px * zoom())}px` }}
+                  >
+                    <span class="photo-ruler-label-x">{px}</span>
+                  </div>
+                )}
+              </For>
+            </div>
 
-          <div class="photo-ruler-left" aria-hidden="true">
-            <For each={yTicks()}>
-              {(px) => (
-                <div
-                  class="photo-ruler-tick-y is-major"
-                  style={{ top: `${Math.round(px * zoom())}px` }}
-                >
-                  <span class="photo-ruler-label-y">{px}</span>
-                </div>
-              )}
-            </For>
-          </div>
+            <div class="photo-ruler-left" aria-hidden="true">
+              <For each={yTicks()}>
+                {(px) => (
+                  <div
+                    class="photo-ruler-tick-y is-major"
+                    style={{ top: `${Math.round(px * zoom())}px` }}
+                  >
+                    <span class="photo-ruler-label-y">{px}</span>
+                  </div>
+                )}
+              </For>
+            </div>
+          </Show>
 
           <div
             ref={viewportRef}
             class="photo-viewport"
             data-testid="photo-viewport"
+            tabIndex={-1}
             onWheel={handleWheel}
             style={{
               cursor: spacePressed() ? 'grab' : getCursorForTool(activeTool()),
