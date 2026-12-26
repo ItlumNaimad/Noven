@@ -16,6 +16,7 @@ pub mod github_commands;
 pub mod context_commands;
 pub mod search_commands;
 pub mod gcal_commands;
+pub mod canvas_commands;
 
 use tauri::generate_handler;
 
@@ -142,5 +143,9 @@ pub fn get_handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         gcal_commands::gcal_complete_callback,
         gcal_commands::gcal_upsert_mapping,
         gcal_commands::gcal_delete_mapping,
+        canvas_commands::list_project_canvases,
+        canvas_commands::load_project_canvas,
+        canvas_commands::save_project_canvas,
+        canvas_commands::delete_project_canvas,
     ]
 }

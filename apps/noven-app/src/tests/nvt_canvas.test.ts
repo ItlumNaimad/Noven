@@ -1,0 +1,199 @@
+import { describe, it, expect } from 'vitest';
+import {
+  buildBezierEdgePath,
+  computeEdgeAnchor,
+  createCanvasNode,
+  createEmptyCanvas,
+  parseCanvas,
+  serializeCanvas,
+  slugifyCanvasName,
+  snapToGrid,
+  type NvtCanvasDocument,
+  type NvtCanvasNodeKind,
+} from '../utils/nvtCanvas';
+
+describe('nvtCanvas helpers', () => {
+  it('creates an empty v1 canvas with default viewport and name fallback', () => {
+    const doc = createEmptyCanvas('  Roadmap Q1  ');
+    expect(doc.version).toBe(1);
+    expect(doc.name).toBe('Roadmap Q1');
+    expect(doc.viewport).toEqual({ x: 0, y: 0, zoom: 1 });
+    expect(doc.nodes).toEqual([]);
+    expect(doc.edges).toEqual([]);
+    expect(Number.isNaN(Date.parse(doc.updatedAt))).toBe(false);
+
+    const fallback = createEmptyCanvas('   ');
+    expect(fallback.name).toBe('Untitled Canvas');
+  });
+
+  it('creates canvas nodes for all kinds with defaults and partial overrides', () => {
+    const kinds: NvtCanvasNodeKind[] = ['note', 'text', 'task', 'image', 'group'];
+    const ids = new Set<string>();
+
+    for (const kind of kinds) {
+      const node = createCanvasNode(kind, 100, 200);
+      expect(node.kind).toBe(kind);
+      expect(node.x).toBe(100);
+      expect(node.y).toBe(200);
+      expect(node.width).toBeGreaterThan(0);
+      expect(node.height).toBeGreaterThan(0);
+      expect(node.id.length).toBeGreaterThan(0);
+      expect(ids.has(node.id)).toBe(false);
+      ids.add(node.id);
+    }
+
+    const customized = createCanvasNode('task', 10, 20, {
+      id: 'task-node-1',
+      width: 300,
+      height: 150,
+      taskId: 't-42',
+      title: 'Ship Canvas',
+      meta: { priority: 'high' },
+    });
+    expect(customized.id).toBe('task-node-1');
+    expect(customized.width).toBe(300);
+    expect(customized.height).toBe(150);
+    expect(customized.taskId).toBe('t-42');
+    expect(customized.meta).toEqual({ priority: 'high' });
+  });
+
+  it('snaps coordinates to grid cleanly including negative values and zero normalization', () => {
+    expect(snapToGrid(0)).toBe(0);
+    expect(snapToGrid(-1)).toBe(0);
+    expect(Object.is(snapToGrid(-1), 0)).toBe(true);
+    expect(snapToGrid(23)).toBe(16);
+    expect(snapToGrid(24)).toBe(32);
+    expect(snapToGrid(-23)).toBe(-16);
+    expect(snapToGrid(-25)).toBe(-32);
+    expect(snapToGrid(37, 25)).toBe(25);
+    expect(snapToGrid(38, 25)).toBe(50);
+    expect(snapToGrid(17, 0)).toBe(17);
+    expect(snapToGrid(17, -10)).toBe(17);
+  });
+
+  it('computes edge anchors accurately for all four sides', () => {
+    const node = createCanvasNode('text', 100, 50, { id: 'n1', width: 200, height: 100 });
+    expect(computeEdgeAnchor(node, 'top')).toEqual({ x: 200, y: 50 });
+    expect(computeEdgeAnchor(node, 'right')).toEqual({ x: 300, y: 100 });
+    expect(computeEdgeAnchor(node, 'bottom')).toEqual({ x: 200, y: 150 });
+    expect(computeEdgeAnchor(node, 'left')).toEqual({ x: 100, y: 100 });
+  });
+
+  it('generates valid SVG cubic Bezier edge paths pointing along outward side normals', () => {
+    const path = buildBezierEdgePath({ x: 100, y: 100 }, 'right', { x: 300, y: 100 }, 'left');
+    expect(path).toMatch(/^M 100 100 C [\d.-]+ [\d.-]+, [\d.-]+ [\d.-]+, 300 100$/);
+
+    const match = path.match(/^M 100 100 C ([\d.-]+) ([\d.-]+), ([\d.-]+) ([\d.-]+), 300 100$/);
+    expect(match).not.toBeNull();
+    const [, cp1x, cp1y, cp2x, cp2y] = match!.map(Number);
+    expect(cp1x).toBeGreaterThan(100);
+    expect(cp1y).toBe(100);
+    expect(cp2x).toBeLessThan(300);
+    expect(cp2y).toBe(100);
+
+    const vertical = buildBezierEdgePath({ x: 50, y: 0 }, 'bottom', { x: 50, y: 50 }, 'top');
+    const vMatch = vertical.match(/^M 50 0 C ([\d.-]+) ([\d.-]+), ([\d.-]+) ([\d.-]+), 50 50$/);
+    expect(vMatch).not.toBeNull();
+    const [, vcp1x, vcp1y, vcp2x, vcp2y] = vMatch!.map(Number);
+    expect(vcp1x).toBe(50);
+    expect(vcp1y).toBeGreaterThanOrEqual(40);
+    expect(vcp2x).toBe(50);
+    expect(vcp2y).toBeLessThanOrEqual(10);
+  });
+
+  it('roundtrips serialization and parsing for a full canvas document', () => {
+    const doc: NvtCanvasDocument = {
+      ...createEmptyCanvas('System Design'),
+      viewport: { x: -120, y: 45, zoom: 1.25 },
+      nodes: [
+        createCanvasNode('note', 0, 0, {
+          id: 'n-note',
+          title: 'Overview',
+          noteId: 'note-1',
+          color: '#7c5cff',
+          zIndex: 1,
+        }),
+        createCanvasNode('image', 400, 120, {
+          id: 'n-img',
+          imagePath: 'assets/arch.png',
+          meta: { caption: 'Diagram' },
+        }),
+      ],
+      edges: [
+        {
+          id: 'e-1',
+          fromNode: 'n-note',
+          fromSide: 'right',
+          toNode: 'n-img',
+          toSide: 'left',
+          label: 'references',
+          color: '#22c55e',
+        },
+      ],
+    };
+
+    const json = serializeCanvas(doc);
+    const parsed = parseCanvas(json);
+    expect(parsed).toEqual(doc);
+  });
+
+  it('rejects malformed or invalid canvas JSON payloads', () => {
+    expect(() => parseCanvas('')).toThrow();
+    expect(() => parseCanvas('{bad json')).toThrow(/Invalid canvas JSON/);
+    expect(() => parseCanvas('[]')).toThrow(/object/);
+    expect(() => parseCanvas(JSON.stringify({ version: 2 }))).toThrow(/version/);
+    expect(() =>
+      parseCanvas(
+        JSON.stringify({
+          name: 'No Version',
+          viewport: { x: 0, y: 0, zoom: 1 },
+          nodes: [],
+          edges: [],
+          updatedAt: '2026-12-01T00:00:00Z',
+        }),
+      ),
+    ).toThrow(/version/);
+
+    const base = createEmptyCanvas('Valid');
+    expect(() =>
+      parseCanvas(JSON.stringify({ ...base, viewport: { x: 0, y: 0, zoom: 0 } })),
+    ).toThrow(/viewport/);
+    expect(() =>
+      parseCanvas(
+        JSON.stringify({
+          ...base,
+          nodes: [{ id: 'n1', kind: 'unknown', x: 0, y: 0, width: 10, height: 10 }],
+        }),
+      ),
+    ).toThrow(/kind/);
+    expect(() =>
+      parseCanvas(
+        JSON.stringify({
+          ...base,
+          nodes: [{ id: 'n1', kind: 'text', x: 0, y: 0, width: -5, height: 10 }],
+        }),
+      ),
+    ).toThrow(/width/);
+    expect(() =>
+      parseCanvas(
+        JSON.stringify({
+          ...base,
+          edges: [
+            { id: 'e1', fromNode: 'a', fromSide: 'diag', toNode: 'b', toSide: 'left' },
+          ],
+        }),
+      ),
+    ).toThrow(/fromSide/);
+  });
+
+  it('slugifies canvas names safely including Polish diacritics and traversal attempts', () => {
+    expect(slugifyCanvasName('Sprint Planning Q4!')).toBe('sprint-planning-q4');
+    expect(slugifyCanvasName('Architektura Modułów — Łódź')).toBe('architektura-modulow-lodz');
+    expect(slugifyCanvasName('../../etc/passwd')).toBe('etc-passwd');
+    expect(slugifyCanvasName('   ---   ')).toBe('untitled-canvas');
+    expect(slugifyCanvasName('')).toBe('untitled-canvas');
+    const longSlug = slugifyCanvasName('a '.repeat(80));
+    expect(longSlug.length).toBeLessThanOrEqual(64);
+    expect(longSlug.endsWith('-')).toBe(false);
+  });
+});
