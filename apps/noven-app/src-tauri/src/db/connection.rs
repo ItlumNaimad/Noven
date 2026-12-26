@@ -222,28 +222,67 @@ mod tests {
 
     #[test]
     fn test_real_database_read_and_integrity_check() {
-        let mut data_dir = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
-        data_dir.push("noven");
-        data_dir.push("data.db");
-        if data_dir.exists() {
-            let conn = rusqlite::Connection::open_with_flags(
-                &data_dir,
-                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-            ).expect("Should be able to open real database in read-only mode");
-
-            let integrity: String = conn
-                .query_row("PRAGMA integrity_check;", [], |r| r.get(0))
-                .expect("Integrity check query should execute");
-            assert_eq!(integrity, "ok", "Database integrity check must be ok");
-
-            let mut stmt = conn.prepare("PRAGMA foreign_key_check;").unwrap();
-            let foreign_keys_valid: Vec<String> = stmt
-                .query_map([], |r| r.get(0))
-                .unwrap()
-                .filter_map(|r| r.ok())
-                .collect();
-            assert!(foreign_keys_valid.is_empty(), "Foreign key violations detected!");
+        struct TempDirGuard(PathBuf);
+        impl Drop for TempDirGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
         }
+
+        let noven_dir = dirs::data_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("noven");
+        let real_db = noven_dir.join("data.db");
+        if !real_db.exists() {
+            return;
+        }
+
+        let unique_suffix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "noven-db-integrity-{}-{}",
+            std::process::id(),
+            unique_suffix
+        ));
+        std::fs::create_dir_all(&tmp_dir).expect("Should create temp dir for DB integrity check");
+        let _guard = TempDirGuard(tmp_dir.clone());
+
+        let tmp_db = tmp_dir.join("data.db");
+        if let Err(err) = std::fs::copy(&real_db, &tmp_db) {
+            eprintln!("Skipping real DB integrity check (could not copy data.db): {err}");
+            return;
+        }
+        for sidecar in ["data.db-wal", "data.db-shm"] {
+            let src = noven_dir.join(sidecar);
+            if src.exists() {
+                if let Err(err) = std::fs::copy(&src, tmp_dir.join(sidecar)) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("Skipping real DB integrity check (could not copy {sidecar}): {err}");
+                        return;
+                    }
+                }
+            }
+        }
+
+        // Open the temporary copy read-write so SQLite can validate FTS5 inverted indexes
+        // without touching the host database. Declared after `_guard` so it closes before cleanup.
+        let conn = rusqlite::Connection::open(&tmp_db)
+            .expect("Should be able to open temporary copy of real database");
+
+        let integrity: String = conn
+            .query_row("PRAGMA integrity_check;", [], |r| r.get(0))
+            .expect("Integrity check query should execute");
+        assert_eq!(integrity, "ok", "Database integrity check must be ok");
+
+        let mut stmt = conn.prepare("PRAGMA foreign_key_check;").unwrap();
+        let foreign_keys_valid: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect();
+        assert!(foreign_keys_valid.is_empty(), "Foreign key violations detected!");
     }
 
     #[test]
