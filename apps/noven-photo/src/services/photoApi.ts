@@ -105,7 +105,7 @@ export async function getPhotoStatus(): Promise<PhotoStatusResponse> {
   return {
     app_name: 'Noven Photo',
     identifier: 'app.noven.photo',
-    version: '0.1.0',
+    version: '0.2.0',
     source: 'browser_preview',
     core_ready: true,
   };

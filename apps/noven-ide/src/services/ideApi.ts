@@ -232,7 +232,7 @@ export const ideApi = {
     return invokeTauri<IdeStatusResponse>('get_ide_status', undefined, () => ({
       app_name: 'Noven IDE',
       identifier: 'app.noven.ide',
-      version: '0.3.2',
+      version: '0.4.0',
       source: 'noven_ide',
       active_locks_count: 0,
       nvt_core_ready: true,

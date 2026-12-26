@@ -4,6 +4,21 @@ Wszystkie istotne zmiany w projekcie **Noven** są dokumentowane tutaj według k
 
 ---
 
+## [0.9.11-beta.1] — 2026-12-26 (Sprint 7 Pre-Release — IDE Projects/Git/Settings/Lang Advisor & Photo Shortcuts/Selection/Themes)
+
+### Dodano
+- **Noven IDE `v0.4.0` — Zarządzanie projektami, detekcja Git, ustawienia i doradca językowy (`#76`, `#77`, `#78`, `#79`):**
+  - Dodano **`ProjectManagerModal.tsx`** z pełnym tworzeniem, otwieraniem i zarządzaniem projektami oraz integracją z `CatalystWelcome.tsx`, `TitleBar.tsx` i `FullWorkspaceShell.tsx`.
+  - Rozszerzono backend **`fs_git.rs`** i **`git_actions.rs`** o detekcję repozytoriów Git, ulepszono `GitPanel.tsx` oraz `TerminalPanel.tsx`.
+  - Wdrożono **`IdeSettingsModal.tsx`** z trwałą konfiguracją (`idePersistence.ts`, `ideStore.ts`).
+  - Dodano **`languageAdvisor.ts`** i **`LanguageSuggestionBanner.tsx`** wraz z testami (`ide_sprint7_store.test.ts`).
+- **Noven Photo `v0.2.0` — Skróty klawiszowe, usuwanie/przesuwanie zaznaczenia, motywy i ustawienia (`#80`, `#81`):**
+  - Rozszerzono **`canvasEngine.ts`** i **`StudioWorkspace.tsx`** o operacje usuwania i przesuwania zaznaczenia oraz pełną obsługę skrótów klawiszowych.
+  - Wdrożono **`PhotoSettingsModal.tsx`** i **`photoSettings.ts`** z obsługą motywów i ustawień studia (`photo.css`, `App.tsx`, `QuickStartView.tsx`, `ToolOptionsBar.tsx`) wraz z testami (`photo_shortcuts_settings.test.ts`, `canvas_engine.test.ts`).
+- **Podbicie wersji (`#82`):** Noven App `0.9.12`, Noven IDE `0.4.0`, Noven Photo `0.2.0`.
+
+---
+
 ## [0.9.10-beta.2] — 2026-12-26 (Hotfix — IDE CodeMirror 6 CSP, Light Theme Debugger/Terminal, App Sidebar & Iskra Widget Drag)
 
 ### Naprawiono
