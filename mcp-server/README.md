@@ -71,7 +71,7 @@ Opcjonalnie możesz nadpisać wykrywanie katalogu danych, portu/tokenu API lub k
 
 ---
 
-## Dostępne Narzędzia MCP (56 narzędzi)
+## Dostępne Narzędzia MCP (57 narzędzi)
 
 ### System, Schemat i Blokady Współbieżne (`AGENTS.md`)
 - `noven_get_status` — status bazy SQLite, liczba projektów/zadań/notatek/wydarzeń
@@ -92,6 +92,7 @@ Opcjonalnie możesz nadpisać wykrywanie katalogu danych, portu/tokenu API lub k
 ### Kokpit Dnia, Kalendarz i Plan Tygodniowy
 - `noven_get_cockpit` — dzienny raport fokusowy i zadania do wykonania
 - `noven_get_week_schedule` — plan tygodniowy z wydarzeniami wielodniowymi i przedziałami godzinowymi
+- `noven_get_time_blocking` — analiza obłożenia dnia projektu (wolne okna ≥30 min, konflikty, przeciążenie)
 - `noven_list_events`, `noven_get_event`, `noven_create_event`, `noven_update_event`, `noven_delete_event`
 - `noven_import_ics` — import wydarzeń z formatu iCalendar (`.ics`)
 

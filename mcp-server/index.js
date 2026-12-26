@@ -517,6 +517,15 @@ export async function handleToolCall(name, args = {}) {
         })}`
       );
 
+    case 'noven_get_time_blocking':
+      return await callNovenApi(
+        `/api/projects/${encodeURIComponent(args.project_id)}/time-blocking${buildQuery({
+          date: args.date,
+          work_start: args.work_start,
+          work_end: args.work_end,
+        })}`
+      );
+
     case 'noven_list_events':
       return await callNovenApi(
         `/api/calendar/events${buildQuery({
