@@ -1,44 +1,313 @@
-import type { Component } from 'solid-js';
+import { type Component, Show, createSignal, onMount } from 'solid-js';
+import '@noven/ui-tokens/tokens.css';
+import './styles/photo.css';
+import { ExportModal } from './components/ExportModal';
+import { QuickStartView } from './components/QuickStartView';
+import { StudioWorkspace } from './components/StudioWorkspace';
+import {
+  getLaunchContext,
+  listRecentFiles,
+  loadNvPhoto,
+  openImageFile,
+  pickOpenFile,
+} from './services/photoApi';
+import {
+  activeView,
+  exportModalOpen,
+  newDocument,
+  photoDoc,
+  setActiveView,
+  setExportModalOpen,
+  setPhotoDoc,
+} from './stores/photoStore';
+import type { PhotoDocument, PhotoLayer, RecentPhotoItem } from './types/photo';
+
+function fileNameFromPath(path: string): string {
+  const parts = path.split(/[/\\]/);
+  return parts[parts.length - 1] || 'Untitled';
+}
+
+function rgbaBase64ToDataUrl(rgbaBase64: string, width: number, height: number): string {
+  const binary = atob(rgbaBase64);
+  const bytes = new Uint8ClampedArray(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width));
+  canvas.height = Math.max(1, Math.round(height));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '';
+  const imageData = new ImageData(bytes, canvas.width, canvas.height);
+  ctx.putImageData(imageData, 0, 0);
+  return canvas.toDataURL('image/png');
+}
+
+function readBlobAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(new Error('Failed to read clipboard image blob.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function measureImage(dataUrl: string): Promise<{ width: number; height: number }> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () =>
+      resolve({
+        width: Math.max(1, img.naturalWidth || 512),
+        height: Math.max(1, img.naturalHeight || 512),
+      });
+    img.onerror = () => reject(new Error('Failed to decode pasted image.'));
+    img.src = dataUrl;
+  });
+}
 
 export const App: Component = () => {
+  const [recentFiles, setRecentFiles] = createSignal<RecentPhotoItem[]>([]);
+  const [linkedProject, setLinkedProject] = createSignal<string | undefined>(undefined);
+
+  const refreshRecentFiles = async () => {
+    try {
+      const items = await listRecentFiles();
+      if (Array.isArray(items)) {
+        setRecentFiles(items);
+      }
+    } catch {
+      // Safe fallback when backend command is unavailable (e.g. web preview)
+    }
+  };
+
+  const handleCreateCanvas = (
+    width: number,
+    height: number,
+    bg: 'transparent' | 'black' | 'white',
+    _grid: number,
+  ) => {
+    newDocument('Untitled', width, height, bg, linkedProject());
+    setActiveView('studio');
+  };
+
+  const handleOpenFile = async (path?: string) => {
+    try {
+      const targetPath = path ?? (await pickOpenFile());
+      if (!targetPath) return;
+
+      const lower = targetPath.toLowerCase();
+      if (lower.endsWith('.nvphoto')) {
+        const loaded = await loadNvPhoto(targetPath);
+        const manifest = loaded.manifest;
+        const layers: PhotoLayer[] = manifest.layers.map((meta) => {
+          const pngBase64 = loaded.layerPngs?.[meta.id];
+          return {
+            ...meta,
+            dataUrl: pngBase64 ? `data:image/png;base64,${pngBase64}` : undefined,
+          };
+        });
+
+        const doc: PhotoDocument = {
+          id: manifest.id,
+          name: manifest.name,
+          path: targetPath,
+          projectId: manifest.projectId ?? linkedProject(),
+          width: manifest.width,
+          height: manifest.height,
+          layers,
+          activeLayerId: layers[layers.length - 1]?.id ?? null,
+          dirty: false,
+          createdAt: manifest.createdAt,
+          updatedAt: manifest.updatedAt,
+        };
+        setPhotoDoc(doc);
+        setActiveView('studio');
+        return;
+      }
+
+      const img = await openImageFile(targetPath);
+      const now = new Date().toISOString();
+      const layerId = `layer-${crypto.randomUUID?.() ?? Date.now()}`;
+      const dataUrl =
+        img.dataUrl ||
+        (img.rgbaBase64 ? rgbaBase64ToDataUrl(img.rgbaBase64, img.width, img.height) : undefined);
+
+      const layer: PhotoLayer = {
+        id: layerId,
+        name: 'Background',
+        visible: true,
+        locked: false,
+        opacity: 1,
+        blendMode: 'normal',
+        x: 0,
+        y: 0,
+        width: img.width,
+        height: img.height,
+        dataUrl,
+      };
+
+      const doc: PhotoDocument = {
+        id: `doc-${crypto.randomUUID?.() ?? Date.now()}`,
+        name: fileNameFromPath(targetPath),
+        path: targetPath,
+        projectId: linkedProject(),
+        width: img.width,
+        height: img.height,
+        layers: [layer],
+        activeLayerId: layerId,
+        dirty: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      setPhotoDoc(doc);
+      setActiveView('studio');
+    } catch {
+      // Leave current view intact if file open is cancelled or fails
+    }
+  };
+
+  const handlePasteClipboard = async () => {
+    try {
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.clipboard ||
+        typeof navigator.clipboard.read !== 'function'
+      ) {
+        return;
+      }
+
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imageType = item.types.find((type) => type.startsWith('image/'));
+        if (!imageType) continue;
+
+        const blob = await item.getType(imageType);
+        const dataUrl = await readBlobAsDataUrl(blob);
+        const { width, height } = await measureImage(dataUrl);
+        const now = new Date().toISOString();
+        const layerId = `layer-${crypto.randomUUID?.() ?? Date.now()}`;
+
+        const doc: PhotoDocument = {
+          id: `doc-${crypto.randomUUID?.() ?? Date.now()}`,
+          name: 'Clipboard Image',
+          projectId: linkedProject(),
+          width,
+          height,
+          layers: [
+            {
+              id: layerId,
+              name: 'Pasted Layer',
+              visible: true,
+              locked: false,
+              opacity: 1,
+              blendMode: 'normal',
+              x: 0,
+              y: 0,
+              width,
+              height,
+              dataUrl,
+            },
+          ],
+          activeLayerId: layerId,
+          dirty: true,
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        setPhotoDoc(doc);
+        setActiveView('studio');
+        return;
+      }
+    } catch {
+      // Clipboard read denied or empty — stay cleanly on QuickStart
+    }
+  };
+
+  onMount(() => {
+    void (async () => {
+      try {
+        const [context] = await Promise.all([
+          getLaunchContext(),
+          refreshRecentFiles(),
+        ]);
+
+        if (context?.projectId) {
+          setLinkedProject(context.projectId);
+        }
+
+        if (context?.openPath) {
+          await handleOpenFile(context.openPath);
+          return;
+        }
+
+        if (context?.newWidth && context?.newHeight) {
+          newDocument(
+            'Untitled',
+            context.newWidth,
+            context.newHeight,
+            'transparent',
+            context.projectId,
+          );
+          setActiveView('studio');
+          return;
+        }
+      } catch {
+        await refreshRecentFiles();
+      }
+
+      setActiveView('quickstart');
+    })();
+  });
+
   return (
-    <main
+    <div
+      class="photo-app-shell"
       style={{
-        display: 'flex',
-        'flex-direction': 'column',
-        'align-items': 'center',
-        'justify-content': 'center',
         width: '100%',
         height: '100%',
-        'background-color': '#0b0b0e',
-        color: '#e4e4e7',
-        gap: '12px',
+        'background-color': 'var(--photo-bg, #0b0b0e)',
+        color: 'var(--photo-text, #e4e4e7)',
+        'font-family': 'var(--font-ui, "Inter", system-ui, sans-serif)',
+        overflow: 'hidden',
       }}
     >
-      <div
-        style={{
-          padding: '20px 28px',
-          'background-color': '#141418',
-          border: '1px solid #292933',
-          'border-radius': '6px',
-          'text-align': 'center',
-        }}
+      <Show
+        when={activeView() === 'studio'}
+        fallback={
+          <QuickStartView
+            onCreateCanvas={handleCreateCanvas}
+            onOpenFile={(path?: string) => void handleOpenFile(path)}
+            onPasteClipboard={() => void handlePasteClipboard()}
+            linkedProject={linkedProject()}
+            recentFiles={recentFiles()}
+          />
+        }
       >
-        <h1 style={{ margin: '0 0 6px 0', 'font-size': '18px', 'font-weight': '600' }}>
-          Noven Photo
-        </h1>
-        <p
-          style={{
-            margin: 0,
-            'font-size': '12px',
-            color: '#a1a1aa',
-            'font-family': '"JetBrains Mono", monospace',
-          }}
-        >
-          v0.1.0 · app.noven.photo · Wave 0 Scaffold
-        </p>
-      </div>
-    </main>
+        <StudioWorkspace
+          onOpenExport={() => setExportModalOpen(true)}
+          onBackToStart={() => setActiveView('quickstart')}
+        />
+      </Show>
+
+      <ExportModal
+        open={exportModalOpen()}
+        onClose={() => setExportModalOpen(false)}
+        document={photoDoc()}
+        onExportComplete={(savedPath) => {
+          const doc = photoDoc();
+          if (doc) {
+            setPhotoDoc({
+              ...doc,
+              path: savedPath,
+              dirty: false,
+              updatedAt: new Date().toISOString(),
+            });
+          }
+          void refreshRecentFiles();
+        }}
+      />
+    </div>
   );
 };
 
