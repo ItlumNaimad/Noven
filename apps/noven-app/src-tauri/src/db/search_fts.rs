@@ -56,6 +56,70 @@ pub fn init_fts5_schema(conn: &Connection) -> Result<bool, rusqlite::Error> {
     }
 }
 
+/// Idempotently creates `AFTER INSERT`, `AFTER UPDATE`, and `AFTER DELETE`
+/// triggers keeping `notes_fts` and `tasks_fts` automatically synchronized with
+/// the authoritative `notes` and `tasks` tables.
+///
+/// Returns `Ok(true)` when triggers are installed, or `Ok(false)` if the FTS5
+/// virtual tables do not exist or FTS5 is unavailable in this SQLite build.
+pub fn ensure_fts5_triggers(conn: &Connection) -> Result<bool, rusqlite::Error> {
+    if !fts_tables_exist(conn) {
+        return Ok(false);
+    }
+
+    let sql = "
+        CREATE TRIGGER IF NOT EXISTS notes_fts_ai
+        AFTER INSERT ON notes
+        BEGIN
+            DELETE FROM notes_fts WHERE note_id = NEW.id;
+            INSERT INTO notes_fts (note_id, project_id, title, content)
+            VALUES (NEW.id, NEW.project_id, COALESCE(NEW.title, ''), COALESCE(NEW.content, ''));
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS notes_fts_au
+        AFTER UPDATE OF id, project_id, title, content ON notes
+        BEGIN
+            DELETE FROM notes_fts WHERE note_id = OLD.id;
+            INSERT INTO notes_fts (note_id, project_id, title, content)
+            VALUES (NEW.id, NEW.project_id, COALESCE(NEW.title, ''), COALESCE(NEW.content, ''));
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS notes_fts_ad
+        AFTER DELETE ON notes
+        BEGIN
+            DELETE FROM notes_fts WHERE note_id = OLD.id;
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS tasks_fts_ai
+        AFTER INSERT ON tasks
+        BEGIN
+            DELETE FROM tasks_fts WHERE task_id = NEW.id;
+            INSERT INTO tasks_fts (task_id, project_id, short_id, title, description)
+            VALUES (NEW.id, NEW.project_id, COALESCE(NEW.short_id, ''), COALESCE(NEW.title, ''), COALESCE(NEW.description, ''));
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS tasks_fts_au
+        AFTER UPDATE OF id, project_id, short_id, title, description ON tasks
+        BEGIN
+            DELETE FROM tasks_fts WHERE task_id = OLD.id;
+            INSERT INTO tasks_fts (task_id, project_id, short_id, title, description)
+            VALUES (NEW.id, NEW.project_id, COALESCE(NEW.short_id, ''), COALESCE(NEW.title, ''), COALESCE(NEW.description, ''));
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS tasks_fts_ad
+        AFTER DELETE ON tasks
+        BEGIN
+            DELETE FROM tasks_fts WHERE task_id = OLD.id;
+        END;
+    ";
+
+    match conn.execute_batch(sql) {
+        Ok(()) => Ok(true),
+        Err(e) if is_fts5_unavailable_error(&e) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Atomically rebuilds both FTS5 indexes from the authoritative `notes` and `tasks` tables.
 pub fn rebuild_fts5_index(conn: &Connection) -> Result<(), rusqlite::Error> {
     let sql = "
@@ -647,5 +711,110 @@ mod tests {
 
         assert!(search_fts_bm25(&conn, Some("p1"), "   ", 5).unwrap().is_empty());
         assert!(search_fts_bm25(&conn, Some("p1"), "Fallback", 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_ensure_fts5_triggers_returns_false_without_fts_tables() {
+        let conn = Connection::open_in_memory().unwrap();
+        setup_base_schema(&conn);
+        assert!(!ensure_fts5_triggers(&conn).unwrap());
+    }
+
+    #[test]
+    fn test_fts5_triggers_keep_index_synced_without_rebuild() {
+        let conn = Connection::open_in_memory().unwrap();
+        setup_base_schema(&conn);
+        assert!(init_fts5_schema(&conn).unwrap());
+        // Idempotent installation
+        assert!(ensure_fts5_triggers(&conn).unwrap());
+        assert!(ensure_fts5_triggers(&conn).unwrap());
+
+        // INSERT on notes and tasks without calling rebuild_fts5_index
+        conn.execute(
+            "INSERT INTO notes (id, project_id, title, content)
+             VALUES ('n1', 'p1', 'Trigger Note', 'Initial livebody token')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO tasks (id, project_id, short_id, title, description)
+             VALUES ('t1', 'p1', 'ab12', 'Trigger Task', 'Initial taskbody token')",
+            [],
+        )
+        .unwrap();
+
+        let note_hits = search_fts_bm25(&conn, Some("p1"), "livebody", 10).unwrap();
+        assert_eq!(note_hits.len(), 1);
+        assert_eq!(note_hits[0].entity_type, "note");
+        assert_eq!(note_hits[0].id, "n1");
+
+        let task_hits = search_fts_bm25(&conn, Some("p1"), "ab12", 10).unwrap();
+        assert_eq!(task_hits.len(), 1);
+        assert_eq!(task_hits[0].entity_type, "task");
+        assert_eq!(task_hits[0].id, "t1");
+
+        // UPDATE replaces index entries cleanly without duplicates
+        conn.execute(
+            "UPDATE notes SET title = 'Updated Note', content = 'Refreshed notebody' WHERE id = 'n1'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE tasks SET short_id = 'cd34', title = 'Updated Task', description = 'Refreshed taskbody' WHERE id = 't1'",
+            [],
+        )
+        .unwrap();
+
+        assert!(search_fts_bm25(&conn, Some("p1"), "livebody", 10).unwrap().is_empty());
+        assert!(search_fts_bm25(&conn, Some("p1"), "ab12", 10).unwrap().is_empty());
+        assert_eq!(
+            search_fts_bm25(&conn, Some("p1"), "notebody", 10).unwrap().len(),
+            1
+        );
+        assert_eq!(
+            search_fts_bm25(&conn, Some("p1"), "cd34", 10).unwrap().len(),
+            1
+        );
+
+        // UPSERT (ON CONFLICT DO UPDATE) keeps index synced without duplicates
+        conn.execute(
+            "INSERT INTO tasks (id, project_id, short_id, title, description)
+             VALUES ('t1', 'p1', 'ef56', 'Upserted Task', 'Upserted taskbody')
+             ON CONFLICT(id) DO UPDATE SET
+                 short_id = excluded.short_id,
+                 title = excluded.title,
+                 description = excluded.description",
+            [],
+        )
+        .unwrap();
+        assert!(search_fts_bm25(&conn, Some("p1"), "cd34", 10).unwrap().is_empty());
+        assert_eq!(
+            search_fts_bm25(&conn, Some("p1"), "ef56", 10).unwrap().len(),
+            1
+        );
+
+        let notes_fts_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM notes_fts", [], |r| r.get(0))
+            .unwrap();
+        let tasks_fts_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tasks_fts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(notes_fts_count, 1);
+        assert_eq!(tasks_fts_count, 1);
+
+        // DELETE removes entries from FTS5 index
+        conn.execute("DELETE FROM notes WHERE id = 'n1'", []).unwrap();
+        conn.execute("DELETE FROM tasks WHERE id = 't1'", []).unwrap();
+
+        assert!(search_fts_bm25(&conn, Some("p1"), "notebody", 10).unwrap().is_empty());
+        assert!(search_fts_bm25(&conn, Some("p1"), "ef56", 10).unwrap().is_empty());
+        let notes_fts_after: i64 = conn
+            .query_row("SELECT COUNT(*) FROM notes_fts", [], |r| r.get(0))
+            .unwrap();
+        let tasks_fts_after: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tasks_fts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(notes_fts_after, 0);
+        assert_eq!(tasks_fts_after, 0);
     }
 }

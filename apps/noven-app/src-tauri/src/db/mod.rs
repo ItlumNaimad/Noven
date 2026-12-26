@@ -13,3 +13,4 @@ pub mod team;
 pub mod calendar;
 pub mod novus;
 pub mod search_fts;
+pub mod gcal_sync;

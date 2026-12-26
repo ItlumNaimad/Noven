@@ -36,6 +36,7 @@ import { isPomodoroRunning, startPomodoro, pausePomodoro } from '../../stores/ti
 import type { Task, Note, Project } from '../../types/kanban';
 import {
   mergeRankedSearchResults,
+  type FtsSearchHit,
   type SearchRankBadge,
   type SearchableNote,
   type SearchableTask,
@@ -179,6 +180,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
   const [selectedIndex, setSelectedIndex] = createSignal(0);
   const [tasks, setTasks] = createSignal<GlobalTaskEntry[]>([]);
   const [notes, setNotes] = createSignal<GlobalNoteEntry[]>([]);
+  const [ftsHits, setFtsHits] = createSignal<FtsSearchHit[] | null>(null);
   let inputRef: HTMLInputElement | undefined;
   let listBodyRef: HTMLDivElement | undefined;
 
@@ -197,6 +199,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
     let cancelled = false;
     setQuery('');
     setSelectedIndex(0);
+    setFtsHits(null);
     const focusTimer = window.setTimeout(() => inputRef?.focus(), 50);
 
     onCleanup(() => {
@@ -265,6 +268,39 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
       }
       setNotes(allNotes);
     })();
+  });
+
+  createEffect(() => {
+    const isOpen = props.isOpen;
+    const rawQuery = query().trim();
+    if (!isOpen || !rawQuery) {
+      setFtsHits(null);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void invoke<FtsSearchHit[]>('search_fts_bm25', {
+        query: rawQuery,
+        projectId: null,
+        limit: 25,
+      })
+        .then((hits) => {
+          if (!cancelled) {
+            setFtsHits(Array.isArray(hits) ? hits : null);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setFtsHits(null);
+          }
+        });
+    }, 120);
+
+    onCleanup(() => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    });
   });
 
   const handleToggleLore = () => {
@@ -738,7 +774,12 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
       content: entry.note.content,
     }));
 
-    const ranked = mergeRankedSearchResults(rawQuery, null, searchableTasks, searchableNotes);
+    const ranked = mergeRankedSearchResults(
+      rawQuery,
+      ftsHits(),
+      searchableTasks,
+      searchableNotes
+    );
     const matchedEntities: CommandItem[] = [];
     for (const hit of ranked) {
       const base =

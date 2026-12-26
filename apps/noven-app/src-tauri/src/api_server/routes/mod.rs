@@ -9,6 +9,7 @@ pub mod graph;
 pub mod calendar;
 pub mod search;
 pub mod themes;
+pub mod time_blocking;
 
 use axum::{
     extract::State,
@@ -110,6 +111,8 @@ pub fn create_router(state: AppState) -> Router {
         .merge(search::router())
         // Shared .nvtheme Themes
         .merge(themes::router())
+        // Time-Blocking Analysis
+        .merge(time_blocking::router())
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), idempotency_guard))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), require_auth));
 

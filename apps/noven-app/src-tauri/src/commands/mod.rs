@@ -14,6 +14,8 @@ pub mod pdf_commands;
 pub mod calendar_commands;
 pub mod github_commands;
 pub mod context_commands;
+pub mod search_commands;
+pub mod gcal_commands;
 
 use tauri::generate_handler;
 
@@ -133,5 +135,12 @@ pub fn get_handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         github_commands::resolve_github_conflict,
         context_commands::set_active_ui_context,
         context_commands::get_active_ui_context,
+        search_commands::search_fts_bm25,
+        gcal_commands::gcal_get_status,
+        gcal_commands::gcal_save_config,
+        gcal_commands::gcal_build_auth_session,
+        gcal_commands::gcal_complete_callback,
+        gcal_commands::gcal_upsert_mapping,
+        gcal_commands::gcal_delete_mapping,
     ]
 }

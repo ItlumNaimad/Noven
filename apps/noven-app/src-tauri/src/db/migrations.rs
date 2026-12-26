@@ -565,7 +565,10 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
 
     if matches!(super::search_fts::init_fts5_schema(conn), Ok(true)) {
         let _ = super::search_fts::rebuild_fts5_index(conn);
+        let _ = super::search_fts::ensure_fts5_triggers(conn);
     }
+
+    super::gcal_sync::init_gcal_sync_schema(conn)?;
 
     Ok(())
 }

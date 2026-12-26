@@ -396,6 +396,20 @@ export const TOOLS = [
     },
   },
   {
+    name: 'noven_get_time_blocking',
+    description: 'Analizuje obłożenie dnia dla projektu (zajęte godziny, wolne okna ≥30 min, konflikty czasowe i status przeciążenia) na podstawie wydarzeń kalendarza oraz zadań.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'ID projektu' },
+        date: { type: 'string', description: 'Data do analizy w formacie RRRR-MM-DD (domyślnie dziś)' },
+        work_start: { type: 'number', description: 'Początek dnia pracy w minutach od północy (domyślnie 540 = 09:00)' },
+        work_end: { type: 'number', description: 'Koniec dnia pracy w minutach od północy (domyślnie 1020 = 17:00)' },
+      },
+      required: ['project_id'],
+    },
+  },
+  {
     name: 'noven_list_events',
     description: 'Zwraca listę wydarzeń z kalendarza (z obsługą nakładania się wydarzeń wielodniowych i przedziałów godzinowych).',
     inputSchema: {

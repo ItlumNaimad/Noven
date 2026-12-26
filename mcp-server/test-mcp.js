@@ -156,6 +156,23 @@ const mockServer = http.createServer((req, res) => {
       }));
       return;
     }
+    if (req.method === 'GET' && req.url.startsWith('/api/projects/p-1/time-blocking')) {
+      res.end(JSON.stringify({
+        project_id: 'p-1',
+        date: '2026-12-26',
+        work_start_min: 540,
+        work_end_min: 1020,
+        summary: {
+          total_busy_hours: 1.5,
+          total_free_hours: 6.5,
+          estimated_task_hours: 2,
+          overloaded: false,
+          conflicts: [],
+          free_windows: [],
+        },
+      }));
+      return;
+    }
     res.statusCode = 404;
     res.end(JSON.stringify({ error: 'Not found' }));
   });
@@ -230,7 +247,18 @@ try {
   assert.equal(activeCtx.project_id, 'p-1');
   assert.equal(activeCtx.active_view, 'notes');
   assert.equal(activeCtx.active_note_id, 'n-1');
-  console.log('  ✅ [PASS] Bezpośredni test noven_get_project_context, noven_batch_tasks, noven_manage_task_relations, noven_get_note_outline i noven_get_active_context');
+
+  const tb = await handleToolCall('noven_get_time_blocking', {
+    project_id: 'p-1',
+    date: '2026-12-26',
+    work_start: 540,
+    work_end: 1020,
+  });
+  assert.equal(tb.project_id, 'p-1');
+  assert.equal(tb.date, '2026-12-26');
+  assert.equal(tb.summary?.total_busy_hours, 1.5);
+  assert.equal(tb.summary?.overloaded, false);
+  console.log('  ✅ [PASS] Bezpośredni test noven_get_project_context, noven_batch_tasks, noven_manage_task_relations, noven_get_note_outline, noven_get_active_context i noven_get_time_blocking');
 } catch (err) {
   console.error('  ❌ [FAIL] Bezpośredni test noven_get_project_context / noven_batch_tasks:', err);
   mockServer.close();
@@ -291,8 +319,8 @@ const tests = [
     },
     verify: (res) => {
       const tools = res.result?.tools;
-      if (Array.isArray(tools) && tools.length === 56) {
-        console.log(`  ✅ [PASS] Załadowano ${tools.length} narzędzi MCP (oczekiwane 56)`);
+      if (Array.isArray(tools) && tools.length === 57) {
+        console.log(`  ✅ [PASS] Załadowano ${tools.length} narzędzi MCP (oczekiwane 57)`);
         const sampleTools = [
           'noven_get_status',
           'noven_get_active_context',
@@ -306,6 +334,7 @@ const tests = [
           'noven_list_sprints',
           'noven_get_cockpit',
           'noven_get_week_schedule',
+          'noven_get_time_blocking',
           'noven_create_event',
           'noven_get_event',
           'noven_update_event',
@@ -325,6 +354,7 @@ const tests = [
         const contextSchema = tools.find((t) => t.name === 'noven_get_project_context')?.inputSchema?.properties;
         const batchSchema = tools.find((t) => t.name === 'noven_batch_tasks')?.inputSchema?.properties;
         const outlineSchema = tools.find((t) => t.name === 'noven_get_note_outline')?.inputSchema;
+        const timeBlockingSchema = tools.find((t) => t.name === 'noven_get_time_blocking')?.inputSchema;
         const hasNewSchemas =
           Boolean(listNotesSchema?.include_content) &&
           Boolean(listTasksSchema?.priority) &&
@@ -338,7 +368,12 @@ const tests = [
           Boolean(outlineSchema?.properties?.project_id) &&
           Boolean(outlineSchema?.properties?.note_id) &&
           outlineSchema?.required?.includes('project_id') &&
-          outlineSchema?.required?.includes('note_id');
+          outlineSchema?.required?.includes('note_id') &&
+          Boolean(timeBlockingSchema?.properties?.project_id) &&
+          Boolean(timeBlockingSchema?.properties?.date) &&
+          Boolean(timeBlockingSchema?.properties?.work_start) &&
+          Boolean(timeBlockingSchema?.properties?.work_end) &&
+          timeBlockingSchema?.required?.includes('project_id');
         if (allPresent && hasNewSchemas) {
           console.log('  ✅ [PASS] Wszystkie kluczowe narzędzia (zadania, planowanie, sprinty, kalendarz, kokpit, notatki, wyszukiwanie, vault, git) są obecne w schemacie');
           return true;
