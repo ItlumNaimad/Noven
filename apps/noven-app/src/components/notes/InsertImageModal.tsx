@@ -186,6 +186,21 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
     return `\nimage{${parts.join(', ')}}\n`;
   };
 
+  const handleEditInPhoto = async () => {
+    const raw = imageUrl().trim();
+    const isLocalPath = raw.length > 0 && !/^(https?:|data:|blob:|asset:|tauri:)/i.test(raw);
+    try {
+      await invoke<string>('launch_noven_photo', {
+        filePath: isLocalPath ? raw : null,
+        projectId: props.projectId ?? null,
+        newSize: null,
+      });
+      toastStore.info('Uruchamianie Noven Photo...');
+    } catch (err) {
+      toastStore.error(`Nie udało się uruchomić Noven Photo: ${err}`);
+    }
+  };
+
   const handleInsert = () => {
     props.onInsert(generateSnippet());
     props.onClose();
@@ -569,6 +584,16 @@ export const InsertImageModal: Component<InsertImageModalProps> = (props) => {
 
           {/* Stopka modala */}
           <div class="modal-footer">
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              style={{ 'margin-right': 'auto' }}
+              onClick={() => void handleEditInPhoto()}
+              title="Uruchom edytor graficzny Noven Photo"
+            >
+              <ImageIcon size={13} />
+              <span>Edytuj w Noven Photo</span>
+            </button>
             <button type="button" class="btn btn-secondary" onClick={props.onClose}>
               Anuluj
             </button>

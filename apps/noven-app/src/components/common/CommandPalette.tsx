@@ -27,6 +27,7 @@ import {
   LayoutGrid,
   Sparkles,
   FilePlus,
+  Image as ImageIcon,
 } from 'lucide-solid';
 import { getShortcutKey } from '../../stores/shortcutStore';
 import { themeManager } from '../../services/themeManager';
@@ -70,7 +71,8 @@ export type CommandIconKind =
   | 'users'
   | 'grid'
   | 'sparkles'
-  | 'note-plus';
+  | 'note-plus'
+  | 'image';
 
 export interface CommandItem {
   id: string;
@@ -172,6 +174,8 @@ const renderCommandIcon = (kind: CommandIconKind) => {
       return <Sparkles size={15} />;
     case 'note-plus':
       return <FilePlus size={15} />;
+    case 'image':
+      return <ImageIcon size={15} />;
   }
 };
 
@@ -345,6 +349,19 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
     toastStore.info(
       `Tryb Bento: ${next === 'grid' ? 'Ustrukturyzowana Siatka' : 'Swobodna Canva'}`
     );
+  };
+
+  const handleOpenNovenPhoto = async () => {
+    try {
+      await invoke<string>('launch_noven_photo', {
+        filePath: null,
+        projectId: props.activeProjectId,
+        newSize: null,
+      });
+      toastStore.info('Uruchamianie Noven Photo...');
+    } catch (e) {
+      toastStore.error(`Nie udało się uruchomić Noven Photo: ${e}`);
+    }
   };
 
   const allItems = createMemo<CommandItem[]>(() => {
@@ -602,6 +619,17 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
         action: () => {
           props.onClose();
           props.onOpenNewProject();
+        },
+      },
+      {
+        id: 'cmd-open-noven-photo',
+        category: 'KOMENDY',
+        title: 'Otwórz Noven Photo',
+        subtitle: 'Uruchom edytor graficzny Noven Photo dla bieżącego projektu',
+        icon: 'image',
+        action: () => {
+          props.onClose();
+          void handleOpenNovenPhoto();
         },
       },
       {

@@ -17,12 +17,14 @@ import {
   ImagePlus,
   PanelLeftClose,
   PanelLeftOpen,
+  Workflow,
   X,
 } from 'lucide-solid';
 import { NoteSplitView } from './NoteSplitView';
+import { NvtCanvasView } from './NvtCanvasView';
 import { NovenLiteModal } from '../novenlite/NovenLiteModal';
 import { toastStore } from '../../services/toastStore';
-import type { Note } from '../../types/kanban';
+import type { Note, Task } from '../../types/kanban';
 export type { Note } from '../../types/kanban';
 import '../../styles/foldertree.css';
 
@@ -36,7 +38,9 @@ const STORAGE_SIDEBAR_COLLAPSED_KEY = 'noven_notes_sidebar_collapsed';
 
 export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
   const [activeNoteId, setActiveNoteId] = createSignal<string | null>(props.selectedNoteId || null);
+  const [viewMode, setViewMode] = createSignal<'editor' | 'canvas'>('editor');
   const [noteList, setNoteList] = createSignal<Note[]>([]);
+  const [taskList, setTaskList] = createSignal<Task[]>([]);
   const [customFolders, setCustomFolders] = createSignal<string[]>([]);
   const [isLoading, setIsLoading] = createSignal(true);
   const [searchQuery, setSearchQuery] = createSignal('');
@@ -116,9 +120,23 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
     }
   };
 
+  const loadTasks = async () => {
+    if (!props.projectId) {
+      setTaskList([]);
+      return;
+    }
+    try {
+      const data = await invoke<Task[]>('list_tasks', { projectId: props.projectId });
+      setTaskList(Array.isArray(data) ? data : []);
+    } catch {
+      setTaskList([]);
+    }
+  };
+
   createEffect(() => {
     if (props.projectId) {
       loadNotes(false);
+      void loadTasks();
     }
   });
 
@@ -426,6 +444,28 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
   };
 
   const activeNote = createMemo(() => noteList().find((n) => n.id === activeNoteId()));
+
+  const canvasNotes = createMemo(() =>
+    noteList().map((n) => ({
+      id: n.id,
+      title: n.title,
+      content: n.content,
+      folder: n.folder ?? undefined,
+    }))
+  );
+
+  const handleOpenPhoto = async (path?: string) => {
+    try {
+      await invoke<string>('launch_noven_photo', {
+        filePath: path?.trim() || null,
+        projectId: props.projectId || null,
+        newSize: null,
+      });
+      toastStore.info('Uruchamianie Noven Photo...');
+    } catch (err) {
+      toastStore.error(`Nie udało się uruchomić Noven Photo: ${err}`);
+    }
+  };
 
   return (
     <div class="notes-dashboard-root">
@@ -809,33 +849,94 @@ export const NotesDashboard: Component<NotesDashboardProps> = (props) => {
         </Show>
       </aside>
 
-      {/* ================= PRAWA KOLUMNA: EDYTOR NOTATKI ================= */}
+      {/* ================= PRAWA KOLUMNA: EDYTOR NOTATKI / CANVAS ================= */}
       <main class="notes-main-pane">
-        <Show
-          when={activeNoteId()}
-          fallback={
-            <div class="notes-empty-state">
-              <FileText size={40} style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
-              <div>Wybierz notatkę z drzewa po lewej stronie lub utwórz nową</div>
+        <Show when={!isZenActive()}>
+          <div class="notes-mode-bar">
+            <div class="notes-mode-bar-left">
               <Show when={isSidebarCollapsed()}>
-                <button type="button" class="btn btn-secondary btn-sm" onClick={toggleSidebar}>
-                  <PanelLeftOpen size={14} />
-                  <span>Pokaż drzewo notatek (Ctrl+\)</span>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  style={{ height: '26px', padding: '0 8px', 'font-size': '11.5px' }}
+                  onClick={toggleSidebar}
+                  title="Pokaż drzewo notatek (Ctrl+\)"
+                >
+                  <PanelLeftOpen size={13} />
                 </button>
               </Show>
+              <div class="notes-mode-segmented" role="tablist" aria-label="Tryb widoku notatek">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode() === 'editor'}
+                  class="notes-mode-btn"
+                  classList={{ active: viewMode() === 'editor' }}
+                  onClick={() => setViewMode('editor')}
+                >
+                  <FileText size={13} />
+                  <span>Edytor</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode() === 'canvas'}
+                  class="notes-mode-btn"
+                  classList={{ active: viewMode() === 'canvas' }}
+                  onClick={() => setViewMode('canvas')}
+                >
+                  <Workflow size={13} />
+                  <span>Canvas</span>
+                </button>
+              </div>
             </div>
-          }
-        >
-          <NoteSplitView
-            noteId={activeNoteId()!}
-            projectId={props.projectId}
-            onSave={() => loadNotes(true)}
-            onNavigateNote={handleNavigateNote}
-            isSidebarCollapsed={isSidebarCollapsed()}
-            onToggleSidebar={toggleSidebar}
-            onZenChange={setIsZenActive}
-          />
+          </div>
         </Show>
+
+        <div class="notes-mode-content">
+          <Show
+            when={viewMode() === 'editor'}
+            fallback={
+              <NvtCanvasView
+                projectId={props.projectId}
+                notes={canvasNotes()}
+                tasks={taskList()}
+                onOpenNote={(noteId) => {
+                  setViewMode('editor');
+                  setActiveNoteId(noteId);
+                  props.onSelectNote?.(noteId);
+                }}
+                onOpenPhoto={handleOpenPhoto}
+              />
+            }
+          >
+            <Show
+              when={activeNoteId()}
+              fallback={
+                <div class="notes-empty-state">
+                  <FileText size={40} style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
+                  <div>Wybierz notatkę z drzewa po lewej stronie lub utwórz nową</div>
+                  <Show when={isSidebarCollapsed()}>
+                    <button type="button" class="btn btn-secondary btn-sm" onClick={toggleSidebar}>
+                      <PanelLeftOpen size={14} />
+                      <span>Pokaż drzewo notatek (Ctrl+\)</span>
+                    </button>
+                  </Show>
+                </div>
+              }
+            >
+              <NoteSplitView
+                noteId={activeNoteId()!}
+                projectId={props.projectId}
+                onSave={() => loadNotes(true)}
+                onNavigateNote={handleNavigateNote}
+                isSidebarCollapsed={isSidebarCollapsed()}
+                onToggleSidebar={toggleSidebar}
+                onZenChange={setIsZenActive}
+              />
+            </Show>
+          </Show>
+        </div>
       </main>
 
       {/* Noven Lite Modal */}
