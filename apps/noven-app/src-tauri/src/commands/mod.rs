@@ -17,6 +17,7 @@ pub mod context_commands;
 pub mod search_commands;
 pub mod gcal_commands;
 pub mod canvas_commands;
+pub mod photo_launcher;
 
 use tauri::generate_handler;
 
@@ -147,5 +148,6 @@ pub fn get_handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         canvas_commands::load_project_canvas,
         canvas_commands::save_project_canvas,
         canvas_commands::delete_project_canvas,
+        photo_launcher::launch_noven_photo,
     ]
 }
