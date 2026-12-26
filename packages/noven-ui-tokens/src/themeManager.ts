@@ -110,7 +110,8 @@ export function applyNvThemeTokens(
       }
     }
 
-    targetRoot.style.colorScheme = baseTheme.type;
+    targetRoot.style.colorScheme = baseTheme.type === 'light' ? 'light' : 'dark';
+    targetRoot.dataset.themeType = baseTheme.type;
     targetRoot.setAttribute('data-theme', targetVariant);
     targetRoot.setAttribute('data-nvtheme', validTheme.id);
   }
@@ -184,7 +185,8 @@ export const themeManager = {
       root.style.setProperty('--sidebar-icon-active', color);
       root.style.setProperty('--chart-primary', color);
 
-      root.style.colorScheme = theme.type;
+      root.style.colorScheme = theme.type === 'light' ? 'light' : 'dark';
+      root.dataset.themeType = theme.type;
       root.setAttribute('data-theme', theme.id);
     }
 

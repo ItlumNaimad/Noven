@@ -15,7 +15,7 @@ import ScrollText from 'lucide-solid/icons/scroll-text';
 import TerminalIcon from 'lucide-solid/icons/square-terminal';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
-import { themeManager } from '@noven/ui-tokens';
+import { THEMES, themeManager } from '@noven/ui-tokens';
 import { ideApi, isTauriRuntime } from '../services/ideApi';
 import { editorStore } from '../stores/editorStore';
 import { ideStore } from '../stores/ideStore';
@@ -45,7 +45,25 @@ export const TerminalPanel: Component = () => {
   );
 
   const buildXtermTheme = () => {
+    const activeThemeId = ideStore.activeTheme();
+    const isLight = THEMES[activeThemeId]?.type === 'light' || activeThemeId === 'light';
     const ansi = themeManager.getActiveTerminalAnsi();
+    if (isLight) {
+      return {
+        background: '#f8fafc',
+        foreground: '#0f172a',
+        cursor: '#6366f1',
+        selectionBackground: 'rgba(99, 102, 241, 0.22)',
+        black: ansi?.black ?? '#0f172a',
+        red: ansi?.red ?? '#b91c1c',
+        green: ansi?.green ?? '#15803d',
+        yellow: ansi?.yellow ?? '#b45309',
+        blue: ansi?.blue ?? '#4338ca',
+        magenta: ansi?.magenta ?? '#7e22ce',
+        cyan: ansi?.cyan ?? '#0e7490',
+        white: ansi?.white ?? '#334155',
+      };
+    }
     return {
       background: '#0d0d12',
       foreground: '#e4e1e6',
