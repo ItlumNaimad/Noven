@@ -11,17 +11,20 @@
   "scripts": {
     "dev": "npm --workspace=@noven/app run dev",
     "dev:ide": "npm --workspace=@noven/ide run dev",
-    "typecheck": "npm --workspace=@noven/ui-tokens run typecheck && npm --workspace=@noven/editor run typecheck && npm --workspace=@noven/app run typecheck && npm --workspace=@noven/ide run typecheck",
-    "test": "npm --workspace=@noven/ui-tokens run test && npm --workspace=@noven/editor run test && npm --workspace=@noven/app run test && npm --workspace=@noven/ide run test",
-    "build": "npm --workspace=@noven/ui-tokens run build && npm --workspace=@noven/editor run build && npm --workspace=@noven/app run build && npm --workspace=@noven/ide run build",
+    "dev:photo": "npm --workspace=@noven/photo run dev",
+    "typecheck": "npm --workspace=@noven/ui-tokens run typecheck && npm --workspace=@noven/editor run typecheck && npm --workspace=@noven/app run typecheck && npm --workspace=@noven/ide run typecheck && npm --workspace=@noven/photo run typecheck",
+    "test": "npm --workspace=@noven/ui-tokens run test && npm --workspace=@noven/editor run test && npm --workspace=@noven/app run test && npm --workspace=@noven/ide run test && npm --workspace=@noven/photo run test",
+    "build": "npm --workspace=@noven/ui-tokens run build && npm --workspace=@noven/editor run build && npm --workspace=@noven/app run build && npm --workspace=@noven/ide run build && npm --workspace=@noven/photo run build",
     "build:app": "npm --workspace=@noven/app run build",
     "build:ide": "npm --workspace=@noven/ide run build",
+    "build:photo": "npm --workspace=@noven/photo run build",
     "preview": "npm --workspace=@noven/app run preview",
     "check:boundaries": "node scripts/boundary-check.mjs",
     "verify": "node scripts/verify-and-push.mjs",
     "push": "node scripts/verify-and-push.mjs --push",
     "hooks:install": "git config core.hooksPath .githooks",
     "tauri": "npm --workspace=@noven/app run tauri",
-    "tauri:ide": "npm --workspace=@noven/ide run tauri"
+    "tauri:ide": "npm --workspace=@noven/ide run tauri",
+    "tauri:photo": "npm --workspace=@noven/photo run tauri"
   }
 }

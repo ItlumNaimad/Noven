@@ -5,6 +5,7 @@ members = [
   "crates/noven-core",
   "apps/noven-app/src-tauri",
   "apps/noven-ide/src-tauri",
+  "apps/noven-photo/src-tauri",
   "services/marketplace-api",
 ]
 

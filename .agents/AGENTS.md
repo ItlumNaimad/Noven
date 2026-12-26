@@ -328,6 +328,8 @@ Aby wieloagentowe prace równoległe między **Noven App**, **Noven IDE**, wspó
 | `noven-app-backend` | `apps/noven-app/src-tauri/**` | `antigravity` (API/arch), `kimi` (DB/sync) | `apps/noven-app/src-tauri/` |
 | `noven-ide-frontend` | `apps/noven-ide/src/**`, `apps/noven-ide/index.html`, `apps/noven-ide/vite.config.ts`, `apps/noven-ide/vitest.config.ts`, `apps/noven-ide/tsconfig*.json`, `apps/noven-ide/package.json` | `freebuff` (IDE UI) | `apps/noven-ide/src/` |
 | `noven-ide-backend` | `apps/noven-ide/src-tauri/**` | `antigravity` / `kimi` | `apps/noven-ide/src-tauri/` |
+| `noven-photo-frontend` | `apps/noven-photo/src/**`, `apps/noven-photo/public/**`, `apps/noven-photo/index.html`, `apps/noven-photo/vite.config.ts`, `apps/noven-photo/vitest.config.ts`, `apps/noven-photo/tsconfig*.json`, `apps/noven-photo/package.json` | Team 4 (`freebuff` / Photo UI) | `apps/noven-photo/src/` |
+| `noven-photo-backend` | `apps/noven-photo/src-tauri/**` | Team 4 (`antigravity` / `kimi` Photo backend) | `apps/noven-photo/src-tauri/` |
 | `shared-rust-nvt` | `crates/noven-nvt-core/**` | `kimi` (NVT parser) | `crates/noven-nvt-core/` |
 | `shared-rust-core` | `crates/noven-core/**` | `antigravity` (Core contracts) | `crates/noven-core/` |
 | `shared-ui-tokens` | `packages/noven-ui-tokens/**` | `freebuff` (Design tokens) | `packages/noven-ui-tokens/` |

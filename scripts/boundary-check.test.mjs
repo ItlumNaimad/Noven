@@ -43,6 +43,9 @@ test('domain rules and classifiers map Noven monorepo files accurately', () => {
   assert.equal(classifyFileDomain('apps/noven-app/src-tauri/src/main.rs'), 'noven-app-backend');
   assert.equal(classifyFileDomain('apps/noven-ide/src/App.tsx'), 'noven-ide-frontend');
   assert.equal(classifyFileDomain('apps/noven-ide/src-tauri/src/lib.rs'), 'noven-ide-backend');
+  assert.equal(classifyFileDomain('apps/noven-photo/src/App.tsx'), 'noven-photo-frontend');
+  assert.equal(classifyFileDomain('apps/noven-photo/vitest.config.ts'), 'noven-photo-frontend');
+  assert.equal(classifyFileDomain('apps/noven-photo/src-tauri/src/lib.rs'), 'noven-photo-backend');
   assert.equal(classifyFileDomain('crates/noven-nvt-core/src/parser.rs'), 'shared-rust-nvt');
   assert.equal(classifyFileDomain('crates/noven-core/src/locks.rs'), 'shared-rust-core');
   assert.equal(classifyFileDomain('packages/noven-ui-tokens/src/themes.ts'), 'shared-ui-tokens');
@@ -58,8 +61,17 @@ test('domain rules and classifiers map Noven monorepo files accurately', () => {
   assert.deepEqual(inferBranchDomains('ui/kanban-fix'), [
     'noven-app-frontend',
     'noven-ide-frontend',
+    'noven-photo-frontend',
     'shared-ui-tokens',
     'shared-editor',
+  ]);
+  assert.deepEqual(inferBranchDomains('backend/photo-io'), [
+    'noven-app-backend',
+    'noven-ide-backend',
+    'noven-photo-backend',
+    'shared-rust-nvt',
+    'shared-rust-core',
+    'marketplace-api',
   ]);
   assert.deepEqual(inferBranchDomains('kimi/nvt/table-parser'), [
     'shared-rust-nvt',
