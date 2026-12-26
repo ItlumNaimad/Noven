@@ -107,11 +107,14 @@ pub fn validate_repo_rel_path(rel_path: &str) -> Result<String, String> {
 }
 
 fn build_git_command(root: &Path, args: &[&str]) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::fs_git::resolve_git_binary());
     for var in INHERITED_GIT_ENV_VARS {
         cmd.env_remove(var);
     }
-    cmd.arg("-C").arg(root).args(args);
+    cmd.args(["-c", "safe.directory=*"])
+        .arg("-C")
+        .arg(root)
+        .args(args);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -354,6 +357,24 @@ pub fn git_discard_file_impl(root_path: &str, rel_path: &str) -> Result<(), Stri
     Ok(())
 }
 
+pub fn git_init_repo_impl(root_path: &str) -> Result<bool, String> {
+    let root = Path::new(root_path);
+    if !root.exists() {
+        return Err(format!("Directory does not exist: '{root_path}'"));
+    }
+    if !root.is_dir() {
+        return Err(format!("Path is not a directory: '{root_path}'"));
+    }
+    let out = run_git_safe(root, &["init"])?;
+    ensure_success(out, "git init")?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn git_init_repo(root_path: String) -> Result<bool, String> {
+    git_init_repo_impl(&root_path)
+}
+
 #[tauri::command]
 pub fn git_list_changes(root_path: String) -> Result<GitChangesSummary, String> {
     git_list_changes_impl(&root_path)
@@ -439,6 +460,9 @@ mod tests {
                 "expected {var} to be explicitly removed from child git command"
             );
         }
+
+        let args: Vec<&str> = cmd.get_args().filter_map(|a| a.to_str()).collect();
+        assert_eq!(&args[..4], &["-c", "safe.directory=*", "-C", "."]);
     }
 
     #[test]
@@ -581,5 +605,27 @@ mod tests {
         // 3. Traversal outside repo is rejected and outside file stays untouched
         assert!(git_discard_file_impl(&repo_str, "../outside.txt").is_err());
         assert_eq!(fs::read_to_string(&outside).unwrap(), "keep me\n");
+    }
+
+    #[test]
+    fn test_git_init_repo_creates_git_dir_and_is_detected() {
+        let dir = TempDirGuard::new("init_repo");
+        let root_str = dir.str_path();
+
+        // Missing or non-directory paths fail cleanly.
+        assert!(git_init_repo_impl(&dir.path.join("missing").to_string_lossy()).is_err());
+        let file = dir.path.join("plain.txt");
+        fs::write(&file, "hi").unwrap();
+        assert!(git_init_repo_impl(&file.to_string_lossy()).is_err());
+
+        let before = crate::fs_git::get_workspace_git_status_impl(&root_str).unwrap();
+        assert!(!before.is_repo);
+
+        let initialized = git_init_repo_impl(&root_str).unwrap();
+        assert!(initialized);
+        assert!(dir.path.join(".git").exists());
+
+        let after = crate::fs_git::get_workspace_git_status_impl(&root_str).unwrap();
+        assert!(after.is_repo);
     }
 }
