@@ -1,0 +1,358 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_CANVAS_PRESETS,
+  base64ToBytes,
+  blendModeToCompositeOp,
+  bytesToBase64,
+  clampByte,
+  colorKeyEraseBuffer,
+  computeTrimBounds,
+  drawShapeOnBuffer,
+  flipHorizontalBuffer,
+  flipVerticalBuffer,
+  floodFillBuffer,
+  hexToRgba,
+  hsvToRgb,
+  magicWandClearBuffer,
+  paintBrushDab,
+  rgbToHsv,
+  rgbaToHex,
+  rotate180Buffer,
+  rotate90CwBuffer,
+} from '../engine/canvasEngine';
+import {
+  MAX_HISTORY,
+  activeLayer,
+  activeView,
+  addLayer,
+  canRedo,
+  canUndo,
+  duplicateLayer,
+  getCompositeRgba,
+  historyLabels,
+  layerCanvasRevision,
+  mergeLayerDown,
+  newDocument,
+  photoDoc,
+  pushHistory,
+  redo,
+  removeLayer,
+  reorderLayers,
+  selectLayer,
+  setCompositeRgbaProvider,
+  toggleLayerLock,
+  toggleLayerVisibility,
+  undo,
+  updateLayerProps,
+} from '../stores/photoStore';
+import {
+  colorKeyErase,
+  getPhotoStatus,
+  isTauriRuntime,
+  magicWandClear,
+  transformRgba,
+} from '../services/photoApi';
+
+function makeBuffer(width: number, height: number, fill: [number, number, number, number] = [0, 0, 0, 0]) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    data[i * 4] = fill[0];
+    data[i * 4 + 1] = fill[1];
+    data[i * 4 + 2] = fill[2];
+    data[i * 4 + 3] = fill[3];
+  }
+  return data;
+}
+
+function setPx(
+  data: Uint8ClampedArray,
+  width: number,
+  x: number,
+  y: number,
+  rgba: [number, number, number, number],
+) {
+  const idx = (y * width + x) * 4;
+  data[idx] = rgba[0];
+  data[idx + 1] = rgba[1];
+  data[idx + 2] = rgba[2];
+  data[idx + 3] = rgba[3];
+}
+
+function getPx(
+  data: Uint8ClampedArray,
+  width: number,
+  x: number,
+  y: number,
+): [number, number, number, number] {
+  const idx = (y * width + x) * 4;
+  return [data[idx], data[idx + 1], data[idx + 2], data[idx + 3]];
+}
+
+describe('canvasEngine color and utility helpers', () => {
+  it('clamps bytes and converts hex/rgba/hsv accurately', () => {
+    expect(clampByte(-12)).toBe(0);
+    expect(clampByte(300)).toBe(255);
+    expect(clampByte(127.6)).toBe(128);
+    expect(clampByte(Number.NaN)).toBe(0);
+
+    expect(hexToRgba('#ff0080')).toEqual([255, 0, 128, 255]);
+    expect(hexToRgba('#f08')).toEqual([255, 0, 136, 255]);
+    expect(hexToRgba('#11223380')).toEqual([17, 34, 51, 128]);
+    expect(hexToRgba('#112233', 64)).toEqual([17, 34, 51, 64]);
+    expect(rgbaToHex(17, 34, 255)).toBe('#1122ff');
+
+    expect(hsvToRgb(0, 1, 1)).toEqual([255, 0, 0]);
+    expect(hsvToRgb(120, 1, 1)).toEqual([0, 255, 0]);
+    expect(hsvToRgb(240, 1, 1)).toEqual([0, 0, 255]);
+    const [h, s, v] = rgbToHsv(255, 0, 0);
+    expect(h).toBeCloseTo(0);
+    expect(s).toBeCloseTo(1);
+    expect(v).toBeCloseTo(1);
+
+    expect(blendModeToCompositeOp('normal')).toBe('source-over');
+    expect(blendModeToCompositeOp('multiply')).toBe('multiply');
+    expect(blendModeToCompositeOp('screen')).toBe('screen');
+    expect(blendModeToCompositeOp('overlay')).toBe('overlay');
+    expect(DEFAULT_CANVAS_PRESETS.length).toBe(6);
+  });
+
+  it('round-trips base64 byte encoding', () => {
+    const src = new Uint8Array([0, 1, 127, 128, 254, 255]);
+    expect(base64ToBytes(bytesToBase64(src))).toEqual(src);
+  });
+});
+
+describe('canvasEngine pixel buffer operations', () => {
+  it('computes trim bounds for empty and non-empty buffers', () => {
+    const empty = makeBuffer(8, 8);
+    expect(computeTrimBounds(empty, 8, 8)).toEqual({
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+      isEmpty: true,
+    });
+
+    const buf = makeBuffer(8, 8);
+    setPx(buf, 8, 2, 3, [255, 0, 0, 255]);
+    setPx(buf, 8, 5, 6, [0, 255, 0, 100]);
+    expect(computeTrimBounds(buf, 8, 8)).toEqual({
+      x: 2,
+      y: 3,
+      width: 4,
+      height: 4,
+      isEmpty: false,
+    });
+  });
+
+  it('flood fills contiguous and non-contiguous regions without mutating source', () => {
+    const buf = makeBuffer(5, 3, [255, 255, 255, 255]);
+    // Vertical wall at x=2 separating left and right white halves
+    for (let y = 0; y < 3; y++) {
+      setPx(buf, 5, 2, y, [0, 0, 0, 255]);
+    }
+
+    const contig = floodFillBuffer(buf, 5, 3, 0, 0, [255, 0, 0, 255], 0, true);
+    expect(contig.filled).toBe(6);
+    expect(getPx(contig.data, 5, 0, 0)).toEqual([255, 0, 0, 255]);
+    expect(getPx(contig.data, 5, 4, 0)).toEqual([255, 255, 255, 255]);
+    // Original buffer remains untouched
+    expect(getPx(buf, 5, 0, 0)).toEqual([255, 255, 255, 255]);
+
+    const global = floodFillBuffer(buf, 5, 3, 0, 0, [0, 0, 255, 255], 0, false);
+    expect(global.filled).toBe(12);
+    expect(getPx(global.data, 5, 4, 2)).toEqual([0, 0, 255, 255]);
+    expect(getPx(global.data, 5, 2, 1)).toEqual([0, 0, 0, 255]);
+  });
+
+  it('clears background with magic wand (contiguous and non-contiguous)', () => {
+    const buf = makeBuffer(5, 3, [250, 250, 250, 255]);
+    for (let y = 0; y < 3; y++) {
+      setPx(buf, 5, 2, y, [10, 20, 30, 255]);
+    }
+    setPx(buf, 5, 1, 1, [242, 244, 246, 255]);
+
+    const contig = magicWandClearBuffer(buf, 5, 3, 0, 0, {
+      tolerance: 10,
+      feather: 0,
+      contiguous: true,
+      antiAlias: false,
+    });
+    expect(contig.selectedPixels).toBe(6);
+    expect(getPx(contig.data, 5, 0, 0)[3]).toBe(0);
+    expect(getPx(contig.data, 5, 1, 1)[3]).toBe(0);
+    expect(getPx(contig.data, 5, 2, 1)[3]).toBe(255);
+    expect(getPx(contig.data, 5, 4, 0)[3]).toBe(255);
+
+    const nonContig = magicWandClearBuffer(buf, 5, 3, 0, 0, {
+      tolerance: 10,
+      feather: 0,
+      contiguous: false,
+      antiAlias: false,
+    });
+    expect(nonContig.selectedPixels).toBe(12);
+    expect(getPx(nonContig.data, 5, 4, 2)[3]).toBe(0);
+    expect(getPx(nonContig.data, 5, 2, 1)[3]).toBe(255);
+  });
+
+  it('erases target color key with tolerance and feathering', () => {
+    const buf = makeBuffer(4, 1, [0, 255, 0, 255]);
+    setPx(buf, 4, 1, 0, [15, 245, 10, 255]); // within tolerance=20
+    setPx(buf, 4, 2, 0, [30, 225, 0, 255]); // maxDiff=30 -> half alpha with feather=20
+    setPx(buf, 4, 3, 0, [255, 0, 0, 255]); // untouched
+
+    const res = colorKeyEraseBuffer(buf, 4, 1, [0, 255, 0], 20, 20);
+    expect(res.erasedPixels).toBe(3);
+    expect(getPx(res.data, 4, 0, 0)[3]).toBe(0);
+    expect(getPx(res.data, 4, 1, 0)[3]).toBe(0);
+    expect(getPx(res.data, 4, 2, 0)[3]).toBeGreaterThan(100);
+    expect(getPx(res.data, 4, 2, 0)[3]).toBeLessThan(160);
+    expect(getPx(res.data, 4, 3, 0)[3]).toBe(255);
+  });
+
+  it('rotates and flips buffers accurately', () => {
+    const buf = makeBuffer(3, 2);
+    setPx(buf, 3, 0, 0, [1, 0, 0, 255]);
+    setPx(buf, 3, 2, 0, [2, 0, 0, 255]);
+    setPx(buf, 3, 0, 1, [3, 0, 0, 255]);
+    setPx(buf, 3, 2, 1, [4, 0, 0, 255]);
+
+    const r90 = rotate90CwBuffer(buf, 3, 2);
+    expect(r90.width).toBe(2);
+    expect(r90.height).toBe(3);
+    expect(getPx(r90.data, 2, 1, 0)[0]).toBe(1);
+    expect(getPx(r90.data, 2, 1, 2)[0]).toBe(2);
+    expect(getPx(r90.data, 2, 0, 0)[0]).toBe(3);
+    expect(getPx(r90.data, 2, 0, 2)[0]).toBe(4);
+
+    const r180 = rotate180Buffer(buf, 3, 2);
+    expect(getPx(r180.data, 3, 2, 1)[0]).toBe(1);
+    expect(getPx(r180.data, 3, 0, 0)[0]).toBe(4);
+
+    const fh = flipHorizontalBuffer(buf, 3, 2);
+    expect(getPx(fh.data, 3, 2, 0)[0]).toBe(1);
+    expect(getPx(fh.data, 3, 0, 0)[0]).toBe(2);
+
+    const fv = flipVerticalBuffer(buf, 3, 2);
+    expect(getPx(fv.data, 3, 0, 1)[0]).toBe(1);
+    expect(getPx(fv.data, 3, 0, 0)[0]).toBe(3);
+  });
+
+  it('paints brush dabs with hardness falloff and draws shapes', () => {
+    const buf = makeBuffer(11, 11);
+    paintBrushDab(buf, 11, 11, 5, 5, 4, 0.25, [255, 0, 0, 255]);
+    expect(getPx(buf, 11, 5, 5)).toEqual([255, 0, 0, 255]);
+    expect(getPx(buf, 11, 8, 5)[3]).toBeGreaterThan(0);
+    expect(getPx(buf, 11, 8, 5)[3]).toBeLessThan(255);
+    expect(getPx(buf, 11, 0, 0)[3]).toBe(0);
+
+    const shapeBuf = makeBuffer(12, 12);
+    drawShapeOnBuffer(shapeBuf, 12, 12, 'rect', 2, 2, 9, 9, [0, 255, 0, 255], 1);
+    expect(getPx(shapeBuf, 12, 2, 2)[3]).toBe(255);
+    expect(getPx(shapeBuf, 12, 9, 9)[3]).toBe(255);
+    expect(getPx(shapeBuf, 12, 5, 5)[3]).toBe(0);
+
+    drawShapeOnBuffer(shapeBuf, 12, 12, 'line', 0, 0, 11, 11, [0, 0, 255, 255], 1);
+    expect(getPx(shapeBuf, 12, 5, 5)).toEqual([0, 0, 255, 255]);
+  });
+});
+
+describe('photoStore lifecycle, layers, and undo/redo', () => {
+  it('manages documents, layers, reordering, and merge down', () => {
+    const revBefore = layerCanvasRevision();
+    const doc = newDocument('Sprite Test', 64, 64, 'transparent', 'proj-1');
+    expect(doc.width).toBe(64);
+    expect(doc.layers).toHaveLength(1);
+    expect(activeView()).toBe('studio');
+    expect(layerCanvasRevision()).toBeGreaterThan(revBefore);
+
+    const baseId = doc.layers[0].id;
+    expect(removeLayer(baseId)).toBe(false);
+
+    const l2 = addLayer('Ink');
+    expect(l2).not.toBeNull();
+    expect(photoDoc()?.layers).toHaveLength(2);
+    expect(activeLayer()?.id).toBe(l2!.id);
+
+    const l2Copy = duplicateLayer(l2!.id);
+    expect(l2Copy).not.toBeNull();
+    expect(l2Copy?.name).toBe('Ink Copy');
+    expect(photoDoc()?.layers).toHaveLength(3);
+
+    toggleLayerVisibility(l2!.id);
+    expect(photoDoc()?.layers.find((l) => l.id === l2!.id)?.visible).toBe(false);
+
+    toggleLayerLock(l2!.id);
+    expect(photoDoc()?.layers.find((l) => l.id === l2!.id)?.locked).toBe(true);
+
+    updateLayerProps(l2!.id, { opacity: 0.4 });
+    expect(photoDoc()?.layers.find((l) => l.id === l2!.id)?.opacity).toBe(0.4);
+
+    selectLayer(baseId);
+    expect(activeLayer()?.id).toBe(baseId);
+
+    reorderLayers(0, 2);
+    expect(photoDoc()?.layers[2].id).toBe(baseId);
+
+    expect(mergeLayerDown(baseId)).toBe(true);
+    expect(photoDoc()?.layers).toHaveLength(2);
+
+    const fakeComposite = makeBuffer(2, 2, [10, 20, 30, 255]);
+    setCompositeRgbaProvider(() => fakeComposite);
+    expect(getCompositeRgba()).toBe(fakeComposite);
+    setCompositeRgbaProvider(null);
+    expect(getCompositeRgba()).toBeNull();
+  });
+
+  it('supports undo/redo ring buffer capped at 40 snapshots', () => {
+    newDocument('History Test', 32, 32);
+    expect(canUndo()).toBe(false);
+    expect(canRedo()).toBe(false);
+
+    for (let i = 0; i < MAX_HISTORY + 10; i++) {
+      pushHistory(`Step ${i}`);
+      updateLayerProps(activeLayer()!.id, { name: `Step ${i}` });
+    }
+
+    expect(historyLabels()).toHaveLength(MAX_HISTORY);
+    expect(historyLabels()[0]).toBe('Step 10');
+    expect(canUndo()).toBe(true);
+
+    expect(undo()).toBe(true);
+    expect(activeLayer()?.name).toBe(`Step ${MAX_HISTORY + 8}`);
+    expect(canRedo()).toBe(true);
+
+    expect(redo()).toBe(true);
+    expect(activeLayer()?.name).toBe(`Step ${MAX_HISTORY + 9}`);
+    expect(canRedo()).toBe(false);
+  });
+});
+
+describe('photoApi browser preview fallbacks', () => {
+  it('runs transforms and background removal offline in non-Tauri runtime', async () => {
+    expect(isTauriRuntime()).toBe(false);
+    const status = await getPhotoStatus();
+    expect(status.app_name).toBe('Noven Photo');
+    expect(status.core_ready).toBe(true);
+
+    const buf = makeBuffer(2, 2, [255, 255, 255, 255]);
+    setPx(buf, 2, 0, 0, [0, 0, 0, 255]);
+    const b64 = bytesToBase64(new Uint8Array(buf.buffer));
+
+    const rot = await transformRgba(b64, 2, 2, 'rotate_90_cw');
+    const rotBytes = new Uint8ClampedArray(base64ToBytes(rot.rgbaBase64));
+    expect(rot.width).toBe(2);
+    expect(getPx(rotBytes, 2, 1, 0)).toEqual([0, 0, 0, 255]);
+
+    const wand = await magicWandClear(b64, 2, 2, 1, 1, {
+      tolerance: 0,
+      feather: 0,
+      contiguous: true,
+      antiAlias: false,
+    });
+    expect(wand.selectedPixels).toBe(3);
+
+    const key = await colorKeyErase(b64, 2, 2, [255, 255, 255], 0, 0);
+    expect(key.erasedPixels).toBe(3);
+  });
+});
