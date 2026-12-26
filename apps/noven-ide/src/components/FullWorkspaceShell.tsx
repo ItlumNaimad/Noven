@@ -24,6 +24,7 @@ import FolderTree from 'lucide-solid/icons/folder-tree';
 import Gem from 'lucide-solid/icons/gem';
 import GitBranch from 'lucide-solid/icons/git-branch';
 import GitCompare from 'lucide-solid/icons/git-compare';
+import ImageIcon from 'lucide-solid/icons/image';
 import KanbanIcon from 'lucide-solid/icons/kanban';
 import Lock from 'lucide-solid/icons/lock';
 import Package from 'lucide-solid/icons/package';
@@ -71,6 +72,25 @@ import { SearchPanel } from './SearchPanel';
 import { StatusBar } from './StatusBar';
 import { TerminalPanel } from './TerminalPanel';
 
+const EDITABLE_PHOTO_EXTENSIONS = new Set([
+  'png',
+  'webp',
+  'jpg',
+  'jpeg',
+  'ico',
+  'bmp',
+  'nvphoto',
+]);
+
+function isEditablePhotoFile(path: string): boolean {
+  const trimmed = path.trim();
+  if (!trimmed) return false;
+  const base = trimmed.split(/[\\/]/).pop() ?? '';
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0 || dot === base.length - 1) return false;
+  return EDITABLE_PHOTO_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
+}
+
 function normalizePathKey(p: string): string {
   return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 }
@@ -91,12 +111,14 @@ interface TreeBranchProps {
 const TreeBranch: Component<TreeBranchProps> = (props) => {
   const isExpanded = () => props.expandedMap()[props.node.path] ?? props.depth < 1;
   const nodeLock = () => props.findLock(props.node.path);
+  const isPhoto = () => !props.node.is_dir && isEditablePhotoFile(props.node.path);
 
   return (
     <div class="tree-node-wrap">
       <button
         type="button"
         class="tree-node-row"
+        data-photo-file={isPhoto() ? 'true' : undefined}
         style={{ 'padding-left': `${8 + props.depth * 12}px` }}
         onClick={() => {
           if (props.node.is_dir) {
@@ -105,12 +127,19 @@ const TreeBranch: Component<TreeBranchProps> = (props) => {
             props.onOpenFile(props.node);
           }
         }}
-        title={props.node.path}
+        title={isPhoto() ? `Edit in Noven Photo — ${props.node.path}` : props.node.path}
       >
         <Show
           when={props.node.is_dir}
           fallback={
-            <Show when={props.node.extension === 'nvt'} fallback={<FileCode size={13} />}>
+            <Show
+              when={props.node.extension === 'nvt'}
+              fallback={
+                <Show when={isPhoto()} fallback={<FileCode size={13} />}>
+                  <ImageIcon size={13} />
+                </Show>
+              }
+            >
               <Gem size={13} />
             </Show>
           }
@@ -124,6 +153,12 @@ const TreeBranch: Component<TreeBranchProps> = (props) => {
         </Show>
 
         <span class="tree-node-name">{props.node.name}</span>
+
+        <Show when={isPhoto()}>
+          <span class="tree-lock-icon" title="Edit in Noven Photo" aria-label="Edit in Noven Photo">
+            <ExternalLink size={11} />
+          </span>
+        </Show>
 
         <Show when={props.node.locked_by || nodeLock()}>
           <span
@@ -362,7 +397,20 @@ export const FullWorkspaceShell: Component = () => {
     }));
   };
 
+  const handleOpenInNovenPhoto = async (filePath: string | null) => {
+    try {
+      await ideApi.launchNovenPhoto(filePath, ideStore.activeProjectId());
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      ideStore.appendOutputLog(`[Noven Photo] Failed to launch: ${msg}`);
+    }
+  };
+
   const handleOpenTreeFile = async (node: WorkspaceTreeNode) => {
+    if (isEditablePhotoFile(node.path)) {
+      await handleOpenInNovenPhoto(node.path);
+      return;
+    }
     let content = '';
     try {
       content = await ideApi.readWorkspaceFile(node.path);
@@ -425,6 +473,15 @@ export const FullWorkspaceShell: Component = () => {
       icon: ExternalLink,
       keywords: ['desktop', 'focus', 'noven'],
       action: () => void ideStore.openCurrentInNovenApp(),
+    },
+    {
+      id: 'open-noven-photo',
+      label: 'Open Noven Photo',
+      description: 'Launch Noven Photo editor for the active project',
+      category: 'Bridge',
+      icon: ImageIcon,
+      keywords: ['photo', 'image', 'nvphoto', 'edit', 'raster'],
+      action: () => void handleOpenInNovenPhoto(null),
     },
     {
       id: 'toggle-terminal',

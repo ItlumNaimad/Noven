@@ -369,6 +369,17 @@ export const ideApi = {
     );
   },
 
+  async launchNovenPhoto(
+    filePath?: string | null,
+    projectId?: string | null
+  ): Promise<string> {
+    return invokeTauri<string>(
+      'launch_noven_photo',
+      { filePath: filePath ?? null, projectId: projectId ?? null },
+      () => ''
+    );
+  },
+
   async connectAppWs(): Promise<boolean> {
     return invokeTauri<boolean>('connect_app_ws', undefined, () => false);
   },

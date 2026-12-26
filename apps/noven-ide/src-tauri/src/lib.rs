@@ -8,6 +8,7 @@ pub mod git_actions;
 pub mod lsp;
 pub mod marketplace;
 pub mod nvt_live;
+pub mod photo_bridge;
 pub mod pty;
 pub mod search;
 pub mod themes_fs;
@@ -711,6 +712,7 @@ pub fn run() {
             extensions::ext_list_extensions,
             extensions::ext_set_permission,
             extensions::ext_check_permission,
+            photo_bridge::launch_noven_photo,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Noven IDE tauri application");
