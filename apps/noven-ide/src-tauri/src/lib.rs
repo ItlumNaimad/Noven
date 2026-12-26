@@ -4,10 +4,13 @@ pub mod dap;
 pub mod diff_locks;
 pub mod extensions;
 pub mod fs_git;
+pub mod git_actions;
 pub mod lsp;
 pub mod marketplace;
 pub mod nvt_live;
 pub mod pty;
+pub mod search;
+pub mod themes_fs;
 pub mod toolchains;
 
 pub use nvt_live::NvtPreviewResult;
@@ -690,9 +693,20 @@ pub fn run() {
             commands::detect_tier1_toolchains,
             commands::generate_cmake_compile_commands,
             commands::scaffold_tier1_starter,
+            search::search_workspace_files,
+            git_actions::git_list_changes,
+            git_actions::git_stage_file,
+            git_actions::git_unstage_file,
+            git_actions::git_commit_staged,
+            git_actions::git_discard_file,
             marketplace::marketplace_search,
             marketplace::marketplace_import_vsix,
             marketplace::marketplace_list_installed,
+            marketplace::marketplace_sync_remote,
+            marketplace::marketplace_install_package,
+            themes_fs::themes_list_local,
+            themes_fs::themes_save_local,
+            themes_fs::themes_delete_local,
             extensions::ext_register_manifest,
             extensions::ext_list_extensions,
             extensions::ext_set_permission,

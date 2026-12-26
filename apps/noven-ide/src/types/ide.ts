@@ -563,6 +563,24 @@ export interface InstalledMarketplacePackage {
   installed_at: string;
 }
 
+export type MarketplaceSyncSource = 'remote' | 'cache_304' | 'offline_cache';
+
+export interface MarketplaceSyncResult {
+  source: MarketplaceSyncSource;
+  not_modified: boolean;
+  items: MarketplaceCatalogItem[];
+  etag?: string | null;
+  warning?: string | null;
+}
+
+export interface InstallPackageResult {
+  package_id: string;
+  kind: string;
+  installed_path: string;
+  sha256: string;
+  installed_at: string;
+}
+
 // WASM Extensions Sandbox (Issue #39)
 export type ExtensionPermission = 'fs_read' | 'fs_write' | 'network' | 'commands';
 

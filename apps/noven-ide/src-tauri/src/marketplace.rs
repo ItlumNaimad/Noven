@@ -4,11 +4,17 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::State;
 
 pub const CACHE_DIR_ENV: &str = "NOVEN_MARKETPLACE_CACHE_DIR";
+pub const MARKETPLACE_URL_ENV: &str = "NOVEN_MARKETPLACE_URL";
+pub const DEFAULT_MARKETPLACE_URL: &str = "http://127.0.0.1:48910/v1/packages";
+pub const THEMES_DIR_ENV: &str = "NOVEN_THEMES_DIR";
+pub const EXTENSIONS_DIR_ENV: &str = "NOVEN_EXTENSIONS_DIR";
 pub const CATALOG_CACHE_FILE: &str = "catalog.json";
 pub const CATALOG_ETAG_FILE: &str = "catalog.etag";
+const REMOTE_SYNC_TIMEOUT_SECS: u64 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,6 +61,93 @@ pub struct CatalogCacheEntry {
     pub etag: Option<String>,
     pub updated_at: String,
     pub items: Vec<MarketplaceCatalogItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarketplaceSyncResult {
+    /// One of: "remote" | "cache_304" | "offline_cache"
+    pub source: String,
+    pub not_modified: bool,
+    pub items: Vec<MarketplaceCatalogItem>,
+    #[serde(default)]
+    pub etag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstallPackageResult {
+    pub package_id: String,
+    pub kind: String,
+    pub installed_path: String,
+    pub sha256: String,
+    pub installed_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RemotePackageSummary {
+    id: String,
+    name: String,
+    author: String,
+    #[serde(default)]
+    description: String,
+    kind: MarketplaceCategory,
+    latest_version: String,
+    trust_status: TrustLevel,
+    #[serde(default)]
+    downloads: u64,
+}
+
+impl From<RemotePackageSummary> for MarketplaceCatalogItem {
+    fn from(summary: RemotePackageSummary) -> Self {
+        Self {
+            id: summary.id,
+            name: summary.name,
+            publisher: summary.author,
+            version: summary.latest_version,
+            description: summary.description,
+            category: summary.kind,
+            trust_level: summary.trust_status,
+            downloads: summary.downloads,
+            signature: None,
+        }
+    }
+}
+
+pub fn resolve_marketplace_base_url() -> String {
+    if let Ok(raw) = std::env::var(MARKETPLACE_URL_ENV) {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    DEFAULT_MARKETPLACE_URL.to_string()
+}
+
+pub fn marketplace_themes_dir() -> PathBuf {
+    if let Some(override_dir) = std::env::var_os(THEMES_DIR_ENV) {
+        let p = PathBuf::from(override_dir);
+        if !p.as_os_str().is_empty() {
+            return p;
+        }
+    }
+    dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("noven")
+        .join("themes")
+}
+
+pub fn marketplace_extensions_dir() -> PathBuf {
+    if let Some(override_dir) = std::env::var_os(EXTENSIONS_DIR_ENV) {
+        let p = PathBuf::from(override_dir);
+        if !p.as_os_str().is_empty() {
+            return p;
+        }
+    }
+    dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("noven")
+        .join("extensions")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -691,6 +784,385 @@ impl MarketplaceState {
         let guard = self.installed.lock().unwrap_or_else(|e| e.into_inner());
         guard.clone()
     }
+
+    fn current_catalog_snapshot(&self) -> Vec<MarketplaceCatalogItem> {
+        let guard = self.catalog.lock().unwrap_or_else(|e| e.into_inner());
+        guard.clone()
+    }
+
+    fn replace_catalog(&self, items: Vec<MarketplaceCatalogItem>) {
+        let mut guard = self.catalog.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = items;
+    }
+}
+
+fn parse_remote_catalog_items(body: &str) -> Result<Vec<MarketplaceCatalogItem>, String> {
+    if let Ok(items) = serde_json::from_str::<Vec<MarketplaceCatalogItem>>(body) {
+        return Ok(items);
+    }
+    if let Ok(summaries) = serde_json::from_str::<Vec<RemotePackageSummary>>(body) {
+        return Ok(summaries.into_iter().map(Into::into).collect());
+    }
+    Err("Failed to parse remote marketplace catalog JSON".to_string())
+}
+
+fn build_offline_fallback(
+    state: &MarketplaceState,
+    cached: Option<CatalogCacheEntry>,
+    warning: String,
+) -> MarketplaceSyncResult {
+    let (items, etag) = match cached {
+        Some(entry) if !entry.items.is_empty() => {
+            state.replace_catalog(entry.items.clone());
+            (entry.items, entry.etag)
+        }
+        Some(entry) => (state.current_catalog_snapshot(), entry.etag),
+        None => (state.current_catalog_snapshot(), None),
+    };
+
+    MarketplaceSyncResult {
+        source: "offline_cache".to_string(),
+        not_modified: false,
+        items,
+        etag,
+        warning: Some(warning),
+    }
+}
+
+pub async fn marketplace_sync_remote_with_cache_dir(
+    state: &MarketplaceState,
+    url: &str,
+    cache_dir: &Path,
+) -> MarketplaceSyncResult {
+    let cached = read_catalog_cache_from_dir(cache_dir);
+    let cached_etag = cached.as_ref().and_then(|c| c.etag.clone());
+
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(REMOTE_SYNC_TIMEOUT_SECS))
+        .build()
+    {
+        Ok(c) => c,
+        Err(err) => {
+            return build_offline_fallback(
+                state,
+                cached,
+                format!("Failed to initialize HTTP client: {err}"),
+            );
+        }
+    };
+
+    let mut req = client.get(url);
+    if let Some(ref etag) = cached_etag {
+        req = req.header(reqwest::header::IF_NONE_MATCH, etag);
+    }
+
+    let response = match req.send().await {
+        Ok(resp) => resp,
+        Err(err) => {
+            return build_offline_fallback(
+                state,
+                cached,
+                format!("Marketplace unreachable ({url}): {err}"),
+            );
+        }
+    };
+
+    let status = response.status();
+    let response_etag = response
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    if status == reqwest::StatusCode::NOT_MODIFIED {
+        let items = match cached {
+            Some(ref entry) if !entry.items.is_empty() => {
+                state.replace_catalog(entry.items.clone());
+                entry.items.clone()
+            }
+            _ => state.current_catalog_snapshot(),
+        };
+        return MarketplaceSyncResult {
+            source: "cache_304".to_string(),
+            not_modified: true,
+            items,
+            etag: response_etag.or(cached_etag),
+            warning: None,
+        };
+    }
+
+    if !status.is_success() {
+        return build_offline_fallback(
+            state,
+            cached,
+            format!("Marketplace returned HTTP {status}"),
+        );
+    }
+
+    let body = match response.text().await {
+        Ok(text) => text,
+        Err(err) => {
+            return build_offline_fallback(
+                state,
+                cached,
+                format!("Failed to read marketplace response body: {err}"),
+            );
+        }
+    };
+
+    let items = match parse_remote_catalog_items(&body) {
+        Ok(parsed) => parsed,
+        Err(err) => return build_offline_fallback(state, cached, err),
+    };
+
+    let warning = write_catalog_cache_to_dir(cache_dir, &items, response_etag.as_deref())
+        .err()
+        .map(|e| format!("Catalog synced but cache write failed: {e}"));
+    state.replace_catalog(items.clone());
+
+    MarketplaceSyncResult {
+        source: "remote".to_string(),
+        not_modified: false,
+        items,
+        etag: response_etag,
+        warning,
+    }
+}
+
+pub async fn marketplace_sync_remote_impl(
+    state: &MarketplaceState,
+    url: &str,
+) -> MarketplaceSyncResult {
+    let cache_dir = marketplace_cache_dir();
+    marketplace_sync_remote_with_cache_dir(state, url, &cache_dir).await
+}
+
+pub fn validate_safe_package_id(package_id: &str) -> Result<String, String> {
+    let trimmed = package_id.trim();
+    if trimmed.is_empty() {
+        return Err("Invalid package_id: must not be empty".to_string());
+    }
+    if trimmed.len() > 128 {
+        return Err("Invalid package_id: exceeds maximum length of 128 characters".to_string());
+    }
+    if trimmed.contains('\0') || trimmed.chars().any(char::is_control) {
+        return Err(format!(
+            "Invalid package_id '{package_id}': contains NUL or control characters"
+        ));
+    }
+    if trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains(':')
+    {
+        return Err(format!(
+            "Invalid package_id '{package_id}': path traversal and separators are forbidden"
+        ));
+    }
+    if trimmed.starts_with('.') {
+        return Err(format!(
+            "Invalid package_id '{package_id}': must not start with '.'"
+        ));
+    }
+    if !trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        return Err(format!(
+            "Invalid package_id '{package_id}': only ASCII alphanumeric, '.', '-', '_' are allowed"
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn contains_css_function(lower: &str, name: &str) -> bool {
+    let mut search_from = 0;
+    while let Some(rel) = lower[search_from..].find(name) {
+        let abs = search_from + rel;
+        let boundary_ok = abs == 0
+            || (!lower.as_bytes()[abs - 1].is_ascii_alphanumeric()
+                && lower.as_bytes()[abs - 1] != b'-'
+                && lower.as_bytes()[abs - 1] != b'_');
+        if boundary_ok {
+            let after = lower[abs + name.len()..].trim_start();
+            if after.starts_with('(') {
+                return true;
+            }
+        }
+        search_from = abs + name.len();
+    }
+    false
+}
+
+fn find_unsafe_css_pattern(raw: &str) -> Option<&'static str> {
+    let lower = raw.to_ascii_lowercase();
+    if contains_css_function(&lower, "url") {
+        return Some("url(");
+    }
+    if contains_css_function(&lower, "expression") {
+        return Some("expression(");
+    }
+    [
+        "@import",
+        "<script",
+        "javascript:",
+        "vbscript:",
+        "behavior:",
+        "-moz-binding",
+    ]
+    .into_iter()
+    .find(|&pattern| lower.contains(pattern))
+}
+
+fn scan_json_for_unsafe_css(value: &serde_json::Value) -> Result<(), String> {
+    match value {
+        serde_json::Value::String(s) => {
+            if let Some(pat) = find_unsafe_css_pattern(s) {
+                return Err(format!(
+                    "Rejected theme payload: unsafe CSS injection pattern '{pat}' detected"
+                ));
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                scan_json_for_unsafe_css(item)?;
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                if let Some(pat) = find_unsafe_css_pattern(k) {
+                    return Err(format!(
+                        "Rejected theme payload: unsafe CSS injection pattern '{pat}' detected in key '{k}'"
+                    ));
+                }
+                scan_json_for_unsafe_css(v)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn scan_extension_payload_for_executables(value: &serde_json::Value) -> Result<(), String> {
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "Extension/pack payload JSON must be an object".to_string())?;
+
+    for code_key in ["main", "browser", "module"] {
+        if has_non_empty_code_entry(obj, code_key) {
+            return Err(format!(
+                "Rejected package containing '{code_key}' entrypoint: executable JS code is not permitted"
+            ));
+        }
+    }
+    reject_code_activation_events(obj)?;
+
+    // Validates `files`, `entry_paths`, `entries`, and `contributes.*` paths against
+    // path traversal and FORBIDDEN_CODE_EXTENSIONS.
+    collect_declarative_assets(obj)?;
+
+    for path_key in ["entrypoint", "script", "binary"] {
+        if let Some(raw) = obj.get(path_key).and_then(|v| v.as_str()) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                validate_relative_declarative_path(trimmed)?;
+                return Err(format!(
+                    "Rejected package containing '{path_key}' executable field: '{trimmed}'"
+                ));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+pub fn marketplace_install_package_impl(
+    kind: &str,
+    package_id: &str,
+    payload_json: &str,
+    themes_dir_override: Option<&Path>,
+    extensions_dir_override: Option<&Path>,
+) -> Result<InstallPackageResult, String> {
+    let safe_id = validate_safe_package_id(package_id)?;
+    let trimmed_payload = payload_json.trim();
+    if trimmed_payload.is_empty() {
+        return Err("Package payload JSON cannot be empty".to_string());
+    }
+
+    let parsed: serde_json::Value = serde_json::from_str(trimmed_payload)
+        .map_err(|e| format!("Invalid package payload JSON: {e}"))?;
+    if !parsed.is_object() {
+        return Err("Package payload JSON root must be an object".to_string());
+    }
+
+    let normalized_kind = kind.trim().to_ascii_lowercase();
+    let (target_dir, file_name) = match normalized_kind.as_str() {
+        "theme" => {
+            scan_json_for_unsafe_css(&parsed)?;
+            let dir = themes_dir_override
+                .map(Path::to_path_buf)
+                .unwrap_or_else(marketplace_themes_dir);
+            (dir, format!("{safe_id}.nvtheme"))
+        }
+        "extension" | "pack" | "language_pack" | "snippet_pack" => {
+            scan_extension_payload_for_executables(&parsed)?;
+            let dir = extensions_dir_override
+                .map(Path::to_path_buf)
+                .unwrap_or_else(marketplace_extensions_dir);
+            (dir, format!("{safe_id}.json"))
+        }
+        other => {
+            return Err(format!(
+                "Unsupported package kind '{other}': expected 'theme', 'extension', or 'pack'"
+            ));
+        }
+    };
+
+    fs::create_dir_all(&target_dir).map_err(|e| {
+        format!(
+            "Failed to create package install directory {}: {e}",
+            target_dir.display()
+        )
+    })?;
+
+    let target_path = target_dir.join(&file_name);
+    let pretty = serde_json::to_string_pretty(&parsed)
+        .map_err(|e| format!("Failed to serialize package payload: {e}"))?;
+    fs::write(&target_path, &pretty)
+        .map_err(|e| format!("Failed to write package file {}: {e}", target_path.display()))?;
+
+    Ok(InstallPackageResult {
+        package_id: safe_id,
+        kind: normalized_kind,
+        installed_path: target_path.to_string_lossy().to_string(),
+        sha256: sha256_hex(pretty.as_bytes()),
+        installed_at: Utc::now().to_rfc3339(),
+    })
+}
+
+#[tauri::command]
+pub async fn marketplace_sync_remote(
+    url: Option<String>,
+    state: State<'_, Arc<MarketplaceState>>,
+) -> Result<MarketplaceSyncResult, String> {
+    let target_url = url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(resolve_marketplace_base_url);
+    Ok(marketplace_sync_remote_impl(state.inner().as_ref(), &target_url).await)
+}
+
+#[tauri::command]
+pub fn marketplace_install_package(
+    kind: String,
+    package_id: String,
+    payload_json: String,
+) -> Result<InstallPackageResult, String> {
+    marketplace_install_package_impl(&kind, &package_id, &payload_json, None, None)
 }
 
 #[tauri::command]
@@ -926,5 +1398,272 @@ mod tests {
 
         let none = state.search_impl(Some("godot"), Some(MarketplaceCategory::Theme));
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn test_resolve_marketplace_base_url_default_and_override() {
+        let prev = std::env::var_os(MARKETPLACE_URL_ENV);
+        std::env::remove_var(MARKETPLACE_URL_ENV);
+        assert_eq!(resolve_marketplace_base_url(), DEFAULT_MARKETPLACE_URL);
+
+        std::env::set_var(MARKETPLACE_URL_ENV, "  http://127.0.0.1:50001/v1/packages  ");
+        assert_eq!(
+            resolve_marketplace_base_url(),
+            "http://127.0.0.1:50001/v1/packages"
+        );
+
+        std::env::set_var(MARKETPLACE_URL_ENV, "   ");
+        assert_eq!(resolve_marketplace_base_url(), DEFAULT_MARKETPLACE_URL);
+
+        if let Some(v) = prev {
+            std::env::set_var(MARKETPLACE_URL_ENV, v);
+        } else {
+            std::env::remove_var(MARKETPLACE_URL_ENV);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_sync_remote_200_304_etag_and_offline_fallback() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let dir = temp_cache_dir("sync_remote");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url = format!("http://{addr}/v1/packages");
+
+        let v1_items = vec![MarketplaceCatalogItem {
+            id: "noven.theme.remote-v1".to_string(),
+            name: "Remote Theme V1".to_string(),
+            publisher: "Noven Team".to_string(),
+            version: "1.0.0".to_string(),
+            description: "Synced from local mock server".to_string(),
+            category: MarketplaceCategory::Theme,
+            trust_level: TrustLevel::Verified,
+            downloads: 42,
+            signature: None,
+        }];
+        let v1_body = serde_json::to_string(&v1_items).unwrap();
+
+        let server_task = tokio::spawn(async move {
+            // Request 1: no If-None-Match -> 200 OK with ETag "cat-v1"
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(!req.to_ascii_lowercase().contains("if-none-match:"));
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"cat-v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                v1_body.len(),
+                v1_body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+            drop(sock);
+
+            // Request 2: expects If-None-Match: "cat-v1" -> 304 Not Modified
+            let (mut sock2, _) = listener.accept().await.unwrap();
+            let mut buf2 = [0u8; 4096];
+            let n2 = sock2.read(&mut buf2).await.unwrap();
+            let req2 = String::from_utf8_lossy(&buf2[..n2]).to_ascii_lowercase();
+            assert!(
+                req2.contains("if-none-match: \"cat-v1\""),
+                "expected If-None-Match header, got:\n{req2}"
+            );
+            let resp2 = "HTTP/1.1 304 Not Modified\r\nETag: \"cat-v1\"\r\nConnection: close\r\n\r\n";
+            sock2.write_all(resp2.as_bytes()).await.unwrap();
+            drop(sock2);
+        });
+
+        let state = MarketplaceState::with_defaults();
+
+        // 1. Remote 200 OK populates cache & ETag sidecar
+        let res1 = marketplace_sync_remote_with_cache_dir(&state, &url, &dir).await;
+        assert_eq!(res1.source, "remote");
+        assert!(!res1.not_modified);
+        assert_eq!(res1.etag.as_deref(), Some("\"cat-v1\""));
+        assert_eq!(res1.items.len(), 1);
+        assert_eq!(res1.items[0].id, "noven.theme.remote-v1");
+        assert!(res1.warning.is_none());
+        assert!(dir.join(CATALOG_ETAG_FILE).is_file());
+
+        // 2. Conditional request hits 304 Not Modified and reuses cache
+        let res2 = marketplace_sync_remote_with_cache_dir(&state, &url, &dir).await;
+        assert_eq!(res2.source, "cache_304");
+        assert!(res2.not_modified);
+        assert_eq!(res2.etag.as_deref(), Some("\"cat-v1\""));
+        assert_eq!(res2.items.len(), 1);
+        assert_eq!(res2.items[0].id, "noven.theme.remote-v1");
+        assert!(res2.warning.is_none());
+
+        server_task.await.unwrap();
+
+        // 3. Offline fallback after server is gone returns cached catalog + warning
+        let dead_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dead_port = dead_listener.local_addr().unwrap().port();
+        drop(dead_listener);
+        let dead_url = format!("http://127.0.0.1:{dead_port}/v1/packages");
+
+        let res3 = marketplace_sync_remote_with_cache_dir(&state, &dead_url, &dir).await;
+        assert_eq!(res3.source, "offline_cache");
+        assert!(!res3.not_modified);
+        assert_eq!(res3.etag.as_deref(), Some("\"cat-v1\""));
+        assert_eq!(res3.items.len(), 1);
+        assert_eq!(res3.items[0].id, "noven.theme.remote-v1");
+        assert!(res3.warning.is_some());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_install_package_rejects_traversal_and_css_injection_and_js() {
+        let themes_dir = temp_cache_dir("install_themes");
+        let ext_dir = temp_cache_dir("install_exts");
+        let _ = fs::remove_dir_all(&themes_dir);
+        let _ = fs::remove_dir_all(&ext_dir);
+
+        let clean_theme = serde_json::json!({
+            "schema_version": 1,
+            "id": "obsidian-amber",
+            "name": "Obsidian Amber",
+            "variant": "dark",
+            "ui_tokens": {
+                "--bg-primary": "#0a0a10",
+                "--accent": "#f59e0b"
+            }
+        })
+        .to_string();
+
+        // Path traversal / separator / NUL rejections
+        for bad_id in [
+            "../evil",
+            "a/b",
+            "a\\b",
+            "foo\0bar",
+            ".hidden",
+            "C:evil",
+            "a..b",
+            "",
+        ] {
+            let err = marketplace_install_package_impl(
+                "theme",
+                bad_id,
+                &clean_theme,
+                Some(&themes_dir),
+                Some(&ext_dir),
+            )
+            .unwrap_err();
+            assert!(
+                err.contains("Invalid package_id"),
+                "expected invalid package_id error for {bad_id:?}, got: {err}"
+            );
+        }
+
+        // CSS injection rejections
+        for bad_css in [
+            "url(https://evil.test/leak.png)",
+            "URL (data:image/svg+xml,evil)",
+            "@import 'https://evil.test/x.css';",
+            "expression(alert(1))",
+            "<script>alert(1)</script>",
+            "javascript:alert(1)",
+        ] {
+            let bad_theme = serde_json::json!({
+                "schema_version": 1,
+                "id": "evil-theme",
+                "ui_tokens": { "--bg": bad_css }
+            })
+            .to_string();
+            let err = marketplace_install_package_impl(
+                "theme",
+                "evil-theme",
+                &bad_theme,
+                Some(&themes_dir),
+                Some(&ext_dir),
+            )
+            .unwrap_err();
+            assert!(
+                err.contains("CSS injection"),
+                "expected CSS injection error for {bad_css:?}, got: {err}"
+            );
+        }
+
+        // Executable / JS rejections for extension & pack
+        let with_js_main = serde_json::json!({
+            "name": "bad-ext",
+            "main": "./dist/index.js"
+        })
+        .to_string();
+        assert!(marketplace_install_package_impl(
+            "extension",
+            "bad.ext",
+            &with_js_main,
+            Some(&themes_dir),
+            Some(&ext_dir),
+        )
+        .unwrap_err()
+        .contains("main"));
+
+        let with_exe_file = serde_json::json!({
+            "name": "bad-pack",
+            "files": ["bin/hook.exe"]
+        })
+        .to_string();
+        assert!(marketplace_install_package_impl(
+            "pack",
+            "bad.pack",
+            &with_exe_file,
+            Some(&themes_dir),
+            Some(&ext_dir),
+        )
+        .unwrap_err()
+        .contains("Rejected executable/script"));
+
+        // Clean disk install: theme -> <id>.nvtheme
+        let theme_res = marketplace_install_package_impl(
+            "theme",
+            "community.theme.obsidian-amber",
+            &clean_theme,
+            Some(&themes_dir),
+            Some(&ext_dir),
+        )
+        .expect("clean theme should install");
+        let expected_theme_path = themes_dir.join("community.theme.obsidian-amber.nvtheme");
+        assert!(expected_theme_path.is_file());
+        assert_eq!(
+            PathBuf::from(&theme_res.installed_path),
+            expected_theme_path
+        );
+        assert_eq!(theme_res.sha256.len(), 64);
+
+        // Clean disk install: pack -> <id>.json
+        let clean_pack = serde_json::json!({
+            "id": "noven.pack.godot-csharp",
+            "name": "Godot & C# Pack",
+            "version": "1.0.0",
+            "contributes": {
+                "grammars": [
+                    { "language": "gdscript", "scopeName": "source.gdscript", "path": "syntaxes/gdscript.tmLanguage.json" }
+                ]
+            }
+        })
+        .to_string();
+        let pack_res = marketplace_install_package_impl(
+            "pack",
+            "noven.pack.godot-csharp",
+            &clean_pack,
+            Some(&themes_dir),
+            Some(&ext_dir),
+        )
+        .expect("clean pack should install");
+        let expected_pack_path = ext_dir.join("noven.pack.godot-csharp.json");
+        assert!(expected_pack_path.is_file());
+        assert_eq!(PathBuf::from(&pack_res.installed_path), expected_pack_path);
+        assert_eq!(pack_res.kind, "pack");
+
+        let _ = fs::remove_dir_all(&themes_dir);
+        let _ = fs::remove_dir_all(&ext_dir);
     }
 }
