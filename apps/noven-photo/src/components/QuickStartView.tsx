@@ -1,11 +1,13 @@
-import { type Component, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
+import { type Component, createSignal, For, Show } from 'solid-js';
 import ClipboardPaste from 'lucide-solid/icons/clipboard-paste';
 import FilePlus from 'lucide-solid/icons/file-plus';
 import FolderOpen from 'lucide-solid/icons/folder-open';
 import ImageIcon from 'lucide-solid/icons/image';
 import Plus from 'lucide-solid/icons/plus';
+import Settings from 'lucide-solid/icons/settings';
 import { DEFAULT_CANVAS_PRESETS } from '../engine/canvasEngine';
 import type { RecentPhotoItem } from '../types/photo';
+import { photoSettings, setPhotoSettingsOpen } from '../utils/photoSettings';
 
 export interface QuickStartViewProps {
   onCreateCanvas: (
@@ -47,43 +49,16 @@ function formatShortDate(iso: string): string {
 export const QuickStartView: Component<QuickStartViewProps> = (props) => {
   const [customWidth, setCustomWidth] = createSignal(512);
   const [customHeight, setCustomHeight] = createSignal(512);
-  const [canvasBg, setCanvasBg] = createSignal<CanvasBgOption>('transparent');
-  const [gridEnabled, setGridEnabled] = createSignal(false);
+  const [canvasBg, setCanvasBg] = createSignal<CanvasBgOption>(photoSettings().defaultBg);
+  const [gridEnabled, setGridEnabled] = createSignal(photoSettings().defaultGrid > 0);
 
   const clampedWidth = () => Math.max(1, Math.min(8192, Math.round(customWidth() || 1)));
   const clampedHeight = () => Math.max(1, Math.min(8192, Math.round(customHeight() || 1)));
-  const activeGrid = () => (gridEnabled() ? 16 : 0);
+  const activeGrid = () => (gridEnabled() ? (photoSettings().defaultGrid || 16) : 0);
 
   const handleCreateCustom = () => {
     props.onCreateCanvas(clampedWidth(), clampedHeight(), canvasBg(), activeGrid());
   };
-
-  createEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
-      ) {
-        return;
-      }
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
-      const key = e.key.toLowerCase();
-      if (key === 'n') {
-        e.preventDefault();
-        handleCreateCustom();
-      } else if (key === 'o') {
-        e.preventDefault();
-        props.onOpenFile();
-      } else if (key === 'v') {
-        e.preventDefault();
-        props.onPasteClipboard();
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    onCleanup(() => window.removeEventListener('keydown', onKeyDown));
-  });
 
   const recentList = () => props.recentFiles ?? [];
 
@@ -115,6 +90,16 @@ export const QuickStartView: Component<QuickStartViewProps> = (props) => {
               </span>
             )}
           </Show>
+          <button
+            type="button"
+            class="photo-btn photo-btn-icon photo-btn-sm"
+            data-testid="photo-settings-btn"
+            title="Ustawienia (Ctrl+,)"
+            aria-label="Ustawienia"
+            onClick={() => setPhotoSettingsOpen(true)}
+          >
+            <Settings size={14} />
+          </button>
         </div>
       </header>
 

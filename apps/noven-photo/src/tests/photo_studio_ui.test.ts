@@ -79,7 +79,7 @@ describe('QuickStartView (PHOTO-01)', () => {
     expect(presetCards.length).toBe(6);
 
     (container.querySelector('[data-testid="photo-preset-sprite-256"]') as HTMLButtonElement).click();
-    expect(onCreateCanvas).toHaveBeenCalledWith(256, 256, 'transparent', 0);
+    expect(onCreateCanvas).toHaveBeenCalledWith(256, 256, 'transparent', 16);
 
     (container.querySelector('[data-testid="photo-qs-open"]') as HTMLButtonElement).click();
     expect(onOpenFile).toHaveBeenCalledWith();

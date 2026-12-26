@@ -7,6 +7,8 @@ import RotateCw from 'lucide-solid/icons/rotate-cw';
 import Scissors from 'lucide-solid/icons/scissors';
 import Slash from 'lucide-solid/icons/slash';
 import Square from 'lucide-solid/icons/square';
+import Trash from 'lucide-solid/icons/trash';
+import X from 'lucide-solid/icons/x';
 import {
   activeTool,
   bgParams,
@@ -33,6 +35,7 @@ export interface ToolOptionsBarProps {
   onFlipV?: () => void;
   onTrim?: () => void;
   onClearSelection?: () => void;
+  onDeleteSelection?: () => void;
 }
 
 const SHAPE_OPTIONS: { kind: ShapeKind; label: string }[] = [
@@ -331,18 +334,33 @@ export const ToolOptionsBar: Component<ToolOptionsBarProps> = (props) => {
                   </span>
                 )}
               </Show>
-              <Show when={selection()}>
-                <button
-                  type="button"
-                  class="photo-btn photo-btn-sm"
-                  onClick={() => props.onClearSelection?.()}
-                >
-                  Clear
-                </button>
-              </Show>
             </div>
           </Match>
         </Switch>
+
+        <Show when={selection()}>
+          <span class="photo-divider-v" />
+          <button
+            type="button"
+            class="photo-btn photo-btn-sm photo-btn-danger"
+            data-testid="photo-delete-selection-btn"
+            title="Usuń zaznaczony obszar (Del)"
+            onClick={() => props.onDeleteSelection?.()}
+          >
+            <Trash size={12} />
+            <span>Usuń (Del)</span>
+          </button>
+          <button
+            type="button"
+            class="photo-btn photo-btn-sm"
+            data-testid="photo-clear-selection-btn"
+            title="Odznacz zaznaczenie (Esc)"
+            onClick={() => props.onClearSelection?.()}
+          >
+            <X size={12} />
+            <span>Odznacz (Esc)</span>
+          </button>
+        </Show>
       </div>
 
       <div class="photo-options-section">

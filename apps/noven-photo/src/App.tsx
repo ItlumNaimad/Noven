@@ -1,7 +1,8 @@
-import { type Component, Show, createSignal, onMount } from 'solid-js';
+import { type Component, Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
 import '@noven/ui-tokens/tokens.css';
 import './styles/photo.css';
 import { ExportModal } from './components/ExportModal';
+import { PhotoSettingsModal } from './components/PhotoSettingsModal';
 import { QuickStartView } from './components/QuickStartView';
 import { StudioWorkspace } from './components/StudioWorkspace';
 import {
@@ -19,8 +20,10 @@ import {
   setActiveView,
   setExportModalOpen,
   setPhotoDoc,
+  setPixelGrid,
 } from './stores/photoStore';
 import type { PhotoDocument, PhotoLayer, RecentPhotoItem } from './types/photo';
+import { photoSettings, photoSettingsOpen, setPhotoSettingsOpen } from './utils/photoSettings';
 
 function fileNameFromPath(path: string): string {
   const parts = path.split(/[/\\]/);
@@ -84,9 +87,10 @@ export const App: Component = () => {
     width: number,
     height: number,
     bg: 'transparent' | 'black' | 'white',
-    _grid: number,
+    grid: number,
   ) => {
     newDocument('Untitled', width, height, bg, linkedProject());
+    setPixelGrid(grid > 0);
     setActiveView('studio');
   };
 
@@ -224,7 +228,54 @@ export const App: Component = () => {
     }
   };
 
+  createEffect(() => {
+    const s = photoSettings();
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-photo-theme', s.theme);
+      document.documentElement.setAttribute('data-checkerboard', s.checkerboard);
+    }
+  });
+
   onMount(() => {
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+
+      const isComma = e.code === 'Comma' || e.key === ',';
+      if (isComma && !e.shiftKey) {
+        e.preventDefault();
+        setPhotoSettingsOpen(!photoSettingsOpen());
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+
+      if (e.shiftKey) return;
+
+      const key = e.key.toLowerCase();
+      if (e.code === 'KeyN' || key === 'n') {
+        e.preventDefault();
+        const s = photoSettings();
+        handleCreateCanvas(512, 512, s.defaultBg, s.defaultGrid);
+      } else if (e.code === 'KeyO' || key === 'o') {
+        e.preventDefault();
+        void handleOpenFile();
+      } else if ((e.code === 'KeyV' || key === 'v') && activeView() === 'quickstart') {
+        e.preventDefault();
+        void handlePasteClipboard();
+      }
+    };
+
+    window.addEventListener('keydown', onGlobalKeyDown);
+    onCleanup(() => window.removeEventListener('keydown', onGlobalKeyDown));
+
     void (async () => {
       try {
         const [context] = await Promise.all([
@@ -262,51 +313,67 @@ export const App: Component = () => {
 
   return (
     <div
-      class="photo-app-shell"
+      class="photo-app-root"
+      data-photo-theme={photoSettings().theme}
+      data-checkerboard={photoSettings().checkerboard}
       style={{
         width: '100%',
         height: '100%',
-        'background-color': 'var(--photo-bg, #0b0b0e)',
-        color: 'var(--photo-text, #e4e4e7)',
-        'font-family': 'var(--font-ui, "Inter", system-ui, sans-serif)',
-        overflow: 'hidden',
+        zoom: String(photoSettings().uiZoom),
       }}
     >
-      <Show
-        when={activeView() === 'studio'}
-        fallback={
-          <QuickStartView
-            onCreateCanvas={handleCreateCanvas}
-            onOpenFile={(path?: string) => void handleOpenFile(path)}
-            onPasteClipboard={() => void handlePasteClipboard()}
-            linkedProject={linkedProject()}
-            recentFiles={recentFiles()}
-          />
-        }
-      >
-        <StudioWorkspace
-          onOpenExport={() => setExportModalOpen(true)}
-          onBackToStart={() => setActiveView('quickstart')}
-        />
-      </Show>
-
-      <ExportModal
-        open={exportModalOpen()}
-        onClose={() => setExportModalOpen(false)}
-        document={photoDoc()}
-        onExportComplete={(savedPath) => {
-          const doc = photoDoc();
-          if (doc) {
-            setPhotoDoc({
-              ...doc,
-              path: savedPath,
-              dirty: false,
-              updatedAt: new Date().toISOString(),
-            });
-          }
-          void refreshRecentFiles();
+      <div
+        class="photo-app-shell"
+        style={{
+          width: '100%',
+          height: '100%',
+          'background-color': 'var(--photo-bg, #0b0b0e)',
+          color: 'var(--photo-text, #e4e4e7)',
+          'font-family': 'var(--font-ui, "Inter", system-ui, sans-serif)',
+          overflow: 'hidden',
         }}
-      />
+      >
+        <Show
+          when={activeView() === 'studio'}
+          fallback={
+            <QuickStartView
+              onCreateCanvas={handleCreateCanvas}
+              onOpenFile={(path?: string) => void handleOpenFile(path)}
+              onPasteClipboard={() => void handlePasteClipboard()}
+              linkedProject={linkedProject()}
+              recentFiles={recentFiles()}
+            />
+          }
+        >
+          <StudioWorkspace
+            onOpenExport={() => setExportModalOpen(true)}
+            onBackToStart={() => setActiveView('quickstart')}
+          />
+        </Show>
+
+        <ExportModal
+          open={exportModalOpen()}
+          onClose={() => setExportModalOpen(false)}
+          document={photoDoc()}
+          onExportComplete={(savedPath) => {
+            const doc = photoDoc();
+            if (doc) {
+              setPhotoDoc({
+                ...doc,
+                path: savedPath,
+                dirty: false,
+                updatedAt: new Date().toISOString(),
+              });
+            }
+            void refreshRecentFiles();
+          }}
+        />
+
+        <PhotoSettingsModal
+          open={photoSettingsOpen()}
+          onClose={() => setPhotoSettingsOpen(false)}
+        />
+      </div>
     </div>
   );
 };
