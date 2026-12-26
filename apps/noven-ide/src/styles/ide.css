@@ -2852,3 +2852,66 @@ button {
 .output-log-line--bridge {
   color: var(--text-secondary, #c7c4d7);
 }
+
+/* Sprint 5: SearchPanel, GitPanel & ThemePickerModal (#56, #57, #59) */
+.sidebar-panel-stack {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sidebar-panel-primary {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.sidebar-todo-section,
+.sidebar-conflicts-section {
+  border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  max-height: 36%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sidebar-conflicts-section {
+  border-top: none;
+  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  max-height: 32%;
+  overflow-y: auto;
+  padding-bottom: 4px;
+}
+
+.sidebar-todo-list {
+  overflow-y: auto;
+  padding: 0 6px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.workspace-search-panel button:hover,
+.git-panel button:hover:not(:disabled) {
+  background: var(--bg-hover, rgba(255, 255, 255, 0.06));
+}
+
+.workspace-search-panel [data-testid="search-hit-row"]:hover {
+  background: var(--bg-secondary, #1f1f22);
+  color: var(--text-primary, #e4e1e6);
+}
+
+.git-panel [data-testid="git-commit-btn"]:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.ide-theme-modal button {
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.ide-theme-modal button:hover:not(:disabled) {
+  border-color: var(--accent-border, rgba(99, 102, 241, 0.42));
+}

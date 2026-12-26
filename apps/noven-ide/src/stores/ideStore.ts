@@ -1,5 +1,5 @@
 import { batch, createMemo, createSignal } from 'solid-js';
-import { THEMES, themeManager } from '@noven/ui-tokens';
+import { THEMES, themeManager, type NvThemeV1 } from '@noven/ui-tokens';
 import { ideApi } from '../services/ideApi';
 import {
   clampIdeFontSize,
@@ -1001,11 +1001,29 @@ async function applyThemeSelection(
   themeIdOrSlug: string,
   nextAccentColor?: string,
   customThemePath?: string | null,
-  syncToApp = true
+  syncToApp = true,
+  nvThemeOverride?: NvThemeV1
 ): Promise<void> {
   const accent = nextAccentColor ?? accentColor();
 
   try {
+    if (nvThemeOverride) {
+      const applied = themeManager.applyNvTheme(nvThemeOverride);
+      batch(() => {
+        setActiveTheme(applied.id);
+        if (applied.ui_tokens['--accent']) {
+          setAccentColor(applied.ui_tokens['--accent']);
+        } else if (nextAccentColor) {
+          setAccentColor(nextAccentColor);
+        }
+        editorStore.setSyntaxTokens(applied.syntax_tokens);
+      });
+      if (syncToApp) {
+        await ideApi.setActiveThemeBridge(applied.id, accent, customThemePath ?? null);
+      }
+      return;
+    }
+
     if (!THEMES[themeIdOrSlug]) {
       const nvTheme = await ideApi.getThemeBridge(themeIdOrSlug);
       if (nvTheme) {

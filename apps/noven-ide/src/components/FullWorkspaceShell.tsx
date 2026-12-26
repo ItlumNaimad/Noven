@@ -55,6 +55,7 @@ import { ConflictDiffView } from './ConflictDiffView';
 import { ContextHudPanel } from './ContextHudPanel';
 import { DebugPanel } from './DebugPanel';
 import { ExtensionsPermissionsPanel } from './ExtensionsPermissionsPanel';
+import { GitPanel } from './GitPanel';
 import {
   IdeCommandPalette,
   type IdeCommandItem,
@@ -66,6 +67,7 @@ import {
   type MarketplaceCategoryFilter,
   type MarketplaceItem,
 } from './MarketplacePanel';
+import { SearchPanel } from './SearchPanel';
 import { StatusBar } from './StatusBar';
 import { TerminalPanel } from './TerminalPanel';
 
@@ -159,7 +161,6 @@ const TreeBranch: Component<TreeBranchProps> = (props) => {
 
 export const FullWorkspaceShell: Component = () => {
   const [expandedDirs, setExpandedDirs] = createSignal<Record<string, boolean>>({});
-  const [searchQuery, setSearchQuery] = createSignal('');
   const [forceUnlockedIds, setForceUnlockedIds] = createSignal<Record<string, boolean>>({});
   const [saving, setSaving] = createSignal(false);
   const [marketplaceItems, setMarketplaceItems] = createSignal<MarketplaceItem[] | undefined>(
@@ -220,6 +221,12 @@ export const FullWorkspaceShell: Component = () => {
           setPaletteMode('files');
           setPaletteOpen(true);
         }
+        return;
+      }
+
+      if (key === 'f' && e.shiftKey) {
+        e.preventDefault();
+        ideStore.setActiveActivityPanel('search');
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -329,18 +336,6 @@ export const FullWorkspaceShell: Component = () => {
     return Object.entries(byId)
       .filter(([, task]) => !task.completed_at)
       .map(([id, task]) => ({ id, task }));
-  });
-
-  const filteredTodos = createMemo(() => {
-    const q = searchQuery().trim().toLowerCase();
-    const list = ideStore.todoItems();
-    if (!q) return list;
-    return list.filter(
-      (t) =>
-        t.title.toLowerCase().includes(q) ||
-        t.file_path.toLowerCase().includes(q) ||
-        (t.task_id?.toLowerCase().includes(q) ?? false)
-    );
   });
 
   const previewHtml = createMemo(() => {
@@ -816,98 +811,75 @@ export const FullWorkspaceShell: Component = () => {
           </Show>
 
           <Show when={ideStore.activeActivityPanel() === 'search'}>
-            <div class="explorer-head-row">
-              <span class="explorer-ws-name">TODO(@noven) Search</span>
-            </div>
-            <div class="explorer-search-box">
-              <input
-                type="text"
-                class="explorer-search-input"
-                value={searchQuery()}
-                onInput={(e) => setSearchQuery(e.currentTarget.value)}
-                placeholder="Filter TODO(@noven) or atom..."
-              />
-            </div>
-            <div class="explorer-tree-scroll">
-              <Show
-                when={filteredTodos().length > 0}
-                fallback={<div class="explorer-empty">No matching TODO(@noven) annotations.</div>}
-              >
-                <For each={filteredTodos()}>
-                  {(todo) => (
-                    <button
-                      type="button"
-                      class="sidebar-todo-row"
-                      onClick={() => {
-                        if (todo.task_id) {
-                          ideStore.setSelectedAtomId(todo.task_id);
-                          ideStore.setShowContextHud(true);
-                        }
-                        void editorStore.jumpToLine(todo.file_path, todo.line);
-                      }}
-                    >
-                      <span class="sidebar-todo-title">{todo.title}</span>
-                      <span class="sidebar-todo-meta">
-                        {todo.rel_path ?? todo.file_path}:{todo.line}
-                      </span>
-                    </button>
-                  )}
-                </For>
+            <div class="sidebar-panel-stack">
+              <div class="sidebar-panel-primary">
+                <SearchPanel
+                  rootPath={ideStore.workspacePath()}
+                  onOpenHit={(filePath, line, col) => {
+                    void editorStore.jumpToLine(filePath, line, col);
+                  }}
+                />
+              </div>
+              <Show when={ideStore.todoItems().length > 0}>
+                <div class="sidebar-todo-section">
+                  <div class="sidebar-group-title">
+                    TODO(@noven) ({ideStore.todoItems().length})
+                  </div>
+                  <div class="sidebar-todo-list">
+                    <For each={ideStore.todoItems()}>
+                      {(todo) => (
+                        <button
+                          type="button"
+                          class="sidebar-todo-row"
+                          onClick={() => {
+                            if (todo.task_id) {
+                              ideStore.setSelectedAtomId(todo.task_id);
+                              ideStore.setShowContextHud(true);
+                            }
+                            void editorStore.jumpToLine(todo.file_path, todo.line);
+                          }}
+                        >
+                          <span class="sidebar-todo-title">{todo.title}</span>
+                          <span class="sidebar-todo-meta">
+                            {todo.rel_path ?? todo.file_path}:{todo.line}
+                          </span>
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </div>
               </Show>
             </div>
           </Show>
 
           <Show when={ideStore.activeActivityPanel() === 'git'}>
-            <div class="explorer-head-row">
-              <span class="explorer-ws-name">
-                Git {ideStore.gitStatus()?.branch ? `(${ideStore.gitStatus()!.branch})` : ''}
-              </span>
-            </div>
-            <div class="explorer-tree-scroll">
+            <div class="sidebar-panel-stack">
               <Show when={ideStore.conflicts().length > 0}>
-                <div class="sidebar-group-title">3-Way Sync Conflicts</div>
-                <For each={ideStore.conflicts()}>
-                  {(conflict) => (
-                    <button
-                      type="button"
-                      class="sidebar-todo-row sidebar-todo-row--conflict"
-                      onClick={() => editorStore.openConflictTab(conflict)}
-                    >
-                      <span class="sidebar-todo-title">
-                        {conflict.resource_path ?? conflict.endpoint}
-                      </span>
-                      <span class="sidebar-todo-meta">Open IDE-05 3-Way Diff</span>
-                    </button>
-                  )}
-                </For>
+                <div class="sidebar-conflicts-section">
+                  <div class="sidebar-group-title">3-Way Sync Conflicts</div>
+                  <For each={ideStore.conflicts()}>
+                    {(conflict) => (
+                      <button
+                        type="button"
+                        class="sidebar-todo-row sidebar-todo-row--conflict"
+                        onClick={() => editorStore.openConflictTab(conflict)}
+                      >
+                        <span class="sidebar-todo-title">
+                          {conflict.resource_path ?? conflict.endpoint}
+                        </span>
+                        <span class="sidebar-todo-meta">Open IDE-05 3-Way Diff</span>
+                      </button>
+                    )}
+                  </For>
+                </div>
               </Show>
-
-              <div class="sidebar-group-title">Working Tree</div>
-              <Show
-                when={
-                  (ideStore.gitStatus()?.modified_files.length ?? 0) +
-                    (ideStore.gitStatus()?.untracked_files.length ?? 0) >
-                  0
-                }
-                fallback={<div class="explorer-empty">Working tree clean.</div>}
-              >
-                <For each={ideStore.gitStatus()?.modified_files ?? []}>
-                  {(file) => (
-                    <div class="tree-node-row">
-                      <span class="tree-git-badge">M</span>
-                      <span class="tree-node-name">{file}</span>
-                    </div>
-                  )}
-                </For>
-                <For each={ideStore.gitStatus()?.untracked_files ?? []}>
-                  {(file) => (
-                    <div class="tree-node-row">
-                      <span class="tree-git-badge">U</span>
-                      <span class="tree-node-name">{file}</span>
-                    </div>
-                  )}
-                </For>
-              </Show>
+              <GitPanel
+                rootPath={ideStore.workspacePath()}
+                onChanged={() => {
+                  const ws = ideStore.workspacePath();
+                  if (ws) void ideStore.refreshWorkspaceFiles(ws);
+                }}
+              />
             </div>
           </Show>
 

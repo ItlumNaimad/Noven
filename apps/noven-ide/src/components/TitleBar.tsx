@@ -1,4 +1,4 @@
-import { type Component, For, Show, createMemo } from 'solid-js';
+import { type Component, For, Show, createMemo, createSignal } from 'solid-js';
 import AlertTriangle from 'lucide-solid/icons/triangle-alert';
 import CheckCircle2 from 'lucide-solid/icons/circle-check';
 import GitCompare from 'lucide-solid/icons/git-compare';
@@ -14,6 +14,7 @@ import { THEMES } from '@noven/ui-tokens';
 import { ideStore } from '../stores/ideStore';
 import { editorStore } from '../stores/editorStore';
 import type { SyncStatusState } from '../types/ide';
+import { ThemePickerModal } from './ThemePickerModal';
 
 export interface SyncPillPresentation {
   label: string;
@@ -60,6 +61,7 @@ export function formatSyncPill(sync: SyncStatusState): SyncPillPresentation {
 }
 
 export const TitleBar: Component = () => {
+  const [themePickerOpen, setThemePickerOpen] = createSignal(false);
   const syncView = createMemo(() => formatSyncPill(ideStore.syncState()));
   const activeTab = createMemo(() => editorStore.activeTab());
 
@@ -195,6 +197,17 @@ export const TitleBar: Component = () => {
         <button
           type="button"
           class="ide-titlebar-icon-btn"
+          data-testid="open-theme-picker-btn"
+          onClick={() => setThemePickerOpen(true)}
+          title="Open Theme Picker (.nvtheme)"
+          aria-label="Open Theme Picker"
+        >
+          <Palette size={14} />
+        </button>
+
+        <button
+          type="button"
+          class="ide-titlebar-icon-btn"
           onClick={handleCycleBuiltinTheme}
           title="Cycle Dark / Midnight / Light theme"
           aria-label="Cycle theme"
@@ -218,6 +231,21 @@ export const TitleBar: Component = () => {
           </button>
         </Show>
       </div>
+
+      <ThemePickerModal
+        open={themePickerOpen()}
+        activeThemeId={ideStore.activeTheme()}
+        onClose={() => setThemePickerOpen(false)}
+        onSelectTheme={(id, theme) => {
+          void ideStore.applyThemeSelection(
+            id,
+            theme.ui_tokens['--accent'] ?? undefined,
+            null,
+            true,
+            theme
+          );
+        }}
+      />
     </header>
   );
 };
