@@ -1,5 +1,12 @@
 .sidebar {
   width: 68px;
+  height: 100%;
+  max-height: 100vh;
+  flex-shrink: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  box-sizing: border-box;
   background: color-mix(in srgb, var(--sidebar-bg) 95%, transparent);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
@@ -10,6 +17,10 @@
   padding: 16px 0;
   z-index: var(--z-sidebar);
   box-shadow: var(--shadow-md);
+}
+
+.sidebar::-webkit-scrollbar {
+  display: none;
 }
 
 .sidebar-logo {
@@ -36,16 +47,24 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   width: 100%;
   align-items: center;
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
   padding: 0 4px;
+}
+
+.project-list::-webkit-scrollbar {
+  display: none;
 }
 
 .sidebar-icon {
   width: 42px;
   height: 42px;
+  flex-shrink: 0;
   border-radius: var(--radius-lg);
   background: var(--sidebar-icon-bg);
   border: 1px solid var(--border-subtle);
@@ -103,6 +122,36 @@
   flex-direction: column;
   gap: 10px;
   align-items: center;
+  flex-shrink: 0;
+  padding-bottom: 4px;
+}
+
+@media (max-height: 760px) {
+  .sidebar {
+    padding: 10px 0;
+  }
+
+  .sidebar-logo {
+    margin-bottom: 10px;
+    font-size: 20px;
+  }
+
+  .sidebar-icon {
+    width: 36px;
+    height: 36px;
+  }
+
+  .project-list {
+    gap: 8px;
+  }
+
+  .sidebar-bottom {
+    gap: 6px;
+  }
+
+  .sidebar-divider {
+    margin: 6px 0;
+  }
 }
 
 .project-context-panel {
