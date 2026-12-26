@@ -2,6 +2,7 @@ import type {
   BgRemovalParams,
   BlendMode,
   CanvasPreset,
+  SelectionRect,
   ShapeKind,
   TrimBounds,
 } from '../types/photo';
@@ -797,5 +798,142 @@ export function base64ToBytes(b64: string): Uint8Array {
     if (c2 >= 0 && ptr < out.length) out[ptr++] = ((c1 & 0x0f) << 4) | (c2 >> 2);
     if (c3 >= 0 && ptr < out.length) out[ptr++] = ((c2 & 0x03) << 6) | c3;
   }
+  return out;
+}
+
+function clampSelectionRect(
+  width: number,
+  height: number,
+  rect: SelectionRect,
+): { x0: number; y0: number; x1: number; y1: number } | null {
+  if (
+    width <= 0 ||
+    height <= 0 ||
+    !Number.isFinite(rect.x) ||
+    !Number.isFinite(rect.y) ||
+    !Number.isFinite(rect.width) ||
+    !Number.isFinite(rect.height) ||
+    rect.width <= 0 ||
+    rect.height <= 0
+  ) {
+    return null;
+  }
+
+  const x0 = Math.max(0, Math.floor(rect.x));
+  const y0 = Math.max(0, Math.floor(rect.y));
+  const x1 = Math.min(width, Math.ceil(rect.x + rect.width));
+  const y1 = Math.min(height, Math.ceil(rect.y + rect.height));
+  if (x1 <= x0 || y1 <= y0) return null;
+  return { x0, y0, x1, y1 };
+}
+
+export function clearRectInBuffer(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  rect: SelectionRect,
+): { data: Uint8ClampedArray; cleared: number } {
+  const out = new Uint8ClampedArray(data);
+  if (width <= 0 || height <= 0 || out.length < width * height * 4) {
+    return { data: out, cleared: 0 };
+  }
+
+  const bounds = clampSelectionRect(width, height, rect);
+  if (!bounds) {
+    return { data: out, cleared: 0 };
+  }
+
+  let cleared = 0;
+  for (let y = bounds.y0; y < bounds.y1; y++) {
+    const rowOffset = y * width * 4;
+    for (let x = bounds.x0; x < bounds.x1; x++) {
+      const idx = rowOffset + x * 4;
+      if (out[idx + 3] > 0) cleared++;
+      out[idx] = 0;
+      out[idx + 1] = 0;
+      out[idx + 2] = 0;
+      out[idx + 3] = 0;
+    }
+  }
+
+  return { data: out, cleared };
+}
+
+export function extractRectFromBuffer(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  rect: SelectionRect,
+): { data: Uint8ClampedArray; width: number; height: number } {
+  if (width <= 0 || height <= 0 || data.length < width * height * 4) {
+    return { data: new Uint8ClampedArray(0), width: 0, height: 0 };
+  }
+
+  const bounds = clampSelectionRect(width, height, rect);
+  if (!bounds) {
+    return { data: new Uint8ClampedArray(0), width: 0, height: 0 };
+  }
+
+  const outWidth = bounds.x1 - bounds.x0;
+  const outHeight = bounds.y1 - bounds.y0;
+  const out = new Uint8ClampedArray(outWidth * outHeight * 4);
+  const copyBytes = outWidth * 4;
+
+  for (let y = 0; y < outHeight; y++) {
+    const srcStart = ((bounds.y0 + y) * width + bounds.x0) * 4;
+    out.set(data.subarray(srcStart, srcStart + copyBytes), y * copyBytes);
+  }
+
+  return { data: out, width: outWidth, height: outHeight };
+}
+
+export function blitRectIntoBuffer(
+  dst: Uint8ClampedArray,
+  dstW: number,
+  dstH: number,
+  src: Uint8ClampedArray,
+  srcW: number,
+  srcH: number,
+  destX: number,
+  destY: number,
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(dst);
+  if (
+    dstW <= 0 ||
+    dstH <= 0 ||
+    srcW <= 0 ||
+    srcH <= 0 ||
+    out.length < dstW * dstH * 4 ||
+    src.length < srcW * srcH * 4 ||
+    !Number.isFinite(destX) ||
+    !Number.isFinite(destY)
+  ) {
+    return out;
+  }
+
+  const ox = Math.round(destX);
+  const oy = Math.round(destY);
+  const srcX0 = Math.max(0, -ox);
+  const srcY0 = Math.max(0, -oy);
+  const srcX1 = Math.min(srcW, dstW - ox);
+  const srcY1 = Math.min(srcH, dstH - oy);
+
+  if (srcX1 <= srcX0 || srcY1 <= srcY0) {
+    return out;
+  }
+
+  for (let sy = srcY0; sy < srcY1; sy++) {
+    const dy = sy + oy;
+    const srcRow = sy * srcW * 4;
+    const dstRow = dy * dstW * 4;
+    for (let sx = srcX0; sx < srcX1; sx++) {
+      const sIdx = srcRow + sx * 4;
+      const saNorm = src[sIdx + 3] / 255;
+      if (saNorm <= 0) continue;
+      const dIdx = dstRow + (sx + ox) * 4;
+      compositePixel(out, dIdx, src[sIdx], src[sIdx + 1], src[sIdx + 2], saNorm);
+    }
+  }
+
   return out;
 }

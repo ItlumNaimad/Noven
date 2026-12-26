@@ -3,11 +3,14 @@ import {
   DEFAULT_CANVAS_PRESETS,
   base64ToBytes,
   blendModeToCompositeOp,
+  blitRectIntoBuffer,
   bytesToBase64,
   clampByte,
+  clearRectInBuffer,
   colorKeyEraseBuffer,
   computeTrimBounds,
   drawShapeOnBuffer,
+  extractRectFromBuffer,
   flipHorizontalBuffer,
   flipVerticalBuffer,
   floodFillBuffer,
@@ -52,6 +55,15 @@ import {
   magicWandClear,
   transformRgba,
 } from '../services/photoApi';
+import {
+  DEFAULT_PHOTO_SETTINGS,
+  clampPhotoUiZoom,
+  photoSettings,
+  photoSettingsOpen,
+  resetPhotoSettings,
+  setPhotoSettingsOpen,
+  updatePhotoSettings,
+} from '../utils/photoSettings';
 
 function makeBuffer(width: number, height: number, fill: [number, number, number, number] = [0, 0, 0, 0]) {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -354,5 +366,137 @@ describe('photoApi browser preview fallbacks', () => {
 
     const key = await colorKeyErase(b64, 2, 2, [255, 255, 255], 0, 0);
     expect(key.erasedPixels).toBe(3);
+  });
+});
+
+describe('canvasEngine selection buffer helpers', () => {
+  it('clears rect non-destructively with bounds clamping and alpha count', () => {
+    const buf = makeBuffer(4, 4, [20, 40, 60, 255]);
+    setPx(buf, 4, 1, 1, [0, 0, 0, 0]);
+
+    const partial = clearRectInBuffer(buf, 4, 4, { x: 1, y: 1, width: 2, height: 2 });
+    expect(partial.cleared).toBe(3);
+    expect(getPx(partial.data, 4, 1, 1)).toEqual([0, 0, 0, 0]);
+    expect(getPx(partial.data, 4, 2, 2)).toEqual([0, 0, 0, 0]);
+    expect(getPx(partial.data, 4, 0, 0)).toEqual([20, 40, 60, 255]);
+    expect(getPx(partial.data, 4, 3, 3)).toEqual([20, 40, 60, 255]);
+    // Source remains untouched
+    expect(getPx(buf, 4, 2, 2)).toEqual([20, 40, 60, 255]);
+
+    const clamped = clearRectInBuffer(buf, 4, 4, { x: -2, y: -1, width: 4, height: 3 });
+    expect(clamped.cleared).toBe(3); // (0,0), (1,0), (0,1); (1,1) already transparent
+    expect(getPx(clamped.data, 4, 0, 0)).toEqual([0, 0, 0, 0]);
+    expect(getPx(clamped.data, 4, 1, 0)).toEqual([0, 0, 0, 0]);
+    expect(getPx(clamped.data, 4, 2, 0)).toEqual([20, 40, 60, 255]);
+    expect(getPx(clamped.data, 4, 0, 2)).toEqual([20, 40, 60, 255]);
+
+    const outside = clearRectInBuffer(buf, 4, 4, { x: 10, y: 10, width: 2, height: 2 });
+    expect(outside.cleared).toBe(0);
+    expect(outside.data).toEqual(buf);
+  });
+
+  it('extracts and blits rects with roundtrip move, negative clipping, and alpha-over blending', () => {
+    const src = makeBuffer(4, 4);
+    setPx(src, 4, 1, 1, [255, 0, 0, 255]);
+    setPx(src, 4, 2, 1, [0, 255, 0, 255]);
+    setPx(src, 4, 1, 2, [0, 0, 255, 128]);
+
+    const extracted = extractRectFromBuffer(src, 4, 4, { x: 1, y: 1, width: 2, height: 2 });
+    expect(extracted.width).toBe(2);
+    expect(extracted.height).toBe(2);
+    expect(getPx(extracted.data, 2, 0, 0)).toEqual([255, 0, 0, 255]);
+    expect(getPx(extracted.data, 2, 1, 0)).toEqual([0, 255, 0, 255]);
+    expect(getPx(extracted.data, 2, 0, 1)).toEqual([0, 0, 255, 128]);
+
+    const clampedExtract = extractRectFromBuffer(src, 4, 4, { x: -1, y: 0, width: 3, height: 2 });
+    expect(clampedExtract.width).toBe(2);
+    expect(clampedExtract.height).toBe(2);
+    expect(getPx(clampedExtract.data, 2, 1, 1)).toEqual([255, 0, 0, 255]);
+
+    // Roundtrip cut & move onto cleared copy
+    const cleared = clearRectInBuffer(src, 4, 4, { x: 1, y: 1, width: 2, height: 2 });
+    const moved = blitRectIntoBuffer(
+      cleared.data,
+      4,
+      4,
+      extracted.data,
+      extracted.width,
+      extracted.height,
+      2,
+      2,
+    );
+    expect(getPx(moved, 4, 1, 1)).toEqual([0, 0, 0, 0]);
+    expect(getPx(moved, 4, 2, 2)).toEqual([255, 0, 0, 255]);
+    expect(getPx(moved, 4, 3, 2)).toEqual([0, 255, 0, 255]);
+    expect(getPx(moved, 4, 2, 3)).toEqual([0, 0, 255, 128]);
+
+    // Negative offset clipping + source-over alpha blending
+    const dst = makeBuffer(3, 3, [255, 255, 255, 255]);
+    const patch = makeBuffer(2, 2);
+    setPx(patch, 2, 0, 0, [0, 0, 0, 255]); // clipped out at (-1, -1)
+    setPx(patch, 2, 1, 1, [0, 0, 255, 128]); // lands at (0, 0) blended over white
+
+    const blitted = blitRectIntoBuffer(dst, 3, 3, patch, 2, 2, -1, -1);
+    const corner = getPx(blitted, 3, 0, 0);
+    expect(corner[0]).toBeGreaterThan(120);
+    expect(corner[0]).toBeLessThan(135);
+    expect(corner[1]).toBeGreaterThan(120);
+    expect(corner[1]).toBeLessThan(135);
+    expect(corner[2]).toBe(255);
+    expect(corner[3]).toBe(255);
+    expect(getPx(blitted, 3, 1, 1)).toEqual([255, 255, 255, 255]);
+    // Destination remains untouched
+    expect(getPx(dst, 3, 0, 0)).toEqual([255, 255, 255, 255]);
+  });
+});
+
+describe('photoSettings persisted store', () => {
+  it('uses slate default theme, clamps zoom, updates, and resets settings', () => {
+    resetPhotoSettings();
+    expect(photoSettings()).toEqual(DEFAULT_PHOTO_SETTINGS);
+    expect(photoSettings().theme).toBe('slate');
+    expect(photoSettings().checkerboard).toBe('medium');
+    expect(photoSettings().uiZoom).toBe(1.0);
+    expect(photoSettings().showRulers).toBe(true);
+    expect(photoSettings().showDocTabs).toBe(true);
+    expect(photoSettings().defaultGrid).toBe(16);
+    expect(photoSettings().defaultBg).toBe('transparent');
+
+    expect(clampPhotoUiZoom(0.2)).toBe(0.85);
+    expect(clampPhotoUiZoom(2.5)).toBe(1.4);
+    expect(clampPhotoUiZoom(1.15)).toBe(1.15);
+    expect(clampPhotoUiZoom(Number.NaN)).toBe(1.0);
+
+    updatePhotoSettings({
+      theme: 'light',
+      checkerboard: 'dark',
+      uiZoom: 1.8,
+      showRulers: false,
+      defaultGrid: 32,
+      defaultBg: 'black',
+    });
+    expect(photoSettings()).toEqual({
+      theme: 'light',
+      checkerboard: 'dark',
+      uiZoom: 1.4,
+      showRulers: false,
+      showDocTabs: true,
+      defaultGrid: 32,
+      defaultBg: 'black',
+    });
+
+    if (typeof globalThis.localStorage !== 'undefined') {
+      const saved = JSON.parse(globalThis.localStorage.getItem('noven_photo_settings_v1') || '{}');
+      expect(saved.theme).toBe('light');
+      expect(saved.uiZoom).toBe(1.4);
+    }
+
+    setPhotoSettingsOpen(true);
+    expect(photoSettingsOpen()).toBe(true);
+    setPhotoSettingsOpen(false);
+    expect(photoSettingsOpen()).toBe(false);
+
+    resetPhotoSettings();
+    expect(photoSettings()).toEqual(DEFAULT_PHOTO_SETTINGS);
   });
 });
