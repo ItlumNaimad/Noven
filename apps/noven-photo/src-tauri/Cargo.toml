@@ -1,0 +1,31 @@
+[package]
+name = "noven-photo"
+version = "0.1.0"
+description = "Noven Photo - Standalone Studio Image & Asset Editor"
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "noven_photo_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.6.3", features = [] }
+
+[dependencies]
+noven-core = { path = "../../../crates/noven-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tauri = { version = "2.11.3", features = [] }
+tauri-plugin-single-instance = "2"
+rfd = "0.15"
+uuid = { workspace = true }
+chrono = { workspace = true }
+dirs = { workspace = true }
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "ico", "bmp"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }

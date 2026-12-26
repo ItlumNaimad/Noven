@@ -61,6 +61,26 @@ export const DOMAIN_RULES = [
     ],
   },
   {
+    id: 'noven-photo-backend',
+    description: 'Noven Photo Tauri v2 / Rust backend',
+    lockPrefix: 'apps/noven-photo/src-tauri/',
+    patterns: [/^apps\/noven-photo\/src-tauri\/.+$/],
+  },
+  {
+    id: 'noven-photo-frontend',
+    description: 'Noven Photo SolidJS frontend',
+    lockPrefix: 'apps/noven-photo/src/',
+    patterns: [
+      /^apps\/noven-photo\/src\/.+$/,
+      /^apps\/noven-photo\/public\/.+$/,
+      /^apps\/noven-photo\/index\.html$/,
+      /^apps\/noven-photo\/vite\.config\.ts$/,
+      /^apps\/noven-photo\/vitest\.config\.ts$/,
+      /^apps\/noven-photo\/tsconfig(\.[^/]+)?\.json$/,
+      /^apps\/noven-photo\/package\.json$/,
+    ],
+  },
+  {
     id: 'shared-rust-nvt',
     description: 'Shared NovumText parser/renderer Rust crate',
     lockPrefix: 'crates/noven-nvt-core/',
@@ -133,11 +153,18 @@ export const DOMAIN_RULES = [
 const AGENT_TOOLS = new Set(['antigravity', 'freebuff', 'kimi', 'qodex']);
 
 const SINGLE_DOMAIN_BRANCH_MAP = {
-  ui: ['noven-app-frontend', 'noven-ide-frontend', 'shared-ui-tokens', 'shared-editor'],
+  ui: [
+    'noven-app-frontend',
+    'noven-ide-frontend',
+    'noven-photo-frontend',
+    'shared-ui-tokens',
+    'shared-editor',
+  ],
   nvt: ['shared-rust-nvt', 'noven-app-backend'],
   backend: [
     'noven-app-backend',
     'noven-ide-backend',
+    'noven-photo-backend',
     'shared-rust-nvt',
     'shared-rust-core',
     'marketplace-api',
