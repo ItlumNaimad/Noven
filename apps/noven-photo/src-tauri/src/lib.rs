@@ -1,3 +1,8 @@
+pub mod bg_removal;
+pub mod bridge;
+pub mod image_ops;
+pub mod nvphoto_format;
+
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
@@ -37,7 +42,22 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
-        .invoke_handler(tauri::generate_handler![get_photo_status])
+        .invoke_handler(tauri::generate_handler![
+            get_photo_status,
+            image_ops::open_image_file,
+            image_ops::export_image_file,
+            image_ops::transform_rgba_command,
+            nvphoto_format::save_nvphoto,
+            nvphoto_format::load_nvphoto,
+            bg_removal::magic_wand_clear,
+            bg_removal::color_key_erase,
+            bg_removal::rmbg_model_status,
+            bridge::get_launch_context,
+            bridge::list_recent_files,
+            bridge::record_recent_file,
+            bridge::pick_open_file,
+            bridge::pick_save_file,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Noven Photo tauri application");
 }
