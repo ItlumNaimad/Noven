@@ -4,6 +4,19 @@ Wszystkie istotne zmiany w projekcie **Noven** są dokumentowane tutaj według k
 
 ---
 
+## [0.9.10-beta.2] — 2026-12-26 (Hotfix — IDE CodeMirror 6 CSP, Light Theme Debugger/Terminal, App Sidebar & Iskra Widget Drag)
+
+### Naprawiono
+- **Noven App `v0.9.11` — Sidebar, widget Iskry i CSP (`#74`):**
+  - Naprawiono układ sidebara oraz obsługę przeciągania i skracania (ellipsis) w odłączonym oknie widgetu Iskry (`DetachedTimerWindow.tsx`, `sidebar.css`, `timer.css`, `connection.rs`), dodano `"dangerousDisableAssetCspModification": ["style-src"]` w `tauri.conf.json` oraz testy (`sidebar_widget_layout.test.ts`).
+- **Noven IDE `v0.3.2` — CodeMirror 6 CSP, motyw Light w Debuggerze i Terminalu (`#75`):**
+  - Wyeliminowano blokowanie stylów **CodeMirror 6** przez CSP (`editor-base.css`, `theme.ts`, `tauri.conf.json`), poprawiono kontrast motywu Light w panelu Terminala i Debuggera (`TerminalPanel.tsx`, `ide.css`, `themeManager.ts`) oraz dodano testy (`ide_hotfix_v010.test.ts`).
+- **Noven Photo `v0.1.1` — Parytet CSP:**
+  - Dodano `"dangerousDisableAssetCspModification": ["style-src"]` w `apps/noven-photo/src-tauri/tauri.conf.json` dla pełnego parytetu CSP między wszystkimi trzema aplikacjami.
+- **Podbicie wersji:** Noven App `0.9.11`, Noven IDE `0.3.2`, Noven Photo `0.1.1`.
+
+---
+
 ## [0.9.10-beta.1] — 2026-12-26 (Sprint 6 Pre-Release — Noven Photo 0.1.0 MVP, App/IDE Photo Bridge & NVT Canvas Mode)
 
 ### Dodano
