@@ -1,4 +1,4 @@
-import { type Component, createSignal, For, Show } from 'solid-js';
+import { type Component, createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import { 
   Check, 
   ListTodo, 
@@ -9,12 +9,31 @@ import {
   FolderKanban,
   CheckCircle2,
   CircleDot,
-  Zap
+  Zap,
+  Eye
 } from 'lucide-solid';
-import type { Task } from '../../types/kanban';
+import { invoke } from '@tauri-apps/api/core';
+import type { KanbanColumn, Task } from '../../types/kanban';
 import type { CockpitProjectSummary } from '../../types/cockpit';
+import { toastStore } from '../../services/toastStore';
 import { GitHubBadge } from '../github/GitHubBadge';
 import { formatLocalDateISO } from '../../utils/dateLocal';
+
+export const REVIEW_COLUMN_PATTERN = /\b(review|in review|code review|do sprawdzenia|weryfikacja|qa|testing)\b/i;
+
+export function isReviewColumnName(name?: string | null): boolean {
+  if (!name) return false;
+  return REVIEW_COLUMN_PATTERN.test(name.trim());
+}
+
+export function findReviewColumnId<T extends { id: string; name: string; is_done?: boolean }>(
+  columns: readonly T[]
+): string | null {
+  const match = columns.find((col) => !col.is_done && isReviewColumnName(col.name));
+  return match ? match.id : null;
+}
+
+type TodayTaskFilter = 'all' | 'high' | 'review';
 
 interface TodayTasksSectionProps {
   tasks: Task[];
@@ -24,26 +43,138 @@ interface TodayTasksSectionProps {
   onScheduleTask: (taskId: string, date: string | null) => void;
   onQuickAddTask: (title: string, projectId: string) => void;
   onOpenTaskDetails?: (task: Task) => void;
+  onTaskMoved?: (task: Task) => void;
 }
 
 export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
   const [viewMode, setViewMode] = createSignal<'todo' | 'kanban'>('todo');
-  const [priorityFilter, setPriorityFilter] = createSignal<'all' | 'urgent'>('all');
+  const [priorityFilter, setPriorityFilter] = createSignal<TodayTaskFilter>('all');
   const [newTaskTitle, setNewTaskTitle] = createSignal('');
   const [selectedQuickProject, setSelectedQuickProject] = createSignal<string>('');
+  const [columnsByProject, setColumnsByProject] = createSignal<Record<string, KanbanColumn[]>>({});
+  const [movingTaskId, setMovingTaskId] = createSignal<string | null>(null);
+  const [movedColumnOverrides, setMovedColumnOverrides] = createSignal<
+    Record<string, { fromColumnId: string; toColumnId: string }>
+  >({});
 
-  const filteredTasks = () => {
-    let list = props.tasks;
+  const requestedProjects = new Set<string>();
+  let isDisposed = false;
+  onCleanup(() => {
+    isDisposed = true;
+  });
 
+  const projectIdsKey = createMemo(() => {
+    const ids = new Set<string>();
+    for (const task of props.tasks) {
+      if (task.project_id) ids.add(task.project_id);
+    }
+    return Array.from(ids).sort().join('\0');
+  });
+
+  createEffect(() => {
+    const key = projectIdsKey();
+    if (!key) return;
+    const missingIds = key.split('\0').filter((id) => !requestedProjects.has(id));
+    if (missingIds.length === 0) return;
+
+    for (const projectId of missingIds) {
+      requestedProjects.add(projectId);
+      invoke<KanbanColumn[]>('list_columns', { projectId })
+        .then((cols) => {
+          if (isDisposed) return;
+          setColumnsByProject((prev) => ({ ...prev, [projectId]: cols || [] }));
+        })
+        .catch(() => {
+          requestedProjects.delete(projectId);
+          if (isDisposed) return;
+          setColumnsByProject((prev) => (prev[projectId] ? prev : { ...prev, [projectId]: [] }));
+        });
+    }
+  });
+
+  const getEffectiveColumnId = (task: Task): string => {
+    const override = movedColumnOverrides()[task.id];
+    if (override && task.column_id === override.fromColumnId) {
+      return override.toColumnId;
+    }
+    return task.column_id;
+  };
+
+  const getProjectReviewColumnId = (projectId: string): string | null => {
+    const cols = columnsByProject()[projectId];
+    if (!cols || cols.length === 0) return null;
+    return findReviewColumnId(cols);
+  };
+
+  const isTaskInReview = (task: Task): boolean => {
+    if (task.completed_at) return false;
+    const cols = columnsByProject()[task.project_id];
+    if (!cols || cols.length === 0) return false;
+    const effectiveColId = getEffectiveColumnId(task);
+    const col = cols.find((c) => c.id === effectiveColId);
+    return !!col && !col.is_done && isReviewColumnName(col.name);
+  };
+
+  const isTaskInDoneColumn = (task: Task): boolean => {
+    if (task.completed_at) return true;
+    const cols = columnsByProject()[task.project_id];
+    if (!cols || cols.length === 0) return false;
+    const effectiveColId = getEffectiveColumnId(task);
+    return !!cols.find((c) => c.id === effectiveColId)?.is_done;
+  };
+
+  const projectScopedTasks = createMemo(() => {
     if (props.selectedProjectId) {
-      list = list.filter((t) => t.project_id === props.selectedProjectId);
+      return props.tasks.filter((t) => t.project_id === props.selectedProjectId);
     }
+    return props.tasks;
+  });
 
-    if (priorityFilter() === 'urgent') {
-      list = list.filter((t) => t.priority === 'critical' || t.priority === 'high');
+  const reviewCount = createMemo(() => projectScopedTasks().filter((t) => isTaskInReview(t)).length);
+
+  const filteredTasks = createMemo(() => {
+    const list = projectScopedTasks();
+    if (priorityFilter() === 'high') {
+      return list.filter((t) => t.priority === 'critical' || t.priority === 'high');
     }
-
+    if (priorityFilter() === 'review') {
+      return list.filter((t) => isTaskInReview(t));
+    }
     return list;
+  });
+
+  const handleMoveToReview = async (task: Task) => {
+    if (movingTaskId() === task.id) return;
+    if (isTaskInDoneColumn(task) || isTaskInReview(task)) return;
+
+    const reviewColId = getProjectReviewColumnId(task.project_id);
+    if (!reviewColId) return;
+
+    const cols = columnsByProject()[task.project_id] || [];
+    const reviewColName = cols.find((c) => c.id === reviewColId)?.name || 'Review';
+
+    setMovingTaskId(task.id);
+    try {
+      const moved = await invoke<Task>('move_task', {
+        taskId: task.id,
+        newColumnId: reviewColId,
+        newSortOrder: 0,
+        source: 'ui',
+      });
+      setMovedColumnOverrides((prev) => ({
+        ...prev,
+        [task.id]: { fromColumnId: task.column_id, toColumnId: reviewColId },
+      }));
+      toastStore.success(`Przeniesiono do kolumny „${reviewColName}”`);
+      props.onTaskMoved?.(moved);
+    } catch (err) {
+      toastStore.error('Nie udało się przenieść zadania do Review');
+      void err;
+    } finally {
+      if (movingTaskId() === task.id) {
+        setMovingTaskId(null);
+      }
+    }
   };
 
   const getProject = (projectId: string) => {
@@ -98,10 +229,34 @@ export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
             <button
               type="button"
               class="filter-chip"
-              classList={{ active: priorityFilter() === 'urgent' }}
-              onClick={() => setPriorityFilter('urgent')}
+              classList={{ active: priorityFilter() === 'high' }}
+              onClick={() => setPriorityFilter('high')}
             >
               Krytyczne & Wysokie
+            </button>
+            <button
+              type="button"
+              class="filter-chip"
+              classList={{ active: priorityFilter() === 'review' }}
+              onClick={() => setPriorityFilter('review')}
+            >
+              <Eye size={12} />
+              W Review
+              <Show when={reviewCount() > 0}>
+                <span
+                  style={{
+                    padding: '0 5px',
+                    'border-radius': '999px',
+                    background: 'var(--accent-subtle)',
+                    color: 'var(--text-primary)',
+                    'font-size': '10px',
+                    'font-weight': '700',
+                    'line-height': '16px',
+                  }}
+                >
+                  {reviewCount()}
+                </span>
+              </Show>
             </button>
           </div>
 
@@ -307,7 +462,11 @@ export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
           fallback={
             <div class="cockpit-empty-state">
               <CheckCircle2 size={36} color="#10b981" />
-              <p>Wszystko zrobione! Brak zaplanowanych zadań na dzisiaj w tym widoku.</p>
+              <p>
+                {priorityFilter() === 'review'
+                  ? 'Brak zadań w kolumnie Review na dzisiaj.'
+                  : 'Wszystko zrobione! Brak zaplanowanych zadań na dzisiaj w tym widoku.'}
+              </p>
             </div>
           }
         >
@@ -373,6 +532,51 @@ export const TodayTasksSection: Component<TodayTasksSectionProps> = (props) => {
                           <FolderKanban size={11} />
                           {proj?.name}
                         </span>
+                      </Show>
+
+                      {/* Review status badge */}
+                      <Show when={isTaskInReview(task)}>
+                        <span
+                          class="project-tag-pill"
+                          style={{
+                            background: 'var(--accent-subtle)',
+                            'border-color': 'var(--accent-border)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          <Eye size={10} />
+                          W Review
+                        </span>
+                      </Show>
+
+                      {/* Quick move to Review action */}
+                      <Show
+                        when={
+                          !isTaskInDoneColumn(task) &&
+                          !isTaskInReview(task) &&
+                          getProjectReviewColumnId(task.project_id)
+                        }
+                      >
+                        <button
+                          type="button"
+                          class="task-schedule-btn"
+                          disabled={movingTaskId() === task.id}
+                          style={{
+                            'border-color': 'var(--accent-border)',
+                            background: 'var(--accent-subtle)',
+                            color: 'var(--text-primary)',
+                            opacity: movingTaskId() === task.id ? '0.6' : '1',
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleMoveToReview(task);
+                          }}
+                          title="Przenieś zadanie do kolumny Review"
+                          aria-label="Przenieś zadanie do Review"
+                        >
+                          <Eye size={11} />
+                          Do Review
+                        </button>
                       </Show>
 
                       {/* Postpone button */}
