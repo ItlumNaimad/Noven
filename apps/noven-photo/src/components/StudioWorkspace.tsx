@@ -26,9 +26,14 @@ import Wand from 'lucide-solid/icons/wand';
 import ZoomIn from 'lucide-solid/icons/zoom-in';
 import ZoomOut from 'lucide-solid/icons/zoom-out';
 import {
+  applyBoxBlur,
+  applyColorAdjustments,
+  applyGrayscale,
+  applyInvert,
   blendModeToCompositeOp,
   blitRectIntoBuffer,
   clearRectInBuffer,
+  type ColorAdjustments,
   colorKeyEraseBuffer,
   computeTrimBounds,
   cropBufferToRect,
@@ -41,6 +46,7 @@ import {
   magicWandClearBuffer,
   paintBrushDab,
   rasterizeTextToBuffer,
+  resizeBuffer,
   rgbaToHex,
   rotate90CwBuffer,
 } from '../engine/canvasEngine';
@@ -61,6 +67,7 @@ import {
   pixelGrid,
   pushHistory,
   redo,
+  reorderLayers,
   selectedPixelsCount,
   selection,
   setActiveTool,
@@ -1282,6 +1289,119 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
     setSelectedPixelsCount(0);
   };
 
+  const handleApplyAdjustments = (adj: ColorAdjustments, blurRadius: number) => {
+    const layer = activeLayer();
+    if (!layer || layer.locked) return;
+    const hasColorAdj =
+      adj.brightness !== 0 ||
+      adj.contrast !== 0 ||
+      adj.saturation !== 0 ||
+      adj.hueShift !== 0;
+    const hasBlur = blurRadius > 0;
+    if (!hasColorAdj && !hasBlur) return;
+
+    commitFloatingSelection('Move Selection');
+    const buf = ensureLayerBuffer(layer);
+    let nextData = buf.data;
+    if (hasColorAdj) {
+      nextData = applyColorAdjustments(nextData, adj);
+    }
+    if (hasBlur) {
+      nextData = applyBoxBlur(nextData, buf.width, buf.height, blurRadius);
+    }
+    buf.data = nextData;
+    commitActiveBuffer(hasColorAdj ? 'Color Adjustments' : 'Blur', buf);
+  };
+
+  const handleApplyFilter = (filter: 'grayscale' | 'invert') => {
+    const layer = activeLayer();
+    if (!layer || layer.locked) return;
+    commitFloatingSelection('Move Selection');
+    const buf = ensureLayerBuffer(layer);
+    buf.data =
+      filter === 'grayscale' ? applyGrayscale(buf.data) : applyInvert(buf.data);
+    commitActiveBuffer(filter === 'grayscale' ? 'Grayscale' : 'Invert', buf);
+  };
+
+  const handleReorderLayer = (layerId: string, direction: 'up' | 'down') => {
+    const doc = photoDoc();
+    if (!doc) return;
+    const idx = doc.layers.findIndex((item) => item.id === layerId);
+    if (idx < 0) return;
+    const targetIdx = direction === 'up' ? idx + 1 : idx - 1;
+    if (targetIdx < 0 || targetIdx >= doc.layers.length) return;
+    commitFloatingSelection('Move Selection');
+    reorderLayers(idx, targetIdx);
+  };
+
+  const handleResizeImage = (
+    newW: number,
+    newH: number,
+    mode: 'nearest' | 'bilinear' = 'bilinear',
+  ) => {
+    const doc = photoDoc();
+    if (!doc || !Number.isFinite(newW) || !Number.isFinite(newH)) return;
+    const targetW = Math.max(1, Math.min(8192, Math.round(newW)));
+    const targetH = Math.max(1, Math.min(8192, Math.round(newH)));
+    if (targetW === doc.width && targetH === doc.height) return;
+
+    commitFloatingSelection('Move Selection');
+    pushHistory('Resize Image');
+
+    const nextLayers: PhotoLayer[] = doc.layers.map((layer) => {
+      const buf = ensureLayerBuffer(layer);
+      let sourceData = buf.data;
+      let sourceW = buf.width;
+      let sourceH = buf.height;
+
+      if (layer.x !== 0 || layer.y !== 0 || buf.width !== doc.width || buf.height !== doc.height) {
+        const aligned = new Uint8ClampedArray(doc.width * doc.height * 4);
+        sourceData = blitRectIntoBuffer(
+          aligned,
+          doc.width,
+          doc.height,
+          buf.data,
+          buf.width,
+          buf.height,
+          layer.x,
+          layer.y,
+        );
+        sourceW = doc.width;
+        sourceH = doc.height;
+      }
+
+      const resizedData = resizeBuffer(sourceData, sourceW, sourceH, targetW, targetH, mode);
+      const resizedBuf = { data: resizedData, width: targetW, height: targetH };
+      layerBuffers.set(layer.id, resizedBuf);
+      const dataUrl = bufferToDataUrl(resizedBuf);
+      if (dataUrl) {
+        loadedDataUrls.set(layer.id, dataUrl);
+      } else {
+        loadedDataUrls.delete(layer.id);
+      }
+      return {
+        ...layer,
+        x: 0,
+        y: 0,
+        width: targetW,
+        height: targetH,
+        dataUrl,
+      };
+    });
+
+    setSelection(null);
+    setSelectedPixelsCount(0);
+    setPhotoDoc({
+      ...doc,
+      width: targetW,
+      height: targetH,
+      layers: nextLayers,
+      dirty: true,
+      updatedAt: new Date().toISOString(),
+    });
+    renderComposite();
+  };
+
   const handleSwapColors = () => {
     const prev = fgColor();
     setFgColor(bgColor());
@@ -1766,6 +1886,10 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
         <InspectorPanel
           onTrimBounds={handleTrimBounds}
           onClearBgKey={handleClearBgKey}
+          onApplyAdjustments={handleApplyAdjustments}
+          onApplyFilter={handleApplyFilter}
+          onReorderLayer={handleReorderLayer}
+          onResizeImage={handleResizeImage}
         />
       </div>
 

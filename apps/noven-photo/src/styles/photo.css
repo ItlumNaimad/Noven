@@ -1035,7 +1035,8 @@
   flex-direction: column;
   background-color: var(--photo-panel);
   border-left: 1px solid var(--photo-border);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   flex-shrink: 0;
 }
 
@@ -1045,10 +1046,11 @@
   gap: 8px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--photo-border);
+  flex-shrink: 0;
 }
 
 .photo-inspector-section.is-grow {
-  flex: 1;
+  flex: 1 0 130px;
   min-height: 130px;
   overflow: hidden;
 }
@@ -1274,14 +1276,36 @@
 .photo-layer-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   height: 32px;
   min-height: 32px;
-  padding: 0 5px;
+  padding: 0 4px;
   background-color: transparent;
   border: 1px solid transparent;
   border-radius: var(--photo-radius-sm);
   cursor: pointer;
+}
+
+.photo-layer-reorder {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.photo-layer-move-btn {
+  width: 18px;
+  height: 20px;
+}
+
+.photo-layer-move-btn:disabled {
+  opacity: 0.25;
+  cursor: not-allowed;
+}
+
+.photo-layer-move-btn:disabled:hover {
+  background-color: transparent;
+  color: var(--photo-muted);
 }
 
 .photo-layer-row:hover {
@@ -1909,4 +1933,124 @@
   box-shadow: 0 0 0 9999px var(--photo-backdrop);
   background-color: transparent;
   pointer-events: none;
+}
+
+/* ---------- Adjustments, Filters & Resize Panels ---------- */
+.photo-collapsible-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 0;
+  margin: 0;
+  background-color: transparent;
+  border: none;
+  color: var(--photo-muted);
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--photo-font-sans);
+}
+
+.photo-collapsible-toggle:hover {
+  color: var(--photo-text);
+}
+
+.photo-collapsible-toggle:hover .photo-section-label {
+  color: var(--photo-text);
+}
+
+.photo-collapsible-toggle:focus-visible {
+  outline: 1px solid var(--photo-accent);
+  outline-offset: 2px;
+  border-radius: var(--photo-radius-sm);
+}
+
+.photo-collapsible-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.photo-collapsible-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--photo-muted);
+  flex-shrink: 0;
+}
+
+.photo-collapsible-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 2px;
+}
+
+.photo-adj-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 7px;
+}
+
+.photo-adj-num-input {
+  width: 52px;
+  height: 22px;
+  padding: 0 5px;
+  text-align: right;
+}
+
+.photo-adj-actions,
+.photo-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.photo-filter-grid {
+  padding-top: 4px;
+  border-top: 1px solid var(--photo-border);
+}
+
+.photo-resize-dims {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr);
+  align-items: end;
+  gap: 6px;
+}
+
+.photo-resize-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-family: var(--photo-font-mono);
+  font-size: 10px;
+  color: var(--photo-muted);
+}
+
+.photo-resize-field .photo-input {
+  width: 100%;
+  min-width: 0;
+  text-align: right;
+  padding: 0 6px;
+}
+
+.photo-resize-lock-btn {
+  width: 24px;
+  height: 24px;
+  margin-bottom: 0;
+}
+
+.photo-resize-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.photo-resize-footer .photo-select {
+  width: 100%;
+  min-width: 0;
 }
