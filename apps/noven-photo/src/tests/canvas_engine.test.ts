@@ -9,15 +9,19 @@ import {
   clearRectInBuffer,
   colorKeyEraseBuffer,
   computeTrimBounds,
+  cropBufferToRect,
   drawShapeOnBuffer,
   extractRectFromBuffer,
   flipHorizontalBuffer,
   flipVerticalBuffer,
   floodFillBuffer,
+  formatCanvasFont,
   hexToRgba,
   hsvToRgb,
   magicWandClearBuffer,
+  normalizeCropRect,
   paintBrushDab,
+  rasterizeTextToBuffer,
   rgbToHsv,
   rgbaToHex,
   rotate180Buffer,
@@ -498,5 +502,107 @@ describe('photoSettings persisted store', () => {
 
     resetPhotoSettings();
     expect(photoSettings()).toEqual(DEFAULT_PHOTO_SETTINGS);
+  });
+});
+
+describe('canvasEngine crop and text rasterization helpers', () => {
+  it('normalizes crop rects cleanly with rounding and bounds clamping', () => {
+    expect(normalizeCropRect({ x: 1.4, y: 2.6, width: 3.2, height: 2.1 }, 10, 10)).toEqual({
+      x: 1,
+      y: 3,
+      width: 4,
+      height: 2,
+    });
+    expect(normalizeCropRect({ x: -5, y: -2, width: 8, height: 6 }, 10, 10)).toEqual({
+      x: 0,
+      y: 0,
+      width: 3,
+      height: 4,
+    });
+    expect(normalizeCropRect({ x: 9, y: 9, width: 5, height: 5 }, 10, 10)).toEqual({
+      x: 9,
+      y: 9,
+      width: 1,
+      height: 1,
+    });
+    expect(normalizeCropRect({ x: Number.NaN, y: 0, width: 4, height: 4 }, 8, 6)).toEqual({
+      x: 0,
+      y: 0,
+      width: 8,
+      height: 6,
+    });
+  });
+
+  it('crops sub-rectangles accurately and handles clamping and invalid rects safely', () => {
+    const src = makeBuffer(4, 3);
+    for (let y = 0; y < 3; y++) {
+      for (let x = 0; x < 4; x++) {
+        setPx(src, 4, x, y, [x * 10, y * 10, x + y, 255]);
+      }
+    }
+
+    const sub = cropBufferToRect(src, 4, 3, { x: 1, y: 1, width: 2, height: 2 });
+    expect(sub.width).toBe(2);
+    expect(sub.height).toBe(2);
+    expect(getPx(sub.data, 2, 0, 0)).toEqual([10, 10, 2, 255]);
+    expect(getPx(sub.data, 2, 1, 0)).toEqual([20, 10, 3, 255]);
+    expect(getPx(sub.data, 2, 0, 1)).toEqual([10, 20, 3, 255]);
+    expect(getPx(sub.data, 2, 1, 1)).toEqual([20, 20, 4, 255]);
+
+    const clamped = cropBufferToRect(src, 4, 3, { x: -1, y: 1, width: 3, height: 5 });
+    expect(clamped.width).toBe(2);
+    expect(clamped.height).toBe(2);
+    expect(getPx(clamped.data, 2, 0, 0)).toEqual([0, 10, 1, 255]);
+    expect(getPx(clamped.data, 2, 1, 1)).toEqual([10, 20, 3, 255]);
+
+    const frac = cropBufferToRect(src, 4, 3, { x: 0.6, y: 0.4, width: 1.8, height: 1.2 });
+    expect(frac.width).toBe(1);
+    expect(frac.height).toBe(2);
+    expect(getPx(frac.data, 1, 0, 0)).toEqual([10, 0, 1, 255]);
+    expect(getPx(frac.data, 1, 0, 1)).toEqual([10, 10, 2, 255]);
+
+    const oob = cropBufferToRect(src, 4, 3, { x: 10, y: 10, width: 2, height: 2 });
+    expect(oob.width).toBe(1);
+    expect(oob.height).toBe(1);
+    expect(oob.data).toEqual(new Uint8ClampedArray([0, 0, 0, 0]));
+
+    const zero = cropBufferToRect(src, 4, 3, { x: 1, y: 1, width: 0, height: 0 });
+    expect(zero.width).toBe(1);
+    expect(zero.height).toBe(1);
+    expect(zero.data).toEqual(new Uint8ClampedArray([0, 0, 0, 0]));
+
+    const badSrc = cropBufferToRect(new Uint8ClampedArray(0), 0, 0, {
+      x: 0,
+      y: 0,
+      width: 2,
+      height: 2,
+    });
+    expect(badSrc.width).toBe(1);
+    expect(badSrc.height).toBe(1);
+    expect(badSrc.data).toEqual(new Uint8ClampedArray([0, 0, 0, 0]));
+  });
+
+  it('formats canvas fonts and rasterizes text safely without throwing in Node/jsdom', () => {
+    expect(
+      formatCanvasFont({ fontSize: 24, fontFamily: 'Inter, sans-serif', color: '#fff' }),
+    ).toBe('24px Inter, sans-serif');
+    expect(
+      formatCanvasFont({ fontSize: 18, fontFamily: 'monospace', color: '#000', bold: true }),
+    ).toBe('700 18px monospace');
+    expect(formatCanvasFont({ fontSize: 0, fontFamily: '   ', color: '#fff' })).toBe(
+      '16px sans-serif',
+    );
+
+    const opts = { fontSize: 16, fontFamily: 'sans-serif', color: '#ffffff' };
+    const buf = rasterizeTextToBuffer(12, 8, 'Hello\nWorld', 1, 1, opts);
+    expect(buf).toBeInstanceOf(Uint8ClampedArray);
+    expect(buf.length).toBe(12 * 8 * 4);
+
+    const empty = rasterizeTextToBuffer(6, 4, '   ', 0, 0, opts);
+    expect(empty.length).toBe(6 * 4 * 4);
+    expect(empty.every((v) => v === 0)).toBe(true);
+
+    expect(rasterizeTextToBuffer(0, 4, 'Hi', 0, 0, opts).length).toBe(0);
+    expect(rasterizeTextToBuffer(4, -2, 'Hi', 0, 0, opts).length).toBe(0);
   });
 });

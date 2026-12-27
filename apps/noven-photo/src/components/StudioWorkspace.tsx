@@ -31,6 +31,7 @@ import {
   clearRectInBuffer,
   colorKeyEraseBuffer,
   computeTrimBounds,
+  cropBufferToRect,
   drawShapeOnBuffer,
   extractRectFromBuffer,
   flipHorizontalBuffer,
@@ -39,6 +40,7 @@ import {
   hexToRgba,
   magicWandClearBuffer,
   paintBrushDab,
+  rasterizeTextToBuffer,
   rgbaToHex,
   rotate90CwBuffer,
 } from '../engine/canvasEngine';
@@ -157,9 +159,16 @@ function getCursorForTool(tool: PhotoTool): string {
 export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
   let displayCanvasRef: HTMLCanvasElement | undefined;
   let viewportRef: HTMLDivElement | undefined;
+  let floatingTextInputRef: HTMLInputElement | undefined;
 
   const [cursorPos, setCursorPos] = createSignal<{ x: number; y: number } | null>(null);
   const [spacePressed, setSpacePressed] = createSignal(false);
+  const [textSize, setTextSize] = createSignal<number>(28);
+  const [textFont, setTextFont] = createSignal<string>('Inter, sans-serif');
+  const [textBold, setTextBold] = createSignal<boolean>(false);
+  const [textDraft, setTextDraft] = createSignal<{ x: number; y: number; value: string } | null>(
+    null,
+  );
 
   const layerBuffers = new Map<string, { data: Uint8ClampedArray; width: number; height: number }>();
   const loadedDataUrls = new Map<string, string>();
@@ -598,10 +607,155 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
 
   const switchTool = (tool: PhotoTool) => {
     commitFloatingSelection('Move Selection');
+    if (tool !== 'text') {
+      setTextDraft(null);
+    }
     setActiveTool(tool);
   };
 
+  const cancelFloatingText = () => {
+    setTextDraft(null);
+    viewportRef?.focus({ preventScroll: true });
+  };
+
+  const commitFloatingText = () => {
+    const draft = textDraft();
+    const doc = photoDoc();
+    if (!draft || !doc) {
+      setTextDraft(null);
+      return;
+    }
+    const text = draft.value.trim();
+    if (!text) {
+      setTextDraft(null);
+      return;
+    }
+    const rasterized = rasterizeTextToBuffer(doc.width, doc.height, text, draft.x, draft.y, {
+      fontSize: textSize(),
+      fontFamily: textFont(),
+      color: fgColor(),
+      bold: textBold(),
+    });
+
+    const layerId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `layer-${crypto.randomUUID()}`
+        : `layer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const buf = { data: rasterized, width: doc.width, height: doc.height };
+    const dataUrl = bufferToDataUrl(buf);
+
+    pushHistory('Add Text');
+    layerBuffers.set(layerId, buf);
+    if (dataUrl) {
+      loadedDataUrls.set(layerId, dataUrl);
+    }
+
+    const snippet = text.length > 20 ? `${text.slice(0, 20)}…` : text;
+    const newLayer: PhotoLayer = {
+      id: layerId,
+      name: `Text: ${snippet}`,
+      visible: true,
+      locked: false,
+      opacity: 1,
+      blendMode: 'normal',
+      x: 0,
+      y: 0,
+      width: doc.width,
+      height: doc.height,
+      dataUrl,
+    };
+
+    const activeIdx = doc.activeLayerId
+      ? doc.layers.findIndex((item) => item.id === doc.activeLayerId)
+      : -1;
+    const insertIdx = activeIdx >= 0 ? activeIdx + 1 : doc.layers.length;
+    const nextLayers = [...doc.layers];
+    nextLayers.splice(insertIdx, 0, newLayer);
+
+    setTextDraft(null);
+    setPhotoDoc({
+      ...doc,
+      layers: nextLayers,
+      activeLayerId: newLayer.id,
+      dirty: true,
+      updatedAt: new Date().toISOString(),
+    });
+    renderComposite();
+    viewportRef?.focus({ preventScroll: true });
+  };
+
+  const handleApplyCrop = () => {
+    const doc = photoDoc();
+    const sel = selection();
+    if (!doc || !sel) return;
+    commitFloatingSelection('Move Selection');
+
+    const clampedX = Math.max(0, Math.min(doc.width - 1, Math.floor(sel.x)));
+    const clampedY = Math.max(0, Math.min(doc.height - 1, Math.floor(sel.y)));
+    const clampedW = Math.max(1, Math.min(doc.width - clampedX, Math.round(sel.width)));
+    const clampedH = Math.max(1, Math.min(doc.height - clampedY, Math.round(sel.height)));
+    const rect = { x: clampedX, y: clampedY, width: clampedW, height: clampedH };
+
+    pushHistory('Crop Canvas');
+
+    const nextLayers: PhotoLayer[] = doc.layers.map((layer) => {
+      const buf = ensureLayerBuffer(layer);
+      let sourceData = buf.data;
+      let sourceW = buf.width;
+      let sourceH = buf.height;
+
+      if (layer.x !== 0 || layer.y !== 0 || buf.width !== doc.width || buf.height !== doc.height) {
+        const aligned = new Uint8ClampedArray(doc.width * doc.height * 4);
+        sourceData = blitRectIntoBuffer(
+          aligned,
+          doc.width,
+          doc.height,
+          buf.data,
+          buf.width,
+          buf.height,
+          layer.x,
+          layer.y,
+        );
+        sourceW = doc.width;
+        sourceH = doc.height;
+      }
+
+      const cropped = cropBufferToRect(sourceData, sourceW, sourceH, rect);
+      layerBuffers.set(layer.id, cropped);
+      const dataUrl = bufferToDataUrl(cropped);
+      if (dataUrl) {
+        loadedDataUrls.set(layer.id, dataUrl);
+      } else {
+        loadedDataUrls.delete(layer.id);
+      }
+      return {
+        ...layer,
+        x: 0,
+        y: 0,
+        width: cropped.width,
+        height: cropped.height,
+        dataUrl,
+      };
+    });
+
+    setSelection(null);
+    setSelectedPixelsCount(0);
+    setPhotoDoc({
+      ...doc,
+      width: rect.width,
+      height: rect.height,
+      layers: nextLayers,
+      dirty: true,
+      updatedAt: new Date().toISOString(),
+    });
+    renderComposite();
+  };
+
   const handleUndo = () => {
+    if (textDraft()) {
+      cancelFloatingText();
+      return;
+    }
     if (floatingPixels && floatingBaseData) {
       const targetLayer = findLayerById(floatingLayerId) ?? activeLayer();
       if (targetLayer) {
@@ -702,7 +856,9 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
     const doc = photoDoc();
     if (!doc) return;
 
-    viewportRef?.focus({ preventScroll: true });
+    if (activeTool() !== 'text') {
+      viewportRef?.focus({ preventScroll: true });
+    }
 
     if (e.button === 1 || spacePressed()) {
       isPanning = true;
@@ -725,6 +881,27 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
         const idx = (pt.y * doc.width + pt.x) * 4;
         setFgColor(rgbaToHex(composite[idx], composite[idx + 1], composite[idx + 2]));
       }
+      return;
+    }
+
+    if (tool === 'text') {
+      e.preventDefault();
+      commitFloatingSelection('Move Selection');
+      if (textDraft()?.value.trim()) {
+        commitFloatingText();
+      }
+      setTextDraft({ x: pt.x, y: pt.y, value: '' });
+      queueMicrotask(() => floatingTextInputRef?.focus());
+      return;
+    }
+
+    if (tool === 'crop') {
+      commitFloatingSelection('Move Selection');
+      isPointerDown = true;
+      lastPt = pt;
+      dragStartPt = pt;
+      setSelection({ x: pt.x, y: pt.y, width: 1, height: 1 });
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
       return;
     }
 
@@ -895,6 +1072,15 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
     if (!isPointerDown || !pt) return;
 
     const tool = activeTool();
+    if (tool === 'crop' && dragStartPt) {
+      const x = Math.min(dragStartPt.x, pt.x);
+      const y = Math.min(dragStartPt.y, pt.y);
+      const w = Math.max(1, Math.abs(pt.x - dragStartPt.x));
+      const h = Math.max(1, Math.abs(pt.y - dragStartPt.y));
+      setSelection({ x, y, width: w, height: h });
+      return;
+    }
+
     const layer = activeLayer();
     if (!layer || layer.locked) return;
     const buf = ensureLayerBuffer(layer);
@@ -919,7 +1105,7 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
         brushSize(),
       );
       renderComposite();
-    } else if ((tool === 'marquee' || tool === 'crop') && dragStartPt) {
+    } else if (tool === 'marquee' && dragStartPt) {
       const x = Math.min(dragStartPt.x, pt.x);
       const y = Math.min(dragStartPt.y, pt.y);
       const w = Math.max(1, Math.abs(pt.x - dragStartPt.x));
@@ -1129,6 +1315,12 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
       if (key === 'Escape' || code === 'Escape') {
         e.preventDefault();
         handleClearSelection();
+        return;
+      }
+
+      if ((key === 'Enter' || code === 'Enter') && activeTool() === 'crop' && selection()) {
+        e.preventDefault();
+        handleApplyCrop();
         return;
       }
 
@@ -1362,6 +1554,14 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
         onTrim={handleTrimBounds}
         onClearSelection={handleClearSelection}
         onDeleteSelection={handleDeleteSelection}
+        textSize={textSize()}
+        textFont={textFont()}
+        textBold={textBold()}
+        onTextSizeChange={setTextSize}
+        onTextFontChange={setTextFont}
+        onTextBoldToggle={() => setTextBold((prev) => !prev)}
+        onApplyCrop={handleApplyCrop}
+        onCancelCrop={handleClearSelection}
       />
 
       <div class="photo-studio-body">
@@ -1487,7 +1687,7 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
                 />
               </Show>
 
-              <Show when={selection()}>
+              <Show when={activeTool() !== 'crop' ? selection() : null}>
                 {(sel) => (
                   <div
                     class="photo-selection-overlay"
@@ -1496,6 +1696,65 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
                       top: `${sel().y * zoom()}px`,
                       width: `${sel().width * zoom()}px`,
                       height: `${sel().height * zoom()}px`,
+                    }}
+                  />
+                )}
+              </Show>
+
+              <Show when={activeTool() === 'crop' ? selection() : null}>
+                {(sel) => (
+                  <div class="photo-crop-mask">
+                    <div
+                      class="photo-crop-overlay"
+                      data-testid="photo-crop-overlay"
+                      style={{
+                        left: `${sel().x * zoom()}px`,
+                        top: `${sel().y * zoom()}px`,
+                        width: `${sel().width * zoom()}px`,
+                        height: `${sel().height * zoom()}px`,
+                      }}
+                    />
+                  </div>
+                )}
+              </Show>
+
+              <Show when={textDraft()}>
+                {(draft) => (
+                  <input
+                    ref={(el) => {
+                      floatingTextInputRef = el;
+                      queueMicrotask(() => el.focus());
+                    }}
+                    type="text"
+                    class="photo-floating-text-input"
+                    data-testid="photo-floating-text-input"
+                    aria-label="Canvas text input"
+                    placeholder="Type text..."
+                    value={draft().value}
+                    style={{
+                      left: `${draft().x * zoom()}px`,
+                      top: `${draft().y * zoom()}px`,
+                      'font-size': `${Math.max(10, Math.round(textSize() * zoom()))}px`,
+                      'font-family': textFont(),
+                      'font-weight': textBold() ? '700' : '400',
+                      color: fgColor(),
+                    }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onInput={(e) =>
+                      setTextDraft((prev) =>
+                        prev ? { ...prev, value: e.currentTarget.value } : null,
+                      )
+                    }
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.isComposing) return;
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        commitFloatingText();
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        cancelFloatingText();
+                      }
                     }}
                   />
                 )}

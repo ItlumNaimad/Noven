@@ -937,3 +937,140 @@ export function blitRectIntoBuffer(
 
   return out;
 }
+
+export interface CropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface RasterizeTextOptions {
+  fontSize: number;
+  fontFamily: string;
+  color: string;
+  bold?: boolean;
+}
+
+export function normalizeCropRect(
+  rect: CropRect,
+  srcWidth: number,
+  srcHeight: number,
+): CropRect {
+  const maxW = Math.max(1, Math.floor(Number.isFinite(srcWidth) ? srcWidth : 1));
+  const maxH = Math.max(1, Math.floor(Number.isFinite(srcHeight) ? srcHeight : 1));
+  if (
+    !Number.isFinite(rect.x) ||
+    !Number.isFinite(rect.y) ||
+    !Number.isFinite(rect.width) ||
+    !Number.isFinite(rect.height)
+  ) {
+    return { x: 0, y: 0, width: maxW, height: maxH };
+  }
+
+  const x0 = Math.max(0, Math.min(maxW - 1, Math.round(rect.x)));
+  const y0 = Math.max(0, Math.min(maxH - 1, Math.round(rect.y)));
+  const x1 = Math.max(x0 + 1, Math.min(maxW, Math.round(rect.x + rect.width)));
+  const y1 = Math.max(y0 + 1, Math.min(maxH, Math.round(rect.y + rect.height)));
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+export function cropBufferToRect(
+  src: Uint8ClampedArray,
+  srcWidth: number,
+  srcHeight: number,
+  rect: CropRect,
+): { data: Uint8ClampedArray; width: number; height: number } {
+  const empty1x1 = (): { data: Uint8ClampedArray; width: number; height: number } => ({
+    data: new Uint8ClampedArray(4),
+    width: 1,
+    height: 1,
+  });
+
+  if (
+    !Number.isFinite(srcWidth) ||
+    !Number.isFinite(srcHeight) ||
+    srcWidth <= 0 ||
+    srcHeight <= 0 ||
+    src.length < srcWidth * srcHeight * 4 ||
+    !Number.isFinite(rect.x) ||
+    !Number.isFinite(rect.y) ||
+    !Number.isFinite(rect.width) ||
+    !Number.isFinite(rect.height) ||
+    rect.width <= 0 ||
+    rect.height <= 0
+  ) {
+    return empty1x1();
+  }
+
+  const rawX0 = Math.round(rect.x);
+  const rawY0 = Math.round(rect.y);
+  const rawX1 = Math.round(rect.x + rect.width);
+  const rawY1 = Math.round(rect.y + rect.height);
+  if (rawX1 <= 0 || rawY1 <= 0 || rawX0 >= srcWidth || rawY0 >= srcHeight) {
+    return empty1x1();
+  }
+
+  const bounds = normalizeCropRect(rect, srcWidth, srcHeight);
+  const out = new Uint8ClampedArray(bounds.width * bounds.height * 4);
+  const rowBytes = bounds.width * 4;
+
+  for (let row = 0; row < bounds.height; row++) {
+    const srcStart = ((bounds.y + row) * srcWidth + bounds.x) * 4;
+    out.set(src.subarray(srcStart, srcStart + rowBytes), row * rowBytes);
+  }
+
+  return { data: out, width: bounds.width, height: bounds.height };
+}
+
+export function formatCanvasFont(opts: RasterizeTextOptions): string {
+  const size = Number.isFinite(opts.fontSize) && opts.fontSize > 0 ? opts.fontSize : 16;
+  const family = opts.fontFamily.trim() || 'sans-serif';
+  return `${opts.bold ? '700 ' : ''}${size}px ${family}`;
+}
+
+export function rasterizeTextToBuffer(
+  width: number,
+  height: number,
+  text: string,
+  x: number,
+  y: number,
+  opts: RasterizeTextOptions,
+): Uint8ClampedArray {
+  const w = Number.isFinite(width) ? Math.max(0, Math.floor(width)) : 0;
+  const h = Number.isFinite(height) ? Math.max(0, Math.floor(height)) : 0;
+  const out = new Uint8ClampedArray(w * h * 4);
+
+  if (w <= 0 || h <= 0 || !text.trim() || typeof document === 'undefined') {
+    return out;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+
+  let ctx: CanvasRenderingContext2D | null = null;
+  try {
+    ctx = canvas.getContext('2d');
+  } catch {
+    return out;
+  }
+  if (!ctx) {
+    return out;
+  }
+
+  const fontSize = Number.isFinite(opts.fontSize) && opts.fontSize > 0 ? opts.fontSize : 16;
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = opts.color;
+  ctx.font = formatCanvasFont(opts);
+
+  const lineHeight = Math.round(fontSize * 1.25);
+  const drawX = Number.isFinite(x) ? x : 0;
+  const drawY = Number.isFinite(y) ? y : 0;
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    ctx.fillText(lines[i], drawX, drawY + i * lineHeight);
+  }
+
+  return new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data);
+}

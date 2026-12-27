@@ -1,6 +1,8 @@
 import { type Component, For, Match, Show, Switch } from 'solid-js';
 import ArrowLeftRight from 'lucide-solid/icons/arrow-left-right';
 import ArrowUpDown from 'lucide-solid/icons/arrow-up-down';
+import Bold from 'lucide-solid/icons/bold';
+import Check from 'lucide-solid/icons/check';
 import Circle from 'lucide-solid/icons/circle';
 import Grid3x3 from 'lucide-solid/icons/grid-3x3';
 import RotateCw from 'lucide-solid/icons/rotate-cw';
@@ -36,7 +38,22 @@ export interface ToolOptionsBarProps {
   onTrim?: () => void;
   onClearSelection?: () => void;
   onDeleteSelection?: () => void;
+  textSize?: number;
+  textFont?: string;
+  textBold?: boolean;
+  onTextSizeChange?: (size: number) => void;
+  onTextFontChange?: (font: string) => void;
+  onTextBoldToggle?: () => void;
+  onApplyCrop?: () => void;
+  onCancelCrop?: () => void;
 }
+
+export const TEXT_FONT_OPTIONS = [
+  { label: 'Inter', value: 'Inter, sans-serif' },
+  { label: 'Consolas', value: 'Consolas, monospace' },
+  { label: 'Georgia', value: 'Georgia, serif' },
+  { label: 'Arial', value: 'Arial, sans-serif' },
+] as const;
 
 const SHAPE_OPTIONS: { kind: ShapeKind; label: string }[] = [
   { kind: 'rect', label: 'Rect' },
@@ -49,6 +66,15 @@ export const ToolOptionsBar: Component<ToolOptionsBarProps> = (props) => {
     setBgParams((prev) => ({ ...prev, ...patch }));
   };
 
+  const clampTextSize = (raw: number): number => {
+    if (!Number.isFinite(raw)) return 28;
+    return Math.max(8, Math.min(200, Math.round(raw)));
+  };
+
+  const currentTextSize = () => props.textSize ?? 28;
+  const currentTextFont = () => props.textFont ?? 'Inter, sans-serif';
+  const currentTextBold = () => props.textBold ?? false;
+
   return (
     <div class="photo-options-bar" data-testid="photo-tool-options-bar">
       <div class="photo-options-section">
@@ -60,8 +86,6 @@ export const ToolOptionsBar: Component<ToolOptionsBarProps> = (props) => {
               <span class="photo-mono" style={{ color: 'var(--photo-muted)' }}>
                 {activeTool() === 'move' && 'Drag canvas with Space+drag or pan view (V)'}
                 {activeTool() === 'eyedropper' && 'Click pixel to sample foreground color (I)'}
-                {activeTool() === 'text' && 'Text placement preview (T)'}
-                {activeTool() === 'crop' && 'Select bounds then Trim Transparent (C)'}
               </span>
             </div>
           }
@@ -336,9 +360,133 @@ export const ToolOptionsBar: Component<ToolOptionsBarProps> = (props) => {
               </Show>
             </div>
           </Match>
+
+          <Match when={activeTool() === 'text'}>
+            <div class="photo-tool-opt-group" data-testid="photo-options-text">
+              <span class="photo-section-label">Text</span>
+              <span class="photo-divider-v" />
+
+              <label class="photo-options-param">
+                <span>Size</span>
+                <input
+                  type="range"
+                  class="photo-slider"
+                  min={8}
+                  max={200}
+                  value={currentTextSize()}
+                  aria-label="Font size slider"
+                  data-testid="photo-text-size-slider"
+                  onInput={(e) => props.onTextSizeChange?.(clampTextSize(Number(e.currentTarget.value)))}
+                />
+                <input
+                  type="number"
+                  class="photo-input photo-input-mono photo-text-size-input"
+                  min={8}
+                  max={200}
+                  value={currentTextSize()}
+                  aria-label="Font size"
+                  data-testid="photo-text-size-input"
+                  onInput={(e) => props.onTextSizeChange?.(clampTextSize(Number(e.currentTarget.value)))}
+                />
+              </label>
+
+              <select
+                class="photo-select"
+                aria-label="Font family"
+                data-testid="photo-text-font-select"
+                value={currentTextFont()}
+                onChange={(e) => props.onTextFontChange?.(e.currentTarget.value)}
+              >
+                <For each={TEXT_FONT_OPTIONS}>
+                  {(opt) => <option value={opt.value}>{opt.label}</option>}
+                </For>
+              </select>
+
+              <button
+                type="button"
+                classList={{
+                  'photo-btn': true,
+                  'photo-btn-sm': true,
+                  'photo-btn-icon': true,
+                  'photo-btn-active': currentTextBold(),
+                }}
+                aria-label="Toggle bold text"
+                aria-pressed={currentTextBold()}
+                title="Bold"
+                data-testid="photo-text-bold-btn"
+                onClick={() => props.onTextBoldToggle?.()}
+              >
+                <Bold size={12} />
+              </button>
+
+              <span class="photo-divider-v" />
+
+              <div class="photo-options-param" data-testid="photo-text-color-indicator">
+                <span
+                  class="photo-swatch-inline"
+                  style={{ 'background-color': fgColor() }}
+                  title={`Text color ${fgColor()}`}
+                />
+                <span class="photo-mono" style={{ color: 'var(--photo-text)' }}>
+                  {fgColor().toUpperCase()}
+                </span>
+              </div>
+            </div>
+          </Match>
+
+          <Match when={activeTool() === 'crop'}>
+            <div class="photo-tool-opt-group" data-testid="photo-options-crop">
+              <span class="photo-section-label">Crop</span>
+              <span class="photo-divider-v" />
+              <Show
+                when={selection()}
+                fallback={
+                  <span class="photo-mono" style={{ color: 'var(--photo-muted)' }}>
+                    Przeciągnij obszar przycinania
+                  </span>
+                }
+              >
+                {(sel) => (
+                  <span
+                    class="photo-mono"
+                    data-testid="photo-crop-readout"
+                    style={{ color: 'var(--photo-text)' }}
+                  >
+                    {sel().x},{sel().y} · {sel().width}x{sel().height} px
+                  </span>
+                )}
+              </Show>
+
+              <span class="photo-divider-v" />
+
+              <button
+                type="button"
+                class="photo-btn photo-btn-sm photo-btn-primary"
+                data-testid="photo-crop-apply-btn"
+                disabled={!selection()}
+                title="Przytnij płótno (Enter)"
+                onClick={() => props.onApplyCrop?.()}
+              >
+                <Check size={12} />
+                <span>Przytnij płótno (Enter)</span>
+              </button>
+
+              <button
+                type="button"
+                class="photo-btn photo-btn-sm"
+                data-testid="photo-crop-cancel-btn"
+                disabled={!selection()}
+                title="Anuluj (Esc)"
+                onClick={() => props.onCancelCrop?.()}
+              >
+                <X size={12} />
+                <span>Anuluj (Esc)</span>
+              </button>
+            </div>
+          </Match>
         </Switch>
 
-        <Show when={selection()}>
+        <Show when={selection() && activeTool() !== 'crop'}>
           <span class="photo-divider-v" />
           <button
             type="button"
