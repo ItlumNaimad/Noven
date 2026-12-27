@@ -82,6 +82,32 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
+export type CanvasTemplateId = 'architecture' | 'sprint-board' | 'brainstorm';
+
+export interface CanvasTemplateMeta {
+  id: CanvasTemplateId;
+  label: string;
+  description: string;
+}
+
+export const CANVAS_TEMPLATES: readonly CanvasTemplateMeta[] = [
+  {
+    id: 'architecture',
+    label: 'Architektura',
+    description: 'Moduły, API, baza danych i przepływ',
+  },
+  {
+    id: 'sprint-board',
+    label: 'Tablica Sprintu',
+    description: 'Kolumny Cel / W toku / Gotowe',
+  },
+  {
+    id: 'brainstorm',
+    label: 'Burza Mózgów',
+    description: 'Centralny temat + 4 gałęzie pomysłów',
+  },
+];
+
 export function createEmptyCanvas(name: string): NvtCanvasDocument {
   const trimmed = name.trim();
   return {
@@ -92,6 +118,249 @@ export function createEmptyCanvas(name: string): NvtCanvasDocument {
     edges: [],
     updatedAt: new Date().toISOString(),
   };
+}
+
+export function createCanvasFromTemplate(
+  templateId: CanvasTemplateId,
+  name?: string,
+): NvtCanvasDocument {
+  const meta = CANVAS_TEMPLATES.find((t) => t.id === templateId);
+  if (!meta) {
+    throw new Error(`Unknown canvas template: ${String(templateId)}`);
+  }
+
+  const doc = createEmptyCanvas(name?.trim() || meta.label);
+
+  if (templateId === 'architecture') {
+    doc.nodes = [
+      createCanvasNode('text', 0, 160, {
+        id: 'arch-client',
+        width: 240,
+        height: 144,
+        title: 'Klient (UI)',
+        text: 'Klient (UI)\n• Widoki i interakcje\n• Stan lokalny / cache',
+      }),
+      createCanvasNode('text', 320, 160, {
+        id: 'arch-api',
+        width: 240,
+        height: 144,
+        title: 'API / Backend',
+        text: 'API / Backend\n• Logika biznesowa\n• Walidacja i autoryzacja',
+      }),
+      createCanvasNode('text', 640, 48, {
+        id: 'arch-db',
+        width: 240,
+        height: 144,
+        title: 'Baza danych',
+        text: 'Baza danych\n• Tabele i indeksy\n• Migracje i kopie zapasowe',
+      }),
+      createCanvasNode('text', 640, 272, {
+        id: 'arch-cache',
+        width: 240,
+        height: 144,
+        title: 'Cache / Kolejka',
+        text: 'Cache / Kolejka\n• Sesje i wyniki zapytań\n• Zdarzenia asynchroniczne',
+      }),
+      createCanvasNode('text', 320, 384, {
+        id: 'arch-observability',
+        width: 240,
+        height: 128,
+        title: 'Monitoring i bezpieczeństwo',
+        text: 'Monitoring i bezpieczeństwo\n• Logi i metryki\n• Audyt błędów',
+      }),
+    ];
+    doc.edges = [
+      {
+        id: 'edge-arch-client-api',
+        fromNode: 'arch-client',
+        fromSide: 'right',
+        toNode: 'arch-api',
+        toSide: 'left',
+        label: 'HTTP / IPC',
+      },
+      {
+        id: 'edge-arch-api-db',
+        fromNode: 'arch-api',
+        fromSide: 'right',
+        toNode: 'arch-db',
+        toSide: 'left',
+        label: 'SQL',
+      },
+      {
+        id: 'edge-arch-api-cache',
+        fromNode: 'arch-api',
+        fromSide: 'right',
+        toNode: 'arch-cache',
+        toSide: 'left',
+        label: 'cache / zdarzenia',
+      },
+      {
+        id: 'edge-arch-api-obs',
+        fromNode: 'arch-api',
+        fromSide: 'bottom',
+        toNode: 'arch-observability',
+        toSide: 'top',
+        label: 'telemetria',
+      },
+    ];
+    return doc;
+  }
+
+  if (templateId === 'sprint-board') {
+    doc.nodes = [
+      createCanvasNode('text', 0, 0, {
+        id: 'sprint-col-goal',
+        width: 256,
+        height: 144,
+        title: 'Cel',
+        text: 'Cel\n• Co dostarczamy w sprincie?\n• Kryteria sukcesu',
+      }),
+      createCanvasNode('text', 320, 0, {
+        id: 'sprint-col-wip',
+        width: 256,
+        height: 144,
+        title: 'W toku',
+        text: 'W toku\n• Aktywne zadania zespołu\n• Ryzyka i blokery',
+      }),
+      createCanvasNode('text', 640, 0, {
+        id: 'sprint-col-done',
+        width: 256,
+        height: 144,
+        title: 'Gotowe',
+        text: 'Gotowe\n• Code review zakończony\n• Testy i dokumentacja',
+      }),
+      createCanvasNode('task', 0, 192, {
+        id: 'sprint-task-goal',
+        width: 256,
+        height: 112,
+        title: 'Zdefiniuj priorytetowe zadania',
+        text: '@task',
+      }),
+      createCanvasNode('task', 320, 192, {
+        id: 'sprint-task-wip',
+        width: 256,
+        height: 112,
+        title: 'Zrealizuj główny przyrost',
+        text: '@task',
+      }),
+      createCanvasNode('task', 640, 192, {
+        id: 'sprint-task-done',
+        width: 256,
+        height: 112,
+        title: 'Przeprowadź demo sprintu',
+        text: '@task',
+      }),
+    ];
+    doc.edges = [
+      {
+        id: 'edge-sprint-goal-wip',
+        fromNode: 'sprint-col-goal',
+        fromSide: 'right',
+        toNode: 'sprint-col-wip',
+        toSide: 'left',
+        label: 'start',
+      },
+      {
+        id: 'edge-sprint-wip-done',
+        fromNode: 'sprint-col-wip',
+        fromSide: 'right',
+        toNode: 'sprint-col-done',
+        toSide: 'left',
+        label: 'akceptacja',
+      },
+      {
+        id: 'edge-sprint-goal-task',
+        fromNode: 'sprint-col-goal',
+        fromSide: 'bottom',
+        toNode: 'sprint-task-goal',
+        toSide: 'top',
+      },
+      {
+        id: 'edge-sprint-wip-task',
+        fromNode: 'sprint-col-wip',
+        fromSide: 'bottom',
+        toNode: 'sprint-task-wip',
+        toSide: 'top',
+      },
+      {
+        id: 'edge-sprint-done-task',
+        fromNode: 'sprint-col-done',
+        fromSide: 'bottom',
+        toNode: 'sprint-task-done',
+        toSide: 'top',
+      },
+    ];
+    return doc;
+  }
+
+  doc.nodes = [
+    createCanvasNode('text', 320, 192, {
+      id: 'brainstorm-center',
+      width: 256,
+      height: 144,
+      title: 'Centralny temat',
+      text: 'Centralny temat\nWpisz problem lub cel,\nktóry chcesz rozwinąć.',
+    }),
+    createCanvasNode('text', 0, 0, {
+      id: 'brainstorm-branch-1',
+      width: 240,
+      height: 144,
+      title: 'Gałąź 1: Użytkownicy',
+      text: 'Użytkownicy\n• Jakie potrzeby rozwiązujemy?\n• Kto skorzysta najbardziej?',
+    }),
+    createCanvasNode('text', 656, 0, {
+      id: 'brainstorm-branch-2',
+      width: 240,
+      height: 144,
+      title: 'Gałąź 2: Rozwiązania',
+      text: 'Rozwiązania\n• Proponowane funkcje\n• Alternatywne podejścia',
+    }),
+    createCanvasNode('text', 0, 384, {
+      id: 'brainstorm-branch-3',
+      width: 240,
+      height: 144,
+      title: 'Gałąź 3: Ryzyka',
+      text: 'Ryzyka i ograniczenia\n• Co może pójść nie tak?\n• Jak to zabezpieczyć?',
+    }),
+    createCanvasNode('text', 656, 384, {
+      id: 'brainstorm-branch-4',
+      width: 240,
+      height: 144,
+      title: 'Gałąź 4: Kolejne kroki',
+      text: 'Kolejne kroki\n• Szybkie eksperymenty\n• Pierwsze zadania do wykonania',
+    }),
+  ];
+  doc.edges = [
+    {
+      id: 'edge-bs-center-1',
+      fromNode: 'brainstorm-center',
+      fromSide: 'left',
+      toNode: 'brainstorm-branch-1',
+      toSide: 'right',
+    },
+    {
+      id: 'edge-bs-center-2',
+      fromNode: 'brainstorm-center',
+      fromSide: 'right',
+      toNode: 'brainstorm-branch-2',
+      toSide: 'left',
+    },
+    {
+      id: 'edge-bs-center-3',
+      fromNode: 'brainstorm-center',
+      fromSide: 'left',
+      toNode: 'brainstorm-branch-3',
+      toSide: 'right',
+    },
+    {
+      id: 'edge-bs-center-4',
+      fromNode: 'brainstorm-center',
+      fromSide: 'right',
+      toNode: 'brainstorm-branch-4',
+      toSide: 'left',
+    },
+  ];
+  return doc;
 }
 
 export function createCanvasNode(

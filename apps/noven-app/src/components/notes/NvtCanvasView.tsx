@@ -20,6 +20,7 @@ import {
   Frame,
   Image as ImageIcon,
   LayoutGrid,
+  LayoutTemplate,
   Link2,
   Maximize2,
   Minus,
@@ -33,6 +34,8 @@ import {
   X,
 } from 'lucide-solid';
 import {
+  CANVAS_TEMPLATES,
+  type CanvasTemplateId,
   type NvtCanvasDocument,
   type NvtCanvasEdge,
   type NvtCanvasNode,
@@ -40,6 +43,7 @@ import {
   type NvtCanvasSide,
   buildBezierEdgePath,
   computeEdgeAnchor,
+  createCanvasFromTemplate,
   createCanvasNode,
   createEmptyCanvas,
   parseCanvas,
@@ -47,6 +51,7 @@ import {
   slugifyCanvasName,
   snapToGrid,
 } from '../../utils/nvtCanvas';
+import { confirmAction } from '../../stores/confirmStore';
 import { toastStore } from '../../services/toastStore';
 import '../../styles/nvt-canvas.css';
 
@@ -80,7 +85,7 @@ const DOT_SPACING = 24;
 const DEFAULT_CANVAS_NAME = 'Tablica główna';
 const SIDES: readonly NvtCanvasSide[] = ['top', 'right', 'bottom', 'left'];
 
-type PopoverKind = 'switcher' | 'note' | 'task' | null;
+type PopoverKind = 'switcher' | 'note' | 'task' | 'template' | null;
 
 type InteractionState =
   | { mode: 'pan'; startX: number; startY: number; origPanX: number; origPanY: number }
@@ -647,6 +652,59 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
     });
   };
 
+  const addTextNodeAt = (worldX: number, worldY: number) => {
+    const node = createCanvasNode(
+      'text',
+      snapToGrid(worldX - 128, GRID_STEP),
+      snapToGrid(worldY - 80, GRID_STEP),
+      {
+        title: 'Notatka',
+        text: '',
+        width: 256,
+        height: 160,
+      },
+    );
+    updateDoc((current) => ({ ...current, nodes: [...current.nodes, node] }));
+    setSelectedNodeId(node.id);
+    setSelectedEdgeId(null);
+    setEditingEdgeId(null);
+    setEditingGroupId(null);
+    setOpenPopover(null);
+    requestAnimationFrame(() => {
+      const textarea = viewportRef?.querySelector(
+        `[data-canvas-node-id="${node.id}"] textarea`,
+      ) as HTMLTextAreaElement | null;
+      textarea?.focus();
+    });
+  };
+
+  const applyTemplate = async (templateId: CanvasTemplateId) => {
+    setOpenPopover(null);
+    const meta = CANVAS_TEMPLATES.find((t) => t.id === templateId);
+    if (!meta) return;
+
+    if (doc().nodes.length > 0) {
+      const confirmed = await confirmAction({
+        title: 'Zastosować szablon?',
+        message: `Szablon „${meta.label}” zastąpi obecne karty i powiązania na tej tablicy.`,
+        confirmLabel: 'Zastosuj szablon',
+        cancelLabel: 'Anuluj',
+        variant: 'danger',
+      });
+      if (!confirmed) return;
+    }
+
+    const next = createCanvasFromTemplate(templateId, activeCanvasName());
+    setDoc(next);
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    setEditingEdgeId(null);
+    setEditingGroupId(null);
+    setIsDirty(true);
+    requestAnimationFrame(() => fitView());
+    toastStore.info(`Załadowano szablon „${meta.label}”`);
+  };
+
   const addGroupNode = () => {
     addNode('group', {
       title: 'Nowa grupa',
@@ -756,6 +814,24 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
         origPanY: panY(),
       });
     }
+  };
+
+  const handleViewportDblClick = (e: MouseEvent) => {
+    if (isSpaceDown()) return;
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    const isEmptyBackground =
+      target === viewportRef || target.classList.contains('nvt-canvas-stage');
+    if (!isEmptyBackground) return;
+    if (
+      target.closest(
+        '.nvt-canvas-node, .nvt-canvas-edge-group, .nvt-canvas-edge-chip, .nvt-canvas-toolbar, .nvt-canvas-top-bar, .nvt-canvas-popover',
+      )
+    ) {
+      return;
+    }
+    const world = screenToWorld(e.clientX, e.clientY);
+    addTextNodeAt(world.x, world.y);
   };
 
   const startNodeDrag = (e: PointerEvent, node: NvtCanvasNode) => {
@@ -1346,6 +1422,7 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
         style={gridStyle()}
         onWheel={handleWheel}
         onPointerDown={handleViewportPointerDown}
+        onDblClick={handleViewportDblClick}
       >
         <div class="nvt-canvas-stage" style={stageStyle()}>
           {/* LAYER 1: GROUPS (behind cards & edges) */}
@@ -1592,7 +1669,7 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
         <Show when={doc().nodes.length === 0}>
           <div class="nvt-canvas-empty-hint">
             <strong>Pusta tablica NVT Canvas</strong>
-            <span>Dodaj notatkę .nvt, kartę tekstu, zadanie lub grupę z paska poniżej.</span>
+            <span>Dodaj notatkę .nvt, kartę tekstu, zadanie lub szablon z paska poniżej — albo kliknij dwukrotnie tło.</span>
           </div>
         </Show>
       </div>
@@ -1742,6 +1819,47 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
         >
           <ImageIcon size={14} />
         </button>
+
+        {/* Szablon */}
+        <div class="nvt-canvas-tool-group">
+          <button
+            type="button"
+            classList={{
+              'nvt-canvas-tool-btn': true,
+              'is-active': openPopover() === 'template',
+            }}
+            onClick={() => setOpenPopover(openPopover() === 'template' ? null : 'template')}
+            title="Wczytaj szablon startowy"
+          >
+            <LayoutTemplate size={14} />
+            <span class="nvt-canvas-tool-label">Szablon</span>
+          </button>
+
+          <Show when={openPopover() === 'template'}>
+            <div class="nvt-canvas-popover is-above" style={{ 'min-width': '250px' }}>
+              <div class="nvt-canvas-popover-list">
+                <For each={CANVAS_TEMPLATES}>
+                  {(tpl) => (
+                    <button
+                      type="button"
+                      class="nvt-canvas-popover-item"
+                      style={{ 'align-items': 'flex-start', padding: '8px 10px' }}
+                      onClick={() => void applyTemplate(tpl.id)}
+                    >
+                      <LayoutTemplate size={13} style={{ 'margin-top': '2px', 'flex-shrink': '0' }} />
+                      <span style={{ display: 'flex', 'flex-direction': 'column', gap: '2px', 'text-align': 'left' }}>
+                        <span class="nvt-canvas-popover-item-title">{tpl.label}</span>
+                        <span style={{ 'font-size': '11px', color: 'var(--text-muted)', 'line-height': '1.3' }}>
+                          {tpl.description}
+                        </span>
+                      </span>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </div>
+          </Show>
+        </div>
 
         <div class="nvt-canvas-divider" />
 
