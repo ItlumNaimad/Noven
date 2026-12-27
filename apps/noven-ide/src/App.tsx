@@ -1,6 +1,7 @@
 import { type Component, Show, onCleanup, onMount } from 'solid-js';
 import { CatalystWelcome } from './components/CatalystWelcome';
 import { FullWorkspaceShell } from './components/FullWorkspaceShell';
+import { IdeErrorBoundary } from './components/IdeErrorBoundary';
 import { IdeSettingsModal } from './components/IdeSettingsModal';
 import { LiteWorkspaceShell } from './components/LiteWorkspaceShell';
 import { ProjectManagerModal } from './components/ProjectManagerModal';
@@ -55,17 +56,19 @@ export const App: Component = () => {
     <div class="ide-root" style={{ zoom: String(ideStore.uiZoom()) }}>
       <TitleBar />
 
-      <Show when={ideStore.mode() === 'welcome'}>
-        <CatalystWelcome />
-      </Show>
+      <IdeErrorBoundary onResetToWelcome={() => ideStore.switchMode('welcome')}>
+        <Show when={ideStore.mode() === 'welcome'}>
+          <CatalystWelcome />
+        </Show>
 
-      <Show when={ideStore.mode() === 'lite'}>
-        <LiteWorkspaceShell />
-      </Show>
+        <Show when={ideStore.mode() === 'lite'}>
+          <LiteWorkspaceShell />
+        </Show>
 
-      <Show when={ideStore.mode() === 'full'}>
-        <FullWorkspaceShell />
-      </Show>
+        <Show when={ideStore.mode() === 'full'}>
+          <FullWorkspaceShell />
+        </Show>
+      </IdeErrorBoundary>
 
       <IdeSettingsModal
         open={ideStore.ideSettingsOpen()}

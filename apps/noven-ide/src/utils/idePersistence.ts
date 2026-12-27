@@ -59,6 +59,7 @@ export interface IdeSessionState {
   terminalFontSize?: number;
   terminalCursorBlink?: boolean;
   showLanguageSuggestions?: boolean;
+  projectFolderMap?: Record<string, string>;
 }
 
 export function createDefaultIdeSessionState(): IdeSessionState {
@@ -258,7 +259,31 @@ export function sanitizeIdeSessionState(raw: unknown): IdeSessionState {
   if (typeof data.showLanguageSuggestions === 'boolean') {
     result.showLanguageSuggestions = data.showLanguageSuggestions;
   }
+  if (
+    'projectFolderMap' in data &&
+    data.projectFolderMap !== undefined &&
+    typeof data.projectFolderMap === 'object' &&
+    data.projectFolderMap !== null &&
+    !Array.isArray(data.projectFolderMap)
+  ) {
+    result.projectFolderMap = sanitizeProjectFolderMap(data.projectFolderMap);
+  }
 
+  return result;
+}
+
+function sanitizeProjectFolderMap(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const k = key.trim();
+    if (!k || typeof value !== 'string') continue;
+    const v = value.trim();
+    if (!v) continue;
+    result[k] = v;
+  }
   return result;
 }
 
@@ -348,4 +373,53 @@ export function clearIdeSessionState(storage?: Storage | null): void {
   } catch {
     // Ignore restricted storage errors
   }
+}
+
+export function loadProjectFolderMap(
+  storage?: Storage | null
+): Record<string, string> {
+  const state = loadIdeSessionState(storage);
+  return { ...(state.projectFolderMap ?? {}) };
+}
+
+export function getMappedProjectFolder(
+  projectId: string,
+  storage?: Storage | null
+): string | null {
+  const pid = typeof projectId === 'string' ? projectId.trim() : '';
+  if (!pid) {
+    return null;
+  }
+  const map = loadProjectFolderMap(storage);
+  const mapped = map[pid];
+  return typeof mapped === 'string' && mapped.trim() !== ''
+    ? mapped.trim()
+    : null;
+}
+
+export function setMappedProjectFolder(
+  projectId: string,
+  folderPath: string | null,
+  storage?: Storage | null
+): void {
+  const pid = typeof projectId === 'string' ? projectId.trim() : '';
+  if (!pid) {
+    return;
+  }
+  const current = loadIdeSessionState(storage);
+  const nextMap = { ...(current.projectFolderMap ?? {}) };
+  const trimmedFolder =
+    typeof folderPath === 'string' ? folderPath.trim() : '';
+  if (trimmedFolder) {
+    nextMap[pid] = trimmedFolder;
+  } else {
+    delete nextMap[pid];
+  }
+  saveIdeSessionState(
+    {
+      ...current,
+      projectFolderMap: nextMap,
+    },
+    storage
+  );
 }
