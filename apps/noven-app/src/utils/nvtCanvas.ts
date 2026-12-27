@@ -84,6 +84,15 @@ function isFiniteNumber(value: unknown): value is number {
 
 export type CanvasTemplateId = 'architecture' | 'sprint-board' | 'brainstorm';
 
+export const CANVAS_NODE_COLORS: readonly string[] = [
+  '#3b82f6',
+  '#8b5cf6',
+  '#10b981',
+  '#f59e0b',
+  '#ef4444',
+  '#64748b',
+];
+
 export interface CanvasTemplateMeta {
   id: CanvasTemplateId;
   label: string;
@@ -571,4 +580,253 @@ export function slugifyCanvasName(name: string): string {
     .replace(/-+$/g, '');
 
   return normalized || 'untitled-canvas';
+}
+
+const NODE_KIND_LABELS: Record<NvtCanvasNodeKind, string> = {
+  note: 'Notatka',
+  text: 'Tekst',
+  task: 'Zadanie',
+  image: 'Obraz',
+  group: 'Grupa',
+};
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function getNodeDisplayTitle(node: NvtCanvasNode): string {
+  const title = node.title?.trim();
+  if (title) return title;
+  const firstLine = node.text
+    ?.split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (firstLine) return firstLine;
+  if (node.kind === 'image' && node.imagePath?.trim()) {
+    return node.imagePath.trim();
+  }
+  return NODE_KIND_LABELS[node.kind];
+}
+
+function wrapTextLines(raw: string, maxChars: number, maxLines: number): string[] {
+  const limit = Math.max(8, Math.floor(maxChars));
+  const paragraphs = raw.replace(/\r\n/g, '\n').split('\n');
+  const lines: string[] = [];
+
+  for (const paragraph of paragraphs) {
+    if (lines.length >= maxLines) break;
+    const trimmed = paragraph.trim();
+    if (trimmed.length === 0) {
+      if (lines.length > 0 && lines[lines.length - 1] !== '') {
+        lines.push('');
+      }
+      continue;
+    }
+
+    const words = trimmed.split(/\s+/);
+    let current = '';
+    for (const word of words) {
+      if (!current) {
+        current = word.length > limit ? `${word.slice(0, limit - 1)}…` : word;
+      } else if (current.length + 1 + word.length <= limit) {
+        current = `${current} ${word}`;
+      } else {
+        lines.push(current);
+        if (lines.length >= maxLines) break;
+        current = word.length > limit ? `${word.slice(0, limit - 1)}…` : word;
+      }
+    }
+    if (current && lines.length < maxLines) {
+      lines.push(current);
+    }
+  }
+
+  return lines;
+}
+
+export function exportCanvasToSvg(doc: NvtCanvasDocument): string {
+  const title = doc.name?.trim() || 'Untitled Canvas';
+  if (doc.nodes.length === 0) {
+    return [
+      '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">',
+      `  <title>${escapeXml(title)}</title>`,
+      '  <rect x="0" y="0" width="640" height="360" fill="#0f1117" />',
+      '  <text x="320" y="176" text-anchor="middle" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="600">' +
+        `${escapeXml(title)}</text>`,
+      '  <text x="320" y="202" text-anchor="middle" fill="#64748b" font-family="system-ui, -apple-system, sans-serif" font-size="13">' +
+        'Pusta tablica — brak kart</text>',
+      '</svg>',
+    ].join('\n');
+  }
+
+  const padding = 48;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  const nodeMap = new Map<string, NvtCanvasNode>();
+  for (const node of doc.nodes) {
+    nodeMap.set(node.id, node);
+    minX = Math.min(minX, node.x);
+    minY = Math.min(minY, node.kind === 'group' ? node.y - 32 : node.y);
+    maxX = Math.max(maxX, node.x + node.width);
+    maxY = Math.max(maxY, node.y + node.height);
+  }
+
+  const vbX = Math.floor(minX - padding);
+  const vbY = Math.floor(minY - padding);
+  const width = Math.max(120, Math.ceil(maxX - minX + padding * 2));
+  const height = Math.max(120, Math.ceil(maxY - minY + padding * 2));
+
+  const parts: string[] = [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${vbX} ${vbY} ${width} ${height}">`,
+    `  <title>${escapeXml(title)}</title>`,
+    '  <defs>',
+    '    <marker id="nvt-export-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">',
+    '      <path d="M 0 1 L 10 5 L 0 9 z" fill="#8b95a7" />',
+    '    </marker>',
+    '  </defs>',
+    `  <rect x="${vbX}" y="${vbY}" width="${width}" height="${height}" fill="#0f1117" />`,
+  ];
+
+  // Groups behind edges and regular nodes
+  for (const node of doc.nodes) {
+    if (node.kind !== 'group') continue;
+    const stroke = node.color?.trim() ? escapeXml(node.color.trim()) : '#2e3444';
+    const label = escapeXml(node.title?.trim() || NODE_KIND_LABELS.group);
+    parts.push('  <g>');
+    parts.push(
+      `    <rect x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" rx="10" ry="10" fill="#141822" fill-opacity="0.55" stroke="${stroke}" stroke-width="1.25" stroke-dasharray="6 4" />`,
+    );
+    parts.push(
+      `    <text x="${node.x + 10}" y="${node.y - 10}" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600">${label}</text>`,
+    );
+    parts.push('  </g>');
+  }
+
+  // Edges with arrowheads and optional labels
+  for (const edge of doc.edges) {
+    const fromNode = nodeMap.get(edge.fromNode);
+    const toNode = nodeMap.get(edge.toNode);
+    if (!fromNode || !toNode) continue;
+    const from = computeEdgeAnchor(fromNode, edge.fromSide);
+    const to = computeEdgeAnchor(toNode, edge.toSide);
+    const path = buildBezierEdgePath(from, edge.fromSide, to, edge.toSide);
+    const stroke = edge.color?.trim() ? escapeXml(edge.color.trim()) : '#8b95a7';
+    parts.push('  <g>');
+    parts.push(
+      `    <path d="${path}" fill="none" stroke="${stroke}" stroke-width="1.75" stroke-linecap="round" marker-end="url(#nvt-export-arrow)" />`,
+    );
+    const edgeLabel = edge.label?.trim();
+    if (edgeLabel) {
+      const midX = Math.round((from.x + to.x) / 2);
+      const midY = Math.round((from.y + to.y) / 2);
+      const pillW = Math.round(Math.max(44, Math.min(220, edgeLabel.length * 6.8 + 16)));
+      parts.push(
+        `    <rect x="${midX - pillW / 2}" y="${midY - 11}" width="${pillW}" height="22" rx="11" fill="#181b23" stroke="#2e3444" stroke-width="1" />`,
+      );
+      parts.push(
+        `    <text x="${midX}" y="${midY + 4}" text-anchor="middle" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="11">${escapeXml(edgeLabel)}</text>`,
+      );
+    }
+    parts.push('  </g>');
+  }
+
+  // Regular nodes
+  for (const node of doc.nodes) {
+    if (node.kind === 'group') continue;
+    const accent = node.color?.trim();
+    const headerTitle = node.title?.trim() || NODE_KIND_LABELS[node.kind];
+    const maxChars = Math.max(12, Math.floor((node.width - 28) / 7));
+    const titleLines = wrapTextLines(headerTitle, maxChars, 1);
+    const bodySource =
+      node.kind === 'image' ? node.imagePath?.trim() || node.text?.trim() || '' : node.text?.trim() || '';
+    const lineHeight = 17;
+    const bodyStartY = node.y + 46;
+    const maxBodyLines = Math.max(0, Math.floor((node.height - 54) / lineHeight));
+    const bodyLines =
+      bodySource && maxBodyLines > 0 ? wrapTextLines(bodySource, maxChars, maxBodyLines) : [];
+
+    parts.push('  <g>');
+    parts.push(
+      `    <rect x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" rx="8" ry="8" fill="#181b23" stroke="#2e3444" stroke-width="1.25" />`,
+    );
+    if (accent) {
+      parts.push(
+        `    <rect x="${node.x + 2}" y="${node.y + 1}" width="${Math.max(0, node.width - 4)}" height="4" rx="2" fill="${escapeXml(accent)}" />`,
+      );
+    }
+    parts.push(
+      `    <text x="${node.x + 14}" y="${node.y + 26}" fill="#e2e8f0" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">${escapeXml(titleLines[0] ?? '')}</text>`,
+    );
+    if (bodyLines.length > 0) {
+      const tspans = bodyLines
+        .map((line, idx) => {
+          const dy = idx === 0 ? 0 : lineHeight;
+          const safeLine = line.length > 0 ? escapeXml(line) : '&#160;';
+          return `<tspan x="${node.x + 14}" dy="${dy}">${safeLine}</tspan>`;
+        })
+        .join('');
+      parts.push(
+        `    <text x="${node.x + 14}" y="${bodyStartY}" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="12">${tspans}</text>`,
+      );
+    }
+    parts.push('  </g>');
+  }
+
+  parts.push('</svg>');
+  return parts.join('\n');
+}
+
+export function exportCanvasToMarkdown(doc: NvtCanvasDocument): string {
+  const title = doc.name?.trim() || 'Untitled Canvas';
+  if (doc.nodes.length === 0) {
+    return `# ${title}\n\n*Pusta tablica — brak kart.*`;
+  }
+
+  const nodeMap = new Map<string, NvtCanvasNode>();
+  const sections: string[] = [`# ${title}`];
+
+  for (const node of doc.nodes) {
+    nodeMap.set(node.id, node);
+    const kindLabel = NODE_KIND_LABELS[node.kind];
+    const heading = getNodeDisplayTitle(node);
+    const block: string[] = [`## ${heading} (${kindLabel})`];
+
+    const bodyParts: string[] = [];
+    if (node.kind === 'image' && node.imagePath?.trim()) {
+      bodyParts.push(`Zasób: \`${node.imagePath.trim()}\``);
+    }
+    const text = node.text?.trim();
+    if (text) {
+      bodyParts.push(text);
+    }
+
+    if (bodyParts.length > 0) {
+      block.push(bodyParts.join('\n\n'));
+    }
+    sections.push(block.join('\n\n'));
+  }
+
+  if (doc.edges.length > 0) {
+    const edgeLines = doc.edges.map((edge) => {
+      const fromNode = nodeMap.get(edge.fromNode);
+      const toNode = nodeMap.get(edge.toNode);
+      const fromLabel = fromNode ? getNodeDisplayTitle(fromNode) : edge.fromNode;
+      const toLabel = toNode ? getNodeDisplayTitle(toNode) : edge.toNode;
+      const label = edge.label?.trim();
+      return label
+        ? `- ${fromLabel} -> ${toLabel} (${label})`
+        : `- ${fromLabel} -> ${toLabel}`;
+    });
+    sections.push(`## Powiązania\n\n${edgeLines.join('\n')}`);
+  }
+
+  return sections.join('\n\n');
 }

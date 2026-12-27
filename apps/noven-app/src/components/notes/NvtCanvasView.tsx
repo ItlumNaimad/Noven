@@ -14,7 +14,10 @@ import {
   ChevronDown,
   Circle,
   CircleCheck,
+  Copy,
+  Download,
   ExternalLink,
+  FileCode,
   FileText,
   Folder,
   Frame,
@@ -26,14 +29,17 @@ import {
   Minus,
   Pencil,
   Plus,
+  Redo2,
   Save,
   Search,
   SquareCheck,
   StickyNote,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-solid';
 import {
+  CANVAS_NODE_COLORS,
   CANVAS_TEMPLATES,
   type CanvasTemplateId,
   type NvtCanvasDocument,
@@ -46,6 +52,8 @@ import {
   createCanvasFromTemplate,
   createCanvasNode,
   createEmptyCanvas,
+  exportCanvasToMarkdown,
+  exportCanvasToSvg,
   parseCanvas,
   serializeCanvas,
   slugifyCanvasName,
@@ -82,10 +90,11 @@ const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2.0;
 const GRID_STEP = 16;
 const DOT_SPACING = 24;
+const MAX_CANVAS_HISTORY = 30;
 const DEFAULT_CANVAS_NAME = 'Tablica główna';
 const SIDES: readonly NvtCanvasSide[] = ['top', 'right', 'bottom', 'left'];
 
-type PopoverKind = 'switcher' | 'note' | 'task' | 'template' | null;
+type PopoverKind = 'switcher' | 'note' | 'task' | 'template' | 'export' | null;
 
 type InteractionState =
   | { mode: 'pan'; startX: number; startY: number; origPanX: number; origPanY: number }
@@ -96,6 +105,7 @@ type InteractionState =
       startY: number;
       origPositions: Array<{ id: string; x: number; y: number }>;
       moved: boolean;
+      preSnapshot: NvtCanvasDocument;
     }
   | {
       mode: 'resize';
@@ -106,6 +116,8 @@ type InteractionState =
       origH: number;
       minW: number;
       minH: number;
+      resized: boolean;
+      preSnapshot: NvtCanvasDocument;
     }
   | {
       mode: 'connect';
@@ -184,10 +196,35 @@ function stripNvtExcerpt(content?: string): string {
     .slice(0, 260);
 }
 
+function cloneCanvasDoc(source: NvtCanvasDocument): NvtCanvasDocument {
+  return {
+    ...source,
+    viewport: { ...source.viewport },
+    nodes: source.nodes.map((n) => ({
+      ...n,
+      ...(n.meta ? { meta: JSON.parse(JSON.stringify(n.meta)) as Record<string, unknown> } : {}),
+    })),
+    edges: source.edges.map((e) => ({ ...e })),
+  };
+}
+
+function downloadTextFile(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
 function priorityClass(priority?: string): string {
@@ -233,6 +270,8 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
     slugifyCanvasName(DEFAULT_CANVAS_NAME)
   );
   const [doc, setDoc] = createSignal<NvtCanvasDocument>(createEmptyCanvas(DEFAULT_CANVAS_NAME));
+  const [undoStack, setUndoStack] = createSignal<NvtCanvasDocument[]>([]);
+  const [redoStack, setRedoStack] = createSignal<NvtCanvasDocument[]>([]);
   const [isDirty, setIsDirty] = createSignal(false);
   const [isSaving, setIsSaving] = createSignal(false);
 
@@ -394,7 +433,91 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
     };
   };
 
-  // Document mutation helper
+  // Document mutation & undo/redo helpers
+  const clearHistory = () => {
+    setUndoStack([]);
+    setRedoStack([]);
+  };
+
+  const pushUndoSnapshot = (snapshot: NvtCanvasDocument = doc()) => {
+    const cloned = cloneCanvasDoc(snapshot);
+    setUndoStack((prev) => {
+      const next = [...prev, cloned];
+      return next.length > MAX_CANVAS_HISTORY ? next.slice(next.length - MAX_CANVAS_HISTORY) : next;
+    });
+    setRedoStack([]);
+  };
+
+  const handleUndo = () => {
+    const stack = undoStack();
+    if (stack.length === 0) return;
+    const previous = stack[stack.length - 1];
+    setUndoStack(stack.slice(0, -1));
+    setRedoStack((prev) => {
+      const next = [...prev, cloneCanvasDoc(doc())];
+      return next.length > MAX_CANVAS_HISTORY ? next.slice(next.length - MAX_CANVAS_HISTORY) : next;
+    });
+    setDoc(cloneCanvasDoc(previous));
+    setSelectedNodeId((id) => (id && previous.nodes.some((n) => n.id === id) ? id : null));
+    setSelectedEdgeId((id) => (id && previous.edges.some((e) => e.id === id) ? id : null));
+    setEditingEdgeId(null);
+    setEditingGroupId(null);
+    setIsDirty(true);
+  };
+
+  const handleRedo = () => {
+    const stack = redoStack();
+    if (stack.length === 0) return;
+    const nextDoc = stack[stack.length - 1];
+    setRedoStack(stack.slice(0, -1));
+    setUndoStack((prev) => {
+      const next = [...prev, cloneCanvasDoc(doc())];
+      return next.length > MAX_CANVAS_HISTORY ? next.slice(next.length - MAX_CANVAS_HISTORY) : next;
+    });
+    setDoc(cloneCanvasDoc(nextDoc));
+    setSelectedNodeId((id) => (id && nextDoc.nodes.some((n) => n.id === id) ? id : null));
+    setSelectedEdgeId((id) => (id && nextDoc.edges.some((e) => e.id === id) ? id : null));
+    setEditingEdgeId(null);
+    setEditingGroupId(null);
+    setIsDirty(true);
+  };
+
+  const buildExportDoc = (): NvtCanvasDocument => ({
+    ...doc(),
+    name: activeCanvasName().trim() || DEFAULT_CANVAS_NAME,
+    viewport: { x: panX(), y: panY(), zoom: zoom() },
+  });
+
+  const handleExportSvg = () => {
+    setOpenPopover(null);
+    const current = buildExportDoc();
+    const svg = exportCanvasToSvg(current);
+    const filename = `${slugifyCanvasName(current.name)}.svg`;
+    downloadTextFile(filename, svg, 'image/svg+xml;charset=utf-8');
+    toastStore.success(`Wyeksportowano SVG „${filename}”`);
+  };
+
+  const handleExportMarkdown = () => {
+    setOpenPopover(null);
+    const current = buildExportDoc();
+    const md = exportCanvasToMarkdown(current);
+    const filename = `${slugifyCanvasName(current.name)}.md`;
+    downloadTextFile(filename, md, 'text/markdown;charset=utf-8');
+    toastStore.success(`Wyeksportowano Markdown „${filename}”`);
+  };
+
+  const handleCopyMarkdown = async () => {
+    setOpenPopover(null);
+    const current = buildExportDoc();
+    const md = exportCanvasToMarkdown(current);
+    try {
+      await navigator.clipboard.writeText(md);
+      toastStore.success('Skopiowano Markdown do schowka');
+    } catch {
+      toastStore.error('Nie udało się skopiować do schowka');
+    }
+  };
+
   const updateDoc = (updater: (current: NvtCanvasDocument) => NvtCanvasDocument) => {
     setDoc((prev) => {
       const next = updater(prev);
@@ -435,6 +558,7 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
     setActiveCanvasName(resolvedName);
     setActiveCanvasSlug(slug);
     setDoc(loaded ?? createEmptyCanvas(resolvedName));
+    clearHistory();
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
     setEditingEdgeId(null);
@@ -617,6 +741,7 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
       width: snapToGrid(overrides?.width ?? base.width, GRID_STEP),
       height: snapToGrid(overrides?.height ?? base.height, GRID_STEP),
     };
+    pushUndoSnapshot();
     updateDoc((current) => ({ ...current, nodes: [...current.nodes, node] }));
     setSelectedNodeId(node.id);
     setSelectedEdgeId(null);
@@ -664,6 +789,7 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
         height: 160,
       },
     );
+    pushUndoSnapshot();
     updateDoc((current) => ({ ...current, nodes: [...current.nodes, node] }));
     setSelectedNodeId(node.id);
     setSelectedEdgeId(null);
@@ -694,6 +820,7 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
       if (!confirmed) return;
     }
 
+    pushUndoSnapshot();
     const next = createCanvasFromTemplate(templateId, activeCanvasName());
     setDoc(next);
     setSelectedNodeId(null);
@@ -729,7 +856,17 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
     }));
   };
 
+  const cycleNodeColor = (nodeId: string) => {
+    const current = nodesById().get(nodeId);
+    if (!current) return;
+    const idx = current.color ? CANVAS_NODE_COLORS.indexOf(current.color) : -1;
+    const nextColor = CANVAS_NODE_COLORS[(idx + 1) % CANVAS_NODE_COLORS.length];
+    pushUndoSnapshot();
+    updateNodeFields(nodeId, { color: nextColor });
+  };
+
   const deleteNode = (nodeId: string) => {
+    pushUndoSnapshot();
     updateDoc((current) => ({
       ...current,
       nodes: current.nodes.filter((n) => n.id !== nodeId),
@@ -739,6 +876,7 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
   };
 
   const deleteEdge = (edgeId: string) => {
+    pushUndoSnapshot();
     updateDoc((current) => ({
       ...current,
       edges: current.edges.filter((e) => e.id !== edgeId),
@@ -769,6 +907,7 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
     setActiveCanvasName(trimmed);
     setActiveCanvasSlug(slug);
     setDoc(createEmptyCanvas(trimmed));
+    clearHistory();
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
     setIsDirty(true);
@@ -872,6 +1011,7 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
       startY: e.clientY,
       origPositions,
       moved: false,
+      preSnapshot: cloneCanvasDoc(doc()),
     });
   };
 
@@ -890,6 +1030,8 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
       origH: node.height,
       minW: node.kind === 'group' ? 224 : 192,
       minH: node.kind === 'group' ? 144 : 96,
+      resized: false,
+      preSnapshot: cloneCanvasDoc(doc()),
     });
   };
 
@@ -959,6 +1101,10 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
         const dy = (e.clientY - state.startY) / zoom();
         const nextW = Math.max(state.minW, snapToGrid(state.origW + dx, GRID_STEP));
         const nextH = Math.max(state.minH, snapToGrid(state.origH + dy, GRID_STEP));
+        if (!state.resized && nextW === state.origW && nextH === state.origH) return;
+        if (!state.resized) {
+          setInteraction({ ...state, resized: true });
+        }
         setDoc((prev) => ({
           ...prev,
           nodes: prev.nodes.map((n) =>
@@ -985,7 +1131,11 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
       const state = interaction();
       if (!state) return;
 
-      if (state.mode === 'connect') {
+      if (state.mode === 'drag' && state.moved) {
+        pushUndoSnapshot(state.preSnapshot);
+      } else if (state.mode === 'resize' && state.resized) {
+        pushUndoSnapshot(state.preSnapshot);
+      } else if (state.mode === 'connect') {
         const targetId = findNodeIdAtPoint(e.clientX, e.clientY);
         if (targetId && targetId !== state.fromNodeId) {
           const targetNode = nodesById().get(targetId);
@@ -1007,6 +1157,7 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
                 toNode: targetId,
                 toSide,
               };
+              pushUndoSnapshot();
               updateDoc((current) => ({
                 ...current,
                 edges: [...current.edges, newEdge],
@@ -1041,6 +1192,24 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
       }
 
       if (isEditableElement(e.target)) return;
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'z') {
+          e.preventDefault();
+          if (e.shiftKey) {
+            handleRedo();
+          } else {
+            handleUndo();
+          }
+          return;
+        }
+        if (key === 'y' && !e.shiftKey) {
+          e.preventDefault();
+          handleRedo();
+          return;
+        }
+      }
 
       if (e.code === 'Space' && !e.repeat) {
         setIsSpaceDown(true);
@@ -1129,6 +1298,7 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
               top: `${n().y}px`,
               width: `${n().width}px`,
               height: `${n().height}px`,
+              ...(n().color ? { 'border-top-color': n().color, 'border-top-width': '3px' } : {}),
             }}
             onPointerDown={(e) => {
               if (!isEditableElement(e.target)) {
@@ -1167,6 +1337,30 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
               </span>
 
               <span class="nvt-canvas-node-actions">
+                <Show when={selectedNodeId() === nodeId}>
+                  <button
+                    type="button"
+                    class="nvt-canvas-icon-btn"
+                    title="Zmień kolor karty"
+                    aria-label="Zmień kolor karty"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      cycleNodeColor(nodeId);
+                    }}
+                  >
+                    <span
+                      style={{
+                        display: 'inline-block',
+                        width: '11px',
+                        height: '11px',
+                        'border-radius': '9999px',
+                        'background-color': n().color || 'var(--text-muted)',
+                        border: '1px solid rgba(255, 255, 255, 0.25)',
+                      }}
+                    />
+                  </button>
+                </Show>
                 <Show when={n().kind === 'note' && n().noteId && props.onOpenNote}>
                   <button
                     type="button"
@@ -1447,6 +1641,7 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
                           top: `${g().y}px`,
                           width: `${g().width}px`,
                           height: `${g().height}px`,
+                          ...(g().color ? { 'border-top-color': g().color, 'border-top-width': '3px' } : {}),
                         }}
                         onPointerDown={(e) => {
                           if (!isEditableElement(e.target)) {
@@ -1483,6 +1678,30 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
                                 }
                               }}
                             />
+                          </Show>
+                          <Show when={selectedNodeId() === groupId}>
+                            <button
+                              type="button"
+                              class="nvt-canvas-icon-btn"
+                              title="Zmień kolor grupy"
+                              aria-label="Zmień kolor grupy"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                cycleNodeColor(groupId);
+                              }}
+                            >
+                              <span
+                                style={{
+                                  display: 'inline-block',
+                                  width: '10px',
+                                  height: '10px',
+                                  'border-radius': '9999px',
+                                  'background-color': g().color || 'var(--text-muted)',
+                                  border: '1px solid rgba(255, 255, 255, 0.25)',
+                                }}
+                              />
+                            </button>
                           </Show>
                           <button
                             type="button"
@@ -1863,6 +2082,30 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
 
         <div class="nvt-canvas-divider" />
 
+        {/* Undo / Redo */}
+        <button
+          type="button"
+          class="nvt-canvas-tool-btn is-icon"
+          disabled={undoStack().length === 0}
+          onClick={handleUndo}
+          title="Cofnij (Ctrl+Z)"
+          aria-label="Cofnij"
+        >
+          <Undo2 size={14} />
+        </button>
+        <button
+          type="button"
+          class="nvt-canvas-tool-btn is-icon"
+          disabled={redoStack().length === 0}
+          onClick={handleRedo}
+          title="Ponów (Ctrl+Shift+Z)"
+          aria-label="Ponów"
+        >
+          <Redo2 size={14} />
+        </button>
+
+        <div class="nvt-canvas-divider" />
+
         {/* Fit View */}
         <button
           type="button"
@@ -1905,6 +2148,56 @@ export const NvtCanvasView: Component<NvtCanvasViewProps> = (props) => {
         </button>
 
         <div class="nvt-canvas-divider" />
+
+        {/* Export Menu */}
+        <div class="nvt-canvas-tool-group">
+          <button
+            type="button"
+            classList={{
+              'nvt-canvas-tool-btn': true,
+              'is-active': openPopover() === 'export',
+            }}
+            onClick={() => setOpenPopover(openPopover() === 'export' ? null : 'export')}
+            title="Eksportuj tablicę"
+          >
+            <Download size={14} />
+            <span class="nvt-canvas-tool-label">Eksportuj</span>
+          </button>
+
+          <Show when={openPopover() === 'export'}>
+            <div
+              class="nvt-canvas-popover is-above"
+              style={{ left: 'auto', right: '0', 'min-width': '220px' }}
+            >
+              <div class="nvt-canvas-popover-list">
+                <button
+                  type="button"
+                  class="nvt-canvas-popover-item"
+                  onClick={handleExportSvg}
+                >
+                  <FileCode size={13} />
+                  <span class="nvt-canvas-popover-item-title">Eksportuj jako SVG</span>
+                </button>
+                <button
+                  type="button"
+                  class="nvt-canvas-popover-item"
+                  onClick={handleExportMarkdown}
+                >
+                  <FileText size={13} />
+                  <span class="nvt-canvas-popover-item-title">Eksportuj jako Markdown</span>
+                </button>
+                <button
+                  type="button"
+                  class="nvt-canvas-popover-item"
+                  onClick={() => void handleCopyMarkdown()}
+                >
+                  <Copy size={13} />
+                  <span class="nvt-canvas-popover-item-title">Kopiuj Markdown</span>
+                </button>
+              </div>
+            </div>
+          </Show>
+        </div>
 
         {/* Save */}
         <button

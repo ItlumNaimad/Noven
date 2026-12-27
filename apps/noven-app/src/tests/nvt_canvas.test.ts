@@ -1,11 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import {
+  CANVAS_NODE_COLORS,
   CANVAS_TEMPLATES,
   buildBezierEdgePath,
   computeEdgeAnchor,
   createCanvasFromTemplate,
   createCanvasNode,
   createEmptyCanvas,
+  exportCanvasToMarkdown,
+  exportCanvasToSvg,
   parseCanvas,
   serializeCanvas,
   slugifyCanvasName,
@@ -264,5 +267,129 @@ describe('nvtCanvas helpers', () => {
     }
 
     expect(() => createCanvasFromTemplate('nonexistent' as CanvasTemplateId)).toThrow(/Unknown/);
+  });
+
+  it('exposes a non-empty muted palette of valid hex node colors', () => {
+    expect(CANVAS_NODE_COLORS.length).toBe(6);
+    for (const color of CANVAS_NODE_COLORS) {
+      expect(color).toMatch(/^#[0-9a-f]{6}$/i);
+    }
+  });
+
+  it('exports canvas documents to valid escaped SVG with arrowheads and empty fallback', () => {
+    const emptySvg = exportCanvasToSvg(createEmptyCanvas('Pusta <Tablica> & "1"'));
+    expect(emptySvg).toContain('<svg xmlns="http://www.w3.org/2000/svg"');
+    expect(emptySvg).toContain('</svg>');
+    expect(emptySvg).toContain('#0f1117');
+    expect(emptySvg).toContain('Pusta &lt;Tablica&gt; &amp; &quot;1&quot;');
+    expect(emptySvg).toContain('Pusta tablica');
+
+    const doc: NvtCanvasDocument = {
+      ...createEmptyCanvas('Arch <Core>'),
+      nodes: [
+        createCanvasNode('text', 20, 40, {
+          id: 'n1',
+          width: 220,
+          height: 140,
+          title: 'A < B & C',
+          text: 'Check "quotes" & \'apostrophes\'\nSecond line',
+          color: CANVAS_NODE_COLORS[0],
+        }),
+        createCanvasNode('note', 360, 80, {
+          id: 'n2',
+          width: 220,
+          height: 140,
+          title: 'Target > Node',
+          text: 'Result',
+        }),
+      ],
+      edges: [
+        {
+          id: 'e1',
+          fromNode: 'n1',
+          fromSide: 'right',
+          toNode: 'n2',
+          toSide: 'left',
+          label: 'x < y & z',
+        },
+      ],
+    };
+
+    const svg = exportCanvasToSvg(doc);
+    expect(svg).toMatch(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+    expect(svg).toMatch(/<\/svg>$/);
+    expect(svg).toContain('#0f1117');
+    expect(svg).toContain('#181b23');
+    expect(svg).toContain('#2e3444');
+    expect(svg).toContain(CANVAS_NODE_COLORS[0]);
+    expect(svg).toContain('<defs>');
+    expect(svg).toContain('<marker id="nvt-export-arrow"');
+    expect(svg).toContain('marker-end="url(#nvt-export-arrow)"');
+    expect(svg).toContain('A &lt; B &amp; C');
+    expect(svg).toContain('Check &quot;quotes&quot; &amp;');
+    expect(svg).toContain('&apos;apostrophes&apos;');
+    expect(svg).toContain('Second line');
+    expect(svg).toContain('Target &gt; Node');
+    expect(svg).toContain('x &lt; y &amp; z');
+    expect(svg).not.toContain('A < B & C');
+    expect(svg).not.toContain('Check "quotes" &');
+    expect(svg).not.toContain("'apostrophes'");
+  });
+
+  it('exports canvas documents to structured Markdown with edges and empty fallback', () => {
+    const emptyMd = exportCanvasToMarkdown(createEmptyCanvas('Nowa tablica'));
+    expect(emptyMd).toContain('# Nowa tablica');
+    expect(emptyMd).toContain('Pusta tablica');
+    expect(emptyMd).not.toContain('## Powiązania');
+
+    const doc: NvtCanvasDocument = {
+      ...createEmptyCanvas('Plan sprintu'),
+      nodes: [
+        createCanvasNode('text', 0, 0, {
+          id: 'n-api',
+          title: 'API',
+          text: 'Endpointy REST',
+        }),
+        createCanvasNode('task', 300, 0, {
+          id: 'n-ui',
+          title: 'Widok Canvas',
+          text: 'Eksport SVG i Markdown',
+        }),
+        createCanvasNode('image', 600, 0, {
+          id: 'n-img',
+          title: 'Makieta',
+          imagePath: 'assets/canvas.png',
+        }),
+      ],
+      edges: [
+        {
+          id: 'e1',
+          fromNode: 'n-api',
+          fromSide: 'right',
+          toNode: 'n-ui',
+          toSide: 'left',
+          label: 'JSON',
+        },
+        {
+          id: 'e2',
+          fromNode: 'n-ui',
+          fromSide: 'right',
+          toNode: 'n-img',
+          toSide: 'left',
+        },
+      ],
+    };
+
+    const md = exportCanvasToMarkdown(doc);
+    expect(md).toContain('# Plan sprintu');
+    expect(md).toContain('## API (Tekst)');
+    expect(md).toContain('Endpointy REST');
+    expect(md).toContain('## Widok Canvas (Zadanie)');
+    expect(md).toContain('Eksport SVG i Markdown');
+    expect(md).toContain('## Makieta (Obraz)');
+    expect(md).toContain('assets/canvas.png');
+    expect(md).toContain('## Powiązania');
+    expect(md).toContain('- API -> Widok Canvas (JSON)');
+    expect(md).toContain('- Widok Canvas -> Makieta');
   });
 });
