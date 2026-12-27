@@ -75,7 +75,7 @@ export const QuickStartView: Component<QuickStartViewProps> = (props) => {
               </svg>
             </span>
             <span>Noven Photo</span>
-            <span class="photo-brand-version">0.2.1</span>
+            <span class="photo-brand-version">0.3.0</span>
           </div>
         </div>
         <div class="photo-titlebar-group">

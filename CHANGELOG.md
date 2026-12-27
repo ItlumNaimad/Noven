@@ -4,6 +4,23 @@ Wszystkie istotne zmiany w projekcie **Noven** są dokumentowane tutaj według k
 
 ---
 
+## [0.9.13-beta.1] - 2026-12-27 (Sprint 9 Pre-Release — IDE Smart Discovery & Review Flow, App NVT Canvas Export & Today Review, Photo Adjustments & Resize)
+
+### Dodano / Naprawiono
+- **Noven IDE `v0.6.0` — Inteligentne wykrywanie projektów, czyste ścieżki i `Move to Review` (`#91`, `#92`, `#93`, `#94`):**
+  - Usunięto zakodowane na stałe placeholdery `C:/Projects/LightlessVR` i `noven-core`, dodano automatyczne czyszczenie `localStorage` i usuwanie nieistniejących ścieżek.
+  - Dodano natywne dla OS komendy `discover_local_projects` oraz `check_paths_exist`, inteligentne dopasowywanie nazw folderów (**`Połącz: <folder>`**), sekcję Discovered Local Projects w `ProjectManagerModal` i `CatalystWelcome`, niestandardowe katalogi skanowania (scan roots) w `IdeSettingsModal` oraz przyciski odzyskiwania martwych ścieżek w Explorerze.
+  - Zmieniono główną akcję w Context HUD na **`Move to Review`** (a po wejściu do Review na **`Move to Done`**) i dodano szybki selektor kolumny.
+- **Noven App `v0.9.14` — Eksport NVT Canvas, Undo/Redo i przepływ Review (`#95`, `#96`):**
+  - Dodano eksport NVT Canvas do **SVG i Markdown**, **30-krokowe Undo/Redo** (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`) oraz cykliczną zmianę kolorów węzłów.
+  - W widoku *Atomy na Dziś* dodano pigułkę filtra **`W Review`** oraz przycisk szybkiej akcji **`Do Review`**.
+- **Noven Photo `v0.3.0` — Silnik korekcji kolorów, filtry, kolejność warstw i zmiana rozmiaru (`#97`):**
+  - Dodano czysty silnik pikselowy RGBA (`applyColorAdjustments`, `applyInvert`, `applyGrayscale`, separowalny `applyBoxBlur` z obsługą kanału alfa, `resizeBuffer`).
+  - Dodano zwijany panel **Korekcja i Filtry**, przyciski **Move Layer Up/Down** do zmiany kolejności warstw oraz okno **Zmień rozmiar...** (blokada proporcji + Nearest/Bilinear) z obsługą Undo.
+- **Podbicie wersji (`#98`):** Noven App `0.9.14`, Noven IDE `0.6.0`, Noven Photo `0.3.0`.
+
+---
+
 ## [0.9.12-beta.1] - 2026-12-27 (Sprint 8 Pre-Release — IDE Crash-Proof Switcher, App project_dir & NVT Canvas Templates, Photo Text & Crop)
 
 ### Dodano / Naprawiono
