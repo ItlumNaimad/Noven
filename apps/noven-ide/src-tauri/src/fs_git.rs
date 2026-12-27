@@ -396,7 +396,7 @@ pub fn list_directory_children_impl(
         return Ok(Vec::new());
     };
 
-    let canon_root_norm = normalize_slashes(&strip_verbatim_prefix(&canon_root.to_string_lossy()));
+    let canon_root_norm = normalize_slashes(strip_verbatim_prefix(&canon_root.to_string_lossy()));
     let mut nodes = Vec::new();
 
     for entry in entries.flatten() {
