@@ -10,6 +10,8 @@ import { THEMES } from '@noven/ui-tokens';
 import Check from 'lucide-solid/icons/check';
 import CodeXml from 'lucide-solid/icons/code-xml';
 import Eye from 'lucide-solid/icons/eye';
+import Folder from 'lucide-solid/icons/folder';
+import FolderPlus from 'lucide-solid/icons/folder-plus';
 import Moon from 'lucide-solid/icons/moon';
 import Palette from 'lucide-solid/icons/palette';
 import RotateCcw from 'lucide-solid/icons/rotate-ccw';
@@ -17,7 +19,9 @@ import Settings from 'lucide-solid/icons/settings';
 import Sparkles from 'lucide-solid/icons/sparkles';
 import Sun from 'lucide-solid/icons/sun';
 import TerminalIcon from 'lucide-solid/icons/square-terminal';
+import Trash from 'lucide-solid/icons/trash';
 import X from 'lucide-solid/icons/x';
+import { ideApi } from '../services/ideApi';
 import { ideStore } from '../stores/ideStore';
 
 export type IdeSettingsTab = 'view' | 'editor' | 'terminal' | 'appearance';
@@ -159,8 +163,67 @@ function getThemeSwatches(themeId: 'dark' | 'midnight' | 'light'): string[] {
   ];
 }
 
+function safeScanRoots(): string[] {
+  try {
+    const roots = ideStore.projectScanRoots?.();
+    return Array.isArray(roots) ? roots : [];
+  } catch {
+    return [];
+  }
+}
+
+function safeAddScanRoot(path: string): void {
+  try {
+    ideStore.addProjectScanRoot?.(path);
+  } catch {
+    // Non-fatal fallback
+  }
+}
+
+function safeRemoveScanRoot(path: string): void {
+  try {
+    ideStore.removeProjectScanRoot?.(path);
+  } catch {
+    // Non-fatal fallback
+  }
+}
+
+function safeDiscoverLocalProjects(): Promise<unknown> {
+  try {
+    const fn = ideStore.discoverLocalProjects;
+    if (typeof fn !== 'function') return Promise.resolve([]);
+    return Promise.resolve(fn()).catch(() => []);
+  } catch {
+    return Promise.resolve([]);
+  }
+}
+
 export const IdeSettingsModal: Component<IdeSettingsModalProps> = (props) => {
   const [activeTab, setActiveTab] = createSignal<IdeSettingsTab>('view');
+  const [pickingScanRoot, setPickingScanRoot] = createSignal(false);
+  const [scanRootError, setScanRootError] = createSignal<string | null>(null);
+
+  const handleAddScanRoot = async () => {
+    if (pickingScanRoot()) return;
+    setScanRootError(null);
+    setPickingScanRoot(true);
+    try {
+      const picked = await ideApi.pickWorkspaceFolder();
+      if (!picked) return;
+      safeAddScanRoot(picked);
+      void safeDiscoverLocalProjects();
+    } catch (err) {
+      setScanRootError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPickingScanRoot(false);
+    }
+  };
+
+  const handleRemoveScanRoot = (root: string) => {
+    setScanRootError(null);
+    safeRemoveScanRoot(root);
+    void safeDiscoverLocalProjects();
+  };
 
   createEffect(() => {
     if (!props.open || typeof window === 'undefined') return;
@@ -449,6 +512,163 @@ export const IdeSettingsModal: Component<IdeSettingsModalProps> = (props) => {
                   checked={ideStore.showStatusBar()}
                   onChange={(next) => ideStore.setShowStatusBar(next)}
                 />
+
+                <div style={{ ...sectionLabelStyle, 'margin-top': '8px' }}>
+                  Katalogi skanowania projektów
+                </div>
+
+                <div style={fieldCardStyle} data-testid="settings-scan-roots-section">
+                  <div
+                    style={{
+                      display: 'flex',
+                      'align-items': 'flex-start',
+                      'justify-content': 'space-between',
+                      gap: '12px',
+                    }}
+                  >
+                    <span style={{ 'font-size': '11px', color: 'var(--text-muted)', 'line-height': '1.45' }}>
+                      Standardowe katalogi systemowe (Documents, Projects, source/repos, Desktop) są
+                      skanowane automatycznie razem z poniższymi katalogami użytkownika.
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="settings-add-scan-root-btn"
+                      disabled={pickingScanRoot()}
+                      onClick={() => void handleAddScanRoot()}
+                      style={{
+                        display: 'inline-flex',
+                        'align-items': 'center',
+                        gap: '6px',
+                        padding: '6px 10px',
+                        'border-radius': 'var(--radius-sm, 6px)',
+                        border: '1px solid var(--accent)',
+                        background: 'var(--accent)',
+                        color: '#ffffff',
+                        'font-size': '12px',
+                        'font-weight': '500',
+                        'flex-shrink': '0',
+                        cursor: pickingScanRoot() ? 'wait' : 'pointer',
+                        opacity: pickingScanRoot() ? '0.7' : '1',
+                      }}
+                    >
+                      <FolderPlus size={13} />
+                      <span>Dodaj katalog</span>
+                    </button>
+                  </div>
+
+                  <Show when={scanRootError()}>
+                    {(msg) => (
+                      <div
+                        role="alert"
+                        data-testid="settings-scan-roots-error"
+                        style={{
+                          padding: '6px 10px',
+                          'border-radius': '5px',
+                          'font-size': '11px',
+                          border: '1px solid rgba(244, 63, 94, 0.45)',
+                          background: 'rgba(244, 63, 94, 0.12)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        {msg()}
+                      </div>
+                    )}
+                  </Show>
+
+                  <Show
+                    when={safeScanRoots().length > 0}
+                    fallback={
+                      <div
+                        data-testid="settings-scan-roots-empty"
+                        style={{
+                          padding: '8px 10px',
+                          'border-radius': '5px',
+                          border: '1px dashed var(--border)',
+                          color: 'var(--text-muted)',
+                          'font-size': '11px',
+                        }}
+                      >
+                        Brak dodatkowych katalogów użytkownika.
+                      </div>
+                    }
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        'flex-direction': 'column',
+                        gap: '6px',
+                      }}
+                    >
+                      <For each={safeScanRoots()}>
+                        {(root, index) => (
+                          <div
+                            data-testid={`settings-scan-root-row-${index()}`}
+                            style={{
+                              display: 'flex',
+                              'align-items': 'center',
+                              'justify-content': 'space-between',
+                              gap: '8px',
+                              padding: '6px 10px',
+                              'border-radius': '5px',
+                              border: '1px solid var(--border)',
+                              background: 'var(--bg-secondary)',
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: 'flex',
+                                'align-items': 'center',
+                                gap: '7px',
+                                'min-width': '0',
+                                flex: '1',
+                              }}
+                            >
+                              <Folder
+                                size={13}
+                                style={{ color: 'var(--text-muted)', 'flex-shrink': '0' }}
+                              />
+                              <span
+                                title={root}
+                                style={{
+                                  'font-size': '12px',
+                                  'font-family': 'var(--font-mono, monospace)',
+                                  color: 'var(--text-primary)',
+                                  'white-space': 'nowrap',
+                                  overflow: 'hidden',
+                                  'text-overflow': 'ellipsis',
+                                }}
+                              >
+                                {root}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              data-testid={`settings-remove-scan-root-${index()}`}
+                              title={`Usuń katalog ${root}`}
+                              aria-label={`Usuń katalog ${root}`}
+                              onClick={() => handleRemoveScanRoot(root)}
+                              style={{
+                                display: 'inline-flex',
+                                'align-items': 'center',
+                                'justify-content': 'center',
+                                width: '24px',
+                                height: '24px',
+                                'border-radius': '5px',
+                                border: '1px solid var(--border)',
+                                background: 'var(--bg-primary)',
+                                color: 'var(--text-muted)',
+                                cursor: 'pointer',
+                                'flex-shrink': '0',
+                              }}
+                            >
+                              <Trash size={12} />
+                            </button>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
+                </div>
               </Show>
 
               {/* Edytor */}

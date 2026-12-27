@@ -21,15 +21,18 @@ beforeEach(async () => {
 });
 
 describe('@noven/ide shell (IDE-01 & IDE-03)', () => {
-  it('switches cleanly between Catalyst Welcome (IDE-01), Noven Lite (IDE-03), and Full IDE', () => {
+  it('switches cleanly between Catalyst Welcome (IDE-01), Noven Lite (IDE-03), and Full IDE', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const dispose = render(() => createComponent(App, {}), container);
 
-    // IDE-01 renders initially with mode selector, recent workspaces, and Tier-1 packs
+    await flushPromises(3);
+
+    // IDE-01 renders initially with mode selector, empty workspace CTA (no fake defaults), and Tier-1 packs
     expect(container.querySelector('[data-testid="catalyst-welcome"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="tier1-pack-godot-csharp"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="recent-ws-noven-core"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="welcome-empty-workspaces"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="welcome-empty-open-folder-btn"]')).not.toBeNull();
 
     // Switch to Noven Lite Mode (IDE-03)
     const liteBtn = container.querySelector('[data-testid="select-lite-mode"]') as HTMLButtonElement;

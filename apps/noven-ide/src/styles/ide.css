@@ -3060,3 +3060,138 @@ button {
   background: var(--bg-secondary);
   border-color: var(--border);
 }
+
+/* Sprint 9: Smart Project Discovery, Context HUD Review Action & Explorer Recovery (#91-#94) */
+.explorer-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.explorer-error-msg {
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.hud-mini-btn--review {
+  border-color: color-mix(in srgb, var(--accent, #6366f1) 55%, var(--border, #2a2a3a));
+  background: color-mix(in srgb, var(--accent, #6366f1) 16%, var(--bg-tertiary, #252532));
+  color: var(--text-primary);
+}
+
+.hud-mini-btn--review:hover {
+  border-color: var(--accent, #6366f1);
+  background: color-mix(in srgb, var(--accent, #6366f1) 26%, var(--bg-tertiary, #252532));
+  color: var(--text-primary);
+}
+
+.hud-col-select {
+  margin-top: 4px;
+  width: 100%;
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border, #2a2a3a);
+  background: var(--bg-primary, #131316);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-family: var(--font-ui, inherit);
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.hud-col-select:hover,
+.hud-col-select:focus-visible {
+  border-color: var(--accent, #6366f1);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.hud-col-select option {
+  background: var(--bg-secondary, #1f1f22);
+  color: var(--text-primary);
+}
+
+.pm-discovered-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border, #2a2a3a);
+}
+
+.pm-status-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 7px;
+  font-size: 12px;
+  border: 1px solid color-mix(in srgb, #22c55e 42%, var(--border, #2a2a3a));
+  background: color-mix(in srgb, #22c55e 12%, transparent);
+  color: var(--text-primary);
+}
+
+.pm-refresh-discovery-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid var(--border, #2a2a3a);
+  background: var(--bg-primary, #131316);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.pm-refresh-discovery-btn:hover:not(:disabled) {
+  border-color: var(--accent, #6366f1);
+  background: var(--bg-tertiary, #252532);
+  color: var(--text-primary);
+}
+
+:root[data-theme='light'] .explorer-error-banner,
+[data-theme='light'] .explorer-error-banner {
+  border-color: rgba(220, 38, 38, 0.35);
+  background: rgba(254, 226, 226, 0.65);
+  color: #7f1d1d;
+}
+
+:root[data-theme='light'] .hud-mini-btn--review,
+[data-theme='light'] .hud-mini-btn--review {
+  border-color: color-mix(in srgb, var(--accent, #4f46e5) 50%, var(--border, #d4d4d8));
+  background: color-mix(in srgb, var(--accent, #4f46e5) 12%, var(--bg-secondary, #ffffff));
+  color: var(--text-primary, #18181b);
+}
+
+:root[data-theme='light'] .hud-mini-btn--warn,
+[data-theme='light'] .hud-mini-btn--warn {
+  border-color: rgba(180, 83, 9, 0.4);
+  background: rgba(254, 243, 199, 0.7);
+  color: #92400e;
+}
+
+:root[data-theme='light'] .hud-col-select,
+[data-theme='light'] .hud-col-select {
+  background: var(--bg-secondary, #ffffff);
+  border-color: var(--border, #d4d4d8);
+  color: var(--text-primary, #18181b);
+}
+
+:root[data-theme='light'] .pm-status-banner,
+[data-theme='light'] .pm-status-banner {
+  border-color: rgba(22, 163, 74, 0.4);
+  background: rgba(220, 252, 231, 0.75);
+  color: #14532d;
+}
+
+:root[data-theme='light'] .pm-refresh-discovery-btn,
+[data-theme='light'] .pm-refresh-discovery-btn {
+  background: var(--bg-secondary, #ffffff);
+  border-color: var(--border, #d4d4d8);
+  color: var(--text-primary, #18181b);
+}

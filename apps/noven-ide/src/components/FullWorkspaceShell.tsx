@@ -884,17 +884,36 @@ export const FullWorkspaceShell: Component = () => {
                 <Show when={ideStore.workspaceTreeError()}>
                   {(errMsg) => (
                     <div class="explorer-error-banner" role="alert">
-                      <span>{errMsg()}</span>
-                      <button
-                        type="button"
-                        class="hud-mini-btn"
-                        onClick={() => {
-                          const ws = ideStore.workspacePath();
-                          if (ws) void ideStore.refreshWorkspaceTree(ws);
-                        }}
-                      >
-                        Retry
-                      </button>
+                      <span class="explorer-error-msg">{errMsg()}</span>
+                      <div class="explorer-error-actions">
+                        <button
+                          type="button"
+                          class="hud-mini-btn"
+                          onClick={() => {
+                            const ws = ideStore.workspacePath();
+                            if (ws) void ideStore.refreshWorkspaceTree(ws);
+                          }}
+                        >
+                          Retry
+                        </button>
+                        <button
+                          type="button"
+                          class="hud-mini-btn"
+                          data-testid="explorer-error-pick-folder-btn"
+                          disabled={bindingFolder()}
+                          onClick={() => void handleBindFolderToActiveProject()}
+                        >
+                          Wybierz folder projektu
+                        </button>
+                        <button
+                          type="button"
+                          class="hud-mini-btn hud-mini-btn--warn"
+                          data-testid="explorer-error-clear-path-btn"
+                          onClick={() => ideStore.clearWorkspacePath()}
+                        >
+                          Wyczyść ścieżkę
+                        </button>
+                      </div>
                     </div>
                   )}
                 </Show>

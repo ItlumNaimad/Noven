@@ -19,8 +19,43 @@ import { ideApi } from '../services/ideApi';
 import { ideStore } from '../stores/ideStore';
 import type { ProjectSummary, RecentWorkspace } from '../types/ide';
 
+interface DiscoveredProjectLike {
+  name: string;
+  path: string;
+  stack: string;
+  has_git: boolean;
+  markers: string[];
+}
+
 function normalizePathKey(p: string): string {
   return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+function safeDiscoveredProjects(): DiscoveredProjectLike[] {
+  try {
+    const list = ideStore.discoveredProjects?.();
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function safeDiscoveringProjects(): boolean {
+  try {
+    return Boolean(ideStore.discoveringProjects?.());
+  } catch {
+    return false;
+  }
+}
+
+function safeDiscoverLocalProjects(): Promise<unknown> {
+  try {
+    const fn = ideStore.discoverLocalProjects;
+    if (typeof fn !== 'function') return Promise.resolve([]);
+    return Promise.resolve(fn()).catch(() => []);
+  } catch {
+    return Promise.resolve([]);
+  }
 }
 
 export const CatalystWelcome: Component = () => {
@@ -29,6 +64,7 @@ export const CatalystWelcome: Component = () => {
   const [packFeedback, setPackFeedback] = createSignal<string | null>(null);
 
   onMount(async () => {
+    void safeDiscoverLocalProjects();
     try {
       const projects = await ideApi.listProjectsBridge();
       if (Array.isArray(projects)) {
@@ -117,6 +153,14 @@ export const CatalystWelcome: Component = () => {
 
     return out;
   });
+
+  const discoveredWorkspaces = createMemo<DiscoveredProjectLike[]>(() =>
+    safeDiscoveredProjects()
+  );
+
+  const handleOpenDiscovered = (proj: DiscoveredProjectLike) => {
+    void ideStore.openWorkspace(proj.path, null, 'full');
+  };
 
   const handleOpenFolder = async () => {
     if (pickerBusy()) return;
@@ -260,30 +304,150 @@ export const CatalystWelcome: Component = () => {
 
       <section class="catalyst-grid">
         <div class="catalyst-panel">
-          <div class="panel-heading">
-            <FolderOpen size={15} />
-            <span>Recent Projects &amp; Workspaces</span>
+          <div class="panel-heading panel-heading--split">
+            <span class="panel-heading-left">
+              <FolderOpen size={15} />
+              <span>
+                {mergedWorkspaces().length === 0 && discoveredWorkspaces().length > 0
+                  ? 'Wykryte projekty na dysku'
+                  : 'Recent Projects & Workspaces'}
+              </span>
+            </span>
+            <button
+              type="button"
+              class="pack-action-btn"
+              data-testid="welcome-refresh-discovery-btn"
+              disabled={safeDiscoveringProjects()}
+              onClick={() => void safeDiscoverLocalProjects()}
+            >
+              <RefreshCw
+                size={11}
+                style={
+                  safeDiscoveringProjects()
+                    ? { animation: 'ide-spin 0.9s linear infinite' }
+                    : undefined
+                }
+              />
+              <span>{safeDiscoveringProjects() ? 'Scanning...' : 'Refresh'}</span>
+            </button>
           </div>
           <div class="workspace-list">
-            <For each={mergedWorkspaces()}>
-              {(ws) => (
-                <button
-                  type="button"
-                  class="workspace-row"
-                  data-testid={`recent-ws-${ws.id}`}
-                  onClick={() => handleSelectMode(ws.preferredMode, ws)}
+            <Show
+              when={mergedWorkspaces().length > 0}
+              fallback={
+                <Show
+                  when={discoveredWorkspaces().length > 0}
+                  fallback={
+                    <div
+                      data-testid="welcome-empty-workspaces"
+                      style={{
+                        display: 'flex',
+                        'flex-direction': 'column',
+                        'align-items': 'center',
+                        'justify-content': 'center',
+                        gap: '10px',
+                        padding: '22px 14px',
+                        'border-radius': '8px',
+                        border: '1px dashed var(--border, #2a2a3a)',
+                        'text-align': 'center',
+                        color: 'var(--text-muted, #908fa0)',
+                        'font-size': '12px',
+                      }}
+                    >
+                      <Show
+                        when={safeDiscoveringProjects()}
+                        fallback={
+                          <>
+                            <span>Brak ostatnich ani wykrytych projektów.</span>
+                            <button
+                              type="button"
+                              class="lite-icon-btn"
+                              data-testid="welcome-empty-open-folder-btn"
+                              disabled={pickerBusy()}
+                              onClick={() => void handleOpenFolder()}
+                            >
+                              <FolderOpen size={13} />
+                              <span>Otwórz folder...</span>
+                            </button>
+                          </>
+                        }
+                      >
+                        <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '6px' }}>
+                          <RefreshCw
+                            size={12}
+                            style={{ animation: 'ide-spin 0.9s linear infinite' }}
+                          />
+                          <span>Skanowanie katalogów lokalnych...</span>
+                        </span>
+                      </Show>
+                    </div>
+                  }
                 >
-                  <div class="row-main">
-                    <span class="row-title">
-                      <Sparkles size={12} style={{ 'margin-right': '6px', display: 'inline' }} />
-                      {ws.name}
-                    </span>
-                    <span class="row-meta">{ws.path}</span>
-                  </div>
-                  <span class="row-tag">{ws.stack}</span>
-                </button>
-              )}
-            </For>
+                  <For each={discoveredWorkspaces()}>
+                    {(proj) => (
+                      <button
+                        type="button"
+                        class="workspace-row"
+                        data-testid={`discovered-ws-${normalizePathKey(proj.path)}`}
+                        onClick={() => handleOpenDiscovered(proj)}
+                      >
+                        <div class="row-main">
+                          <span
+                            class="row-title"
+                            style={{ display: 'inline-flex', 'align-items': 'center', gap: '6px' }}
+                          >
+                            <FolderOpen size={12} />
+                            <span>{proj.name}</span>
+                            <Show when={proj.has_git}>
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  'align-items': 'center',
+                                  gap: '3px',
+                                  padding: '0 5px',
+                                  'border-radius': '4px',
+                                  'font-size': '10px',
+                                  'font-weight': '500',
+                                  border: '1px solid var(--border, #2a2a3a)',
+                                  color: 'var(--text-secondary, #c7c4d7)',
+                                }}
+                              >
+                                <GitBranch size={9} />
+                                <span>Git</span>
+                              </span>
+                            </Show>
+                          </span>
+                          <span class="row-meta" title={proj.path}>
+                            {proj.path}
+                          </span>
+                        </div>
+                        <span class="row-tag">{proj.stack || 'Workspace'}</span>
+                      </button>
+                    )}
+                  </For>
+                </Show>
+              }
+            >
+              <For each={mergedWorkspaces()}>
+                {(ws) => (
+                  <button
+                    type="button"
+                    class="workspace-row"
+                    data-testid={`recent-ws-${ws.id}`}
+                    onClick={() => handleSelectMode(ws.preferredMode, ws)}
+                  >
+                    <div class="row-main">
+                      <span class="row-title">
+                        <Sparkles size={12} style={{ 'margin-right': '6px', display: 'inline' }} />
+                        {ws.name}
+                      </span>
+                      <span class="row-meta">{ws.path}</span>
+                    </div>
+                    <span class="row-tag">{ws.stack}</span>
+                  </button>
+                )}
+              </For>
+            </Show>
           </div>
         </div>
 
