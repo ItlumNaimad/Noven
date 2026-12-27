@@ -1,6 +1,6 @@
 import { batch, createMemo, createSignal } from 'solid-js';
 import { THEMES, themeManager, type NvThemeV1 } from '@noven/ui-tokens';
-import { ideApi } from '../services/ideApi';
+import { ideApi, isTauriRuntime } from '../services/ideApi';
 import {
   IDE_DEFAULT_EDITOR_FONT_FAMILY,
   IDE_DEFAULT_EDITOR_FONT_SIZE,
@@ -13,8 +13,11 @@ import {
   clampTerminalFontSize,
   getMappedProjectFolder,
   loadIdeSessionState,
+  normalizeWorkspacePath,
   recordRecentWorkspace,
+  sanitizeProjectScanRoots,
   saveIdeSessionState,
+  saveProjectScanRoots,
   setMappedProjectFolder,
 } from '../utils/idePersistence';
 import { editorStore } from './editorStore';
@@ -52,26 +55,15 @@ import type {
 
 export type ConflictResolutionMode = 'accept_sqlite' | 'accept_agent' | 'merge_both' | 'custom';
 
-export const DEFAULT_RECENT_WORKSPACES: RecentWorkspace[] = [
-  {
-    id: 'noven-core',
-    name: 'Noven Monorepo',
-    path: 'c:/Users/naimad/Documents/Noven',
-    stack: 'Rust + SolidJS',
-    lastOpened: 'Today',
-    preferredMode: 'lite',
-    projectId: null,
-  },
-  {
-    id: 'godot-rpg',
-    name: 'Lightless VR / Godot',
-    path: 'C:/Projects/LightlessVR',
-    stack: 'C# / Godot 4',
-    lastOpened: 'Yesterday',
-    preferredMode: 'full',
-    projectId: null,
-  },
-];
+export interface DiscoveredProjectItem {
+  name: string;
+  path: string;
+  stack: string;
+  has_git: boolean;
+  markers: string[];
+}
+
+export const DEFAULT_RECENT_WORKSPACES: RecentWorkspace[] = [];
 
 export const DEFAULT_TIER1_PACKS: Tier1Pack[] = [
   {
@@ -119,6 +111,17 @@ function normalizeResource(p: string): string {
   return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 }
 
+function isVirtualWorkspacePath(p: string): boolean {
+  const trimmed = p.trim().toLowerCase();
+  return trimmed === '' || trimmed.startsWith('noven://');
+}
+
+function normalizeProjectMatchKey(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/[\s\-_/\\.,:;!?()[\]{}'"`~@#$%^&*+=|<>]+/g, '');
+}
+
 function makeUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -137,6 +140,9 @@ const [workspaceName, setWorkspaceName] = createSignal<string>('Noven Monorepo')
 const [recentWorkspaces, setRecentWorkspaces] = createSignal<RecentWorkspace[]>(
   DEFAULT_RECENT_WORKSPACES
 );
+const [discoveredProjects, setDiscoveredProjects] = createSignal<DiscoveredProjectItem[]>([]);
+const [discoveringProjects, setDiscoveringProjects] = createSignal<boolean>(false);
+const [projectScanRoots, setProjectScanRootsSignal] = createSignal<string[]>([]);
 const [tier1Packs] = createSignal<Tier1Pack[]>(DEFAULT_TIER1_PACKS);
 const [tier1PackStatuses, setTier1PackStatuses] = createSignal<Tier1PackStatus[]>([]);
 const [tier1Detecting, setTier1Detecting] = createSignal<boolean>(false);
@@ -280,6 +286,126 @@ function removeRecentWorkspace(path: string): void {
   saveIdeSessionState({ recentWorkspaces: next });
 }
 
+function setProjectScanRoots(roots: string[]): void {
+  const next = sanitizeProjectScanRoots(roots);
+  setProjectScanRootsSignal(next);
+  saveProjectScanRoots(next);
+}
+
+function addProjectScanRoot(path: string): void {
+  const trimmed = path.trim();
+  if (!trimmed) return;
+  const key = normalizeWorkspacePath(trimmed);
+  if (!key) return;
+  const existing = projectScanRoots();
+  if (existing.some((r) => normalizeWorkspacePath(r) === key)) {
+    return;
+  }
+  setProjectScanRoots([...existing, trimmed]);
+}
+
+function removeProjectScanRoot(path: string): void {
+  const key = normalizeWorkspacePath(path);
+  const next = projectScanRoots().filter((r) => normalizeWorkspacePath(r) !== key);
+  setProjectScanRoots(next);
+}
+
+async function discoverLocalProjects(): Promise<DiscoveredProjectItem[]> {
+  const reqId = ++discoverSeq;
+  setDiscoveringProjects(true);
+  try {
+    const discoverFn = (
+      ideApi as unknown as {
+        discoverLocalProjects?: (
+          extraRoots: string[]
+        ) => Promise<DiscoveredProjectItem[]>;
+      }
+    ).discoverLocalProjects;
+    if (typeof discoverFn !== 'function') {
+      if (reqId === discoverSeq) {
+        setDiscoveredProjects([]);
+      }
+      return [];
+    }
+    const results = await discoverFn.call(ideApi, projectScanRoots());
+    const list = Array.isArray(results) ? results : [];
+    if (reqId === discoverSeq) {
+      setDiscoveredProjects(list);
+    }
+    return list;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendOutputLog(`[Discovery] Failed to scan local projects: ${msg}`);
+    if (reqId === discoverSeq) {
+      setDiscoveredProjects([]);
+    }
+    return [];
+  } finally {
+    if (reqId === discoverSeq) {
+      setDiscoveringProjects(false);
+    }
+  }
+}
+
+function findSuggestedLocalFolder(projectName: string): DiscoveredProjectItem | null {
+  const query = normalizeProjectMatchKey(projectName);
+  if (!query) return null;
+
+  const recentCandidates: DiscoveredProjectItem[] = recentWorkspaces()
+    .filter((ws) => !isVirtualWorkspacePath(ws.path))
+    .map((ws) => ({
+      name: ws.name,
+      path: ws.path,
+      stack: ws.stack,
+      has_git: false,
+      markers: [],
+    }));
+  const candidates = [...discoveredProjects(), ...recentCandidates];
+
+  // Pass 1: exact normalized match on project name or folder basename
+  for (const item of candidates) {
+    if (isVirtualWorkspacePath(item.path)) continue;
+    const nameKey = normalizeProjectMatchKey(item.name);
+    const baseKey = normalizeProjectMatchKey(basename(item.path));
+    if (nameKey === query || baseKey === query) {
+      return item;
+    }
+  }
+
+  // Pass 2: clean substring match when query length >= 4
+  if (query.length >= 4) {
+    for (const item of candidates) {
+      if (isVirtualWorkspacePath(item.path)) continue;
+      const nameKey = normalizeProjectMatchKey(item.name);
+      const baseKey = normalizeProjectMatchKey(basename(item.path));
+      if (
+        (nameKey.length >= 4 && (nameKey.includes(query) || query.includes(nameKey))) ||
+        (baseKey.length >= 4 && (baseKey.includes(query) || query.includes(baseKey)))
+      ) {
+        return item;
+      }
+    }
+  }
+
+  return null;
+}
+
+function clearWorkspacePath(): void {
+  batch(() => {
+    workspaceFilesReqSeq += 1;
+    treeLoadSeq += 1;
+    inFlightDirs.clear();
+    setWorkspacePath(null);
+    setWorkspaceTree([]);
+    setWorkspaceTreeError(null);
+    setWorkspaceTreeLoading(false);
+    setExpandingDirs({});
+    setGitStatus(null);
+    setTodoItems([]);
+    setWorkspaceSwitchRevision((n) => n + 1);
+  });
+}
+
 function setBottomTab(tab: BottomPanelTab): void {
   setBottomTabSignal(tab);
   saveIdeSessionState({ bottomDockTab: tab });
@@ -306,6 +432,7 @@ let bridgeInitialized = false;
 let unlistenFns: Array<() => void> = [];
 let workspaceFilesReqSeq = 0;
 let treeLoadSeq = 0;
+let discoverSeq = 0;
 const inFlightDirs = new Set<string>();
 let contextReqSeq = 0;
 
@@ -1632,10 +1759,42 @@ async function initIdeBridge(): Promise<void> {
     );
     setTerminalCursorBlinkSignal(persisted.terminalCursorBlink ?? true);
     setShowLanguageSuggestionsSignal(persisted.showLanguageSuggestions ?? true);
-    if (persisted.recentWorkspaces.length > 0) {
-      setRecentWorkspaces(persisted.recentWorkspaces);
-    }
+    setProjectScanRootsSignal(persisted.projectScanRoots ?? []);
+    setRecentWorkspaces(persisted.recentWorkspaces);
   });
+
+  const nonVirtualPaths = persisted.recentWorkspaces
+    .map((w) => w.path)
+    .filter((p) => !isVirtualWorkspacePath(p));
+  if (isTauriRuntime() && nonVirtualPaths.length > 0) {
+    const checkFn = (
+      ideApi as unknown as {
+        checkPathsExist?: (paths: string[]) => Promise<string[]>;
+      }
+    ).checkPathsExist;
+    if (typeof checkFn === 'function') {
+      void checkFn
+        .call(ideApi, nonVirtualPaths)
+        .then((existingPaths) => {
+          if (!Array.isArray(existingPaths)) return;
+          const existingSet = new Set(existingPaths.map(normalizeWorkspacePath));
+          setRecentWorkspaces((prev) => {
+            const pruned = prev.filter(
+              (w) =>
+                isVirtualWorkspacePath(w.path) ||
+                existingSet.has(normalizeWorkspacePath(w.path))
+            );
+            if (pruned.length !== prev.length) {
+              saveIdeSessionState({ recentWorkspaces: pruned });
+            }
+            return pruned;
+          });
+        })
+        .catch(() => {
+          // Ignore path validation failures; retain recent workspaces
+        });
+    }
+  }
 
   const launch = launchRes.status === 'fulfilled' ? launchRes.value : null;
   const hasCliOverride = Boolean(
@@ -1661,6 +1820,8 @@ async function initIdeBridge(): Promise<void> {
   } else {
     setMode(persisted.lastMode);
   }
+
+  void discoverLocalProjects();
 }
 
 function disposeIdeBridge(): void {
@@ -1674,7 +1835,9 @@ function disposeIdeBridge(): void {
   unlistenFns = [];
   bridgeInitialized = false;
   treeLoadSeq += 1;
+  discoverSeq += 1;
   inFlightDirs.clear();
+  setDiscoveringProjects(false);
   setExpandingDirs({});
   setWorkspaceTreeLoading(false);
   setWorkspaceTreeError(null);
@@ -1698,6 +1861,15 @@ export const ideStore = {
   setWorkspaceName,
   recentWorkspaces,
   setRecentWorkspaces,
+  discoveredProjects,
+  discoveringProjects,
+  projectScanRoots,
+  setProjectScanRoots,
+  addProjectScanRoot,
+  removeProjectScanRoot,
+  discoverLocalProjects,
+  findSuggestedLocalFolder,
+  clearWorkspacePath,
   tier1Packs,
   tier1PackStatuses,
   tier1Detecting,
