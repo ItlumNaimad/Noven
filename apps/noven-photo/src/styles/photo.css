@@ -1857,3 +1857,56 @@
   transform: translateX(16px);
   background-color: #ffffff;
 }
+
+/* ---------- Text & Crop Tool Controls ---------- */
+.photo-tool-opt-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.photo-text-size-input {
+  width: 50px;
+  text-align: right;
+  padding: 0 5px;
+}
+
+.photo-floating-text-input {
+  position: absolute;
+  z-index: 20;
+  min-width: 120px;
+  max-width: calc(100% - 8px);
+  margin: 0;
+  padding: 2px 6px;
+  line-height: 1.2;
+  background-color: var(--photo-panel);
+  color: var(--photo-text);
+  border: 1px solid var(--photo-accent);
+  border-radius: var(--photo-radius-sm);
+  outline: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  user-select: text;
+}
+
+.photo-floating-text-input::placeholder {
+  color: var(--photo-muted);
+  opacity: 0.72;
+}
+
+.photo-crop-mask {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.photo-crop-overlay {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--photo-accent);
+  box-shadow: 0 0 0 9999px var(--photo-backdrop);
+  background-color: transparent;
+  pointer-events: none;
+}
