@@ -4,6 +4,22 @@ Wszystkie istotne zmiany w projekcie **Noven** są dokumentowane tutaj według k
 
 ---
 
+## [0.9.12-beta.1] - 2026-12-27 (Sprint 8 Pre-Release — IDE Crash-Proof Switcher, App project_dir & NVT Canvas Templates, Photo Text & Crop)
+
+### Dodano / Naprawiono
+- **Noven IDE `v0.5.0` (P0) — Async FS/PTY, leniwy Explorer i ErrorBoundary (`#83`, `#84`, `#85`, `#86`):**
+  - Offloading asynchroniczny komend `rfd`/FS/Git/search/PTY oraz panic hook **`ide-crash.log`** (`crash_log.rs`).
+  - Leniwy Explorer plików (`list_directory_children`) z limitami `MAX_TREE_NODES=5000` / `SKIP_DIRS` i łagodną obsługą `Access Denied`.
+  - Trwała mapa `projectId -> folderPath`, atomowy switcher z **`IdeErrorBoundary.tsx`**, serializowany debounced respawn PTY (300 ms), 1-klikowe podpinanie folderu oraz odznaka **"Brak folderu"**.
+- **Noven App `v0.9.13` — `project_dir` picker i szablony NVT Canvas (`#87`, `#88`):**
+  - Ulepszono wybór `project_dir` w modalach projektu (przycisk czyszczenia, guard przed podwójnym kliknięciem, toast błędu, podpowiedź Noven IDE).
+  - Dodano szablony startowe NVT Canvas (**`Architektura`**, **`Tablica Sprintu`**, **`Burza Mózgów`**) oraz szybkie tworzenie karty tekstowej podwójnym kliknięciem.
+- **Noven Photo `v0.2.1` — Interaktywne narzędzia Text i Crop (`#89`):**
+  - Dodano interaktywne narzędzie **`Text (T)`** z pływającą edycją inline i rasteryzacją do warstwy oraz **`Crop (C)`** dla wielowarstwowego płótna z pełnym wsparciem Undo.
+- **Podbicie wersji (`#90`):** Noven App `0.9.13`, Noven IDE `0.5.0`, Noven Photo `0.2.1`.
+
+---
+
 ## [0.9.11-beta.1] — 2026-12-26 (Sprint 7 Pre-Release — IDE Projects/Git/Settings/Lang Advisor & Photo Shortcuts/Selection/Themes)
 
 ### Dodano
