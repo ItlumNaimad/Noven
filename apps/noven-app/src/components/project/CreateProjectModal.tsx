@@ -29,6 +29,7 @@ export const CreateProjectModal: Component<CreateProjectModalProps> = (props) =>
   const [customUrl, setCustomUrl] = createSignal('');
   const [activeTab, setActiveTab] = createSignal<'presets' | 'custom'>('presets');
   const [isSubmitting, setIsSubmitting] = createSignal(false);
+  const [isPickingDir, setIsPickingDir] = createSignal(false);
 
   createEffect(() => {
     if (!props.isOpen) return;
@@ -60,6 +61,8 @@ export const CreateProjectModal: Component<CreateProjectModalProps> = (props) =>
   };
 
   const handlePickDirectory = async () => {
+    if (isPickingDir()) return;
+    setIsPickingDir(true);
     try {
       const selected = await invoke<string | null>('pick_directory');
       if (selected) {
@@ -67,6 +70,9 @@ export const CreateProjectModal: Component<CreateProjectModalProps> = (props) =>
       }
     } catch (err) {
       console.error('Błąd wyboru folderu:', err);
+      toastStore.error('Nie udało się otworzyć wyboru folderu.');
+    } finally {
+      setIsPickingDir(false);
     }
   };
 
@@ -76,18 +82,19 @@ export const CreateProjectModal: Component<CreateProjectModalProps> = (props) =>
 
     setIsSubmitting(true);
     try {
+      const normalizedDir = projectDir().trim() || null;
       const created = await invoke<any>('create_project', {
         name: name().trim(),
         shortDesc: desc().trim(),
         coverImage: coverImage() || null,
-        projectDir: projectDir().trim() || null,
+        projectDir: normalizedDir,
       });
 
-      if (projectDir().trim() && created?.id) {
+      if (normalizedDir && created?.id) {
         try {
           await invoke('export_project_vault', {
             projectId: created.id,
-            vaultDir: projectDir().trim(),
+            vaultDir: normalizedDir,
           });
         } catch (syncErr) {
           console.warn('Vault initial export failed:', syncErr);
@@ -281,7 +288,7 @@ export const CreateProjectModal: Component<CreateProjectModalProps> = (props) =>
 
                 <div class="form-group" style="margin: 0;">
                   <label style="display: flex; justify-content: space-between; align-items: center;">
-                    <span style="display: inline-flex; align-items: center; gap: 6px;"><FolderOpen size={13} /> Katalog Projektu (Vault / Git / Dropbox)</span>
+                    <span style="display: inline-flex; align-items: center; gap: 6px;"><FolderOpen size={13} /> Katalog Projektu (Vault / Git / Noven IDE)</span>
                     <span style="font-size: 10px; color: var(--accent); font-weight: normal;">Opcjonalne</span>
                   </label>
                   <div style="display: flex; gap: 8px;">
@@ -290,20 +297,34 @@ export const CreateProjectModal: Component<CreateProjectModalProps> = (props) =>
                       type="text"
                       value={projectDir()}
                       onInput={(e) => setProjectDir(e.currentTarget.value)}
-                      placeholder="Np. C:\Users\TwojUser\Dropbox\MojProjekt lub repo Git"
+                      placeholder="Np. C:\Users\TwojUser\Projekty\MojProjekt lub repo Git"
                       style="flex: 1;"
                     />
+                    <Show when={projectDir().trim()}>
+                      <button
+                        type="button"
+                        class="btn btn-secondary"
+                        style="white-space: nowrap; padding: 6px 10px; font-size: 12px; display: inline-flex; align-items: center; gap: 4px;"
+                        onClick={() => setProjectDir('')}
+                        aria-label="Wyczyść katalog projektu"
+                        title="Odłącz katalog projektu"
+                      >
+                        <X size={13} />
+                        <span>Wyczyść</span>
+                      </button>
+                    </Show>
                     <button
                       type="button"
                       class="btn btn-secondary"
                       style="white-space: nowrap; padding: 6px 12px; font-size: 12px;"
                       onClick={handlePickDirectory}
+                      disabled={isPickingDir()}
                     >
-                      Przeglądaj...
+                      {isPickingDir() ? 'Wybieranie...' : 'Przeglądaj...'}
                     </button>
                   </div>
                   <div style="font-size: 10.5px; color: var(--text-muted); margin-top: 4px; line-height: 1.35;">
-                    Umożliwia wersjonowanie w Git, czytelne diffy w GitHub Desktop oraz bezpieczną synchronizację w chmurze (pliki <code>.nvt</code> i <code>.json</code>).
+                    Pozwala <strong>Noven IDE</strong> otwierać folder projektu bezpośrednio, a także umożliwia wersjonowanie w Git, diffy w GitHub Desktop oraz synchronizację Vault (pliki <code>.nvt</code> i <code>.json</code>).
                   </div>
                 </div>
               </div>

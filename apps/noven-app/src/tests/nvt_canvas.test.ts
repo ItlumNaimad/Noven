@@ -1,13 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import {
+  CANVAS_TEMPLATES,
   buildBezierEdgePath,
   computeEdgeAnchor,
+  createCanvasFromTemplate,
   createCanvasNode,
   createEmptyCanvas,
   parseCanvas,
   serializeCanvas,
   slugifyCanvasName,
   snapToGrid,
+  type CanvasTemplateId,
   type NvtCanvasDocument,
   type NvtCanvasNodeKind,
 } from '../utils/nvtCanvas';
@@ -195,5 +198,71 @@ describe('nvtCanvas helpers', () => {
     const longSlug = slugifyCanvasName('a '.repeat(80));
     expect(longSlug.length).toBeLessThanOrEqual(64);
     expect(longSlug.endsWith('-')).toBe(false);
+  });
+
+  it('exposes the three Polish starter templates and builds valid non-overlapping documents', () => {
+    const expected: Record<CanvasTemplateId, { nodes: number; edges: number }> = {
+      architecture: { nodes: 5, edges: 4 },
+      'sprint-board': { nodes: 6, edges: 5 },
+      brainstorm: { nodes: 5, edges: 4 },
+    };
+
+    expect(CANVAS_TEMPLATES.map((t) => t.id)).toEqual([
+      'architecture',
+      'sprint-board',
+      'brainstorm',
+    ]);
+
+    for (const template of CANVAS_TEMPLATES) {
+      expect(template.label.trim().length).toBeGreaterThan(0);
+      expect(template.description.trim().length).toBeGreaterThan(0);
+
+      const doc = createCanvasFromTemplate(template.id);
+      expect(doc.version).toBe(1);
+      expect(doc.name).toBe(template.label);
+      expect(doc.nodes.length).toBe(expected[template.id].nodes);
+      expect(doc.edges.length).toBe(expected[template.id].edges);
+
+      const nodeIds = new Set<string>();
+      for (const node of doc.nodes) {
+        expect(node.id.trim().length).toBeGreaterThan(0);
+        expect(nodeIds.has(node.id)).toBe(false);
+        nodeIds.add(node.id);
+        expect(node.width).toBeGreaterThan(0);
+        expect(node.height).toBeGreaterThan(0);
+      }
+
+      // Check pairwise non-overlapping node bounding boxes
+      for (let i = 0; i < doc.nodes.length; i += 1) {
+        const a = doc.nodes[i];
+        for (let j = i + 1; j < doc.nodes.length; j += 1) {
+          const b = doc.nodes[j];
+          const overlaps =
+            a.x < b.x + b.width &&
+            a.x + a.width > b.x &&
+            a.y < b.y + b.height &&
+            a.y + a.height > b.y;
+          expect(overlaps, `${template.id}: ${a.id} overlaps ${b.id}`).toBe(false);
+        }
+      }
+
+      const edgeIds = new Set<string>();
+      for (const edge of doc.edges) {
+        expect(edge.id.trim().length).toBeGreaterThan(0);
+        expect(edgeIds.has(edge.id)).toBe(false);
+        edgeIds.add(edge.id);
+        expect(nodeIds.has(edge.fromNode)).toBe(true);
+        expect(nodeIds.has(edge.toNode)).toBe(true);
+      }
+
+      // Round-trip through serializer & validator
+      const roundTripped = parseCanvas(serializeCanvas(doc));
+      expect(roundTripped).toEqual(doc);
+
+      const named = createCanvasFromTemplate(template.id, 'Moja Tablica');
+      expect(named.name).toBe('Moja Tablica');
+    }
+
+    expect(() => createCanvasFromTemplate('nonexistent' as CanvasTemplateId)).toThrow(/Unknown/);
   });
 });
