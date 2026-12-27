@@ -68,13 +68,15 @@ mod win_job {
                 }
 
                 let proc_handle = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
-                if !proc_handle.is_null() && proc_handle != INVALID_HANDLE_VALUE {
-                    let assigned = AssignProcessToJobObject(job, proc_handle);
-                    CloseHandle(proc_handle);
-                    if assigned == 0 {
-                        CloseHandle(job);
-                        return Err("AssignProcessToJobObject failed".to_string());
-                    }
+                if proc_handle.is_null() || proc_handle == INVALID_HANDLE_VALUE {
+                    CloseHandle(job);
+                    return Err("OpenProcess failed".to_string());
+                }
+                let assigned = AssignProcessToJobObject(job, proc_handle);
+                CloseHandle(proc_handle);
+                if assigned == 0 {
+                    CloseHandle(job);
+                    return Err("AssignProcessToJobObject failed".to_string());
                 }
 
                 Ok(Self { handle: job })
@@ -106,7 +108,10 @@ struct PtySession {
 
 impl PtySession {
     fn terminate(&mut self) {
-        self.stop_flag.store(true, Ordering::Release);
+        if self.stop_flag.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // Swallow benign termination errors (e.g., process already exited / access denied).
         let _ = self.child.kill();
         #[cfg(windows)]
         {
@@ -135,11 +140,7 @@ impl Default for PtyManager {
 
 impl Drop for PtyManager {
     fn drop(&mut self) {
-        if let Ok(mut guard) = self.sessions.lock() {
-            for (_, mut session) in guard.drain() {
-                session.terminate();
-            }
-        }
+        self.kill_all();
     }
 }
 
@@ -157,6 +158,22 @@ impl PtyManager {
         rows: u16,
         on_output: Channel<PtyOutputEvent>,
     ) -> Result<String, String> {
+        let session_id = Uuid::new_v4().to_string();
+
+        // If a session with this ID already exists, remove it under lock and
+        // terminate/drop it outside the lock before spawning the replacement.
+        let existing = {
+            let mut guard = self
+                .sessions
+                .lock()
+                .map_err(|_| "PTY session map mutex poisoned".to_string())?;
+            guard.remove(&session_id)
+        };
+        if let Some(mut old) = existing {
+            old.terminate();
+            drop(old);
+        }
+
         let pty_system = native_pty_system();
         let size = PtySize {
             rows: rows.max(1),
@@ -222,7 +239,6 @@ impl PtyManager {
             .try_clone_reader()
             .map_err(|e| format!("Failed to clone PTY reader: {e}"))?;
 
-        let session_id = Uuid::new_v4().to_string();
         let stop_flag = Arc::new(AtomicBool::new(false));
 
         let reader_stop = Arc::clone(&stop_flag);
@@ -321,11 +337,17 @@ impl PtyManager {
             stop_flag,
         };
 
-        let mut guard = self
-            .sessions
-            .lock()
-            .map_err(|_| "PTY session map mutex poisoned".to_string())?;
-        guard.insert(session_id.clone(), session);
+        let displaced = {
+            let mut guard = self
+                .sessions
+                .lock()
+                .map_err(|_| "PTY session map mutex poisoned".to_string())?;
+            guard.insert(session_id.clone(), session)
+        };
+        if let Some(mut old) = displaced {
+            old.terminate();
+            drop(old);
+        }
 
         Ok(session_id)
     }
@@ -382,6 +404,17 @@ impl PtyManager {
         session.terminate();
         drop(session);
         Ok(())
+    }
+
+    pub fn kill_all(&self) {
+        let drained: Vec<PtySession> = match self.sessions.lock() {
+            Ok(mut guard) => guard.drain().map(|(_, s)| s).collect(),
+            Err(poisoned) => poisoned.into_inner().drain().map(|(_, s)| s).collect(),
+        };
+        for mut session in drained {
+            session.terminate();
+            drop(session);
+        }
     }
 }
 
@@ -575,5 +608,44 @@ mod tests {
         // Writing or killing a terminated session must fail cleanly.
         assert!(manager.write_session(&session_id, "echo nope\n").is_err());
         assert!(manager.kill_session(&session_id).is_err());
+    }
+
+    #[test]
+    fn test_pty_manager_concurrent_and_repeated_kill_never_deadlocks() {
+        let manager = Arc::new(PtyManager::new());
+
+        // Repeated/concurrent kills on a missing session ID.
+        for _ in 0..3 {
+            assert!(manager.kill_session("missing-session-id").is_err());
+        }
+
+        let channel = Channel::new(|_body| Ok(()));
+        let session_id = manager
+            .spawn_session(None, 80, 24, channel)
+            .expect("spawn_session should succeed");
+
+        const THREADS: usize = 6;
+        let barrier = Arc::new(std::sync::Barrier::new(THREADS));
+        let handles: Vec<_> = (0..THREADS)
+            .map(|_| {
+                let mgr = Arc::clone(&manager);
+                let sid = session_id.clone();
+                let b = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    b.wait();
+                    mgr.kill_session(&sid).is_ok()
+                })
+            })
+            .collect();
+
+        let ok_count = handles
+            .into_iter()
+            .filter_map(|h| h.join().expect("kill thread should not panic").then_some(()))
+            .count();
+        assert_eq!(ok_count, 1, "exactly one concurrent kill_session should succeed");
+
+        // Repeated kill_all calls must be safe no-ops.
+        manager.kill_all();
+        manager.kill_all();
     }
 }

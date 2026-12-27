@@ -999,6 +999,49 @@ button {
   gap: 8px;
 }
 
+.explorer-status-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.explorer-error-banner {
+  margin: 4px 6px 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, #ef4444 45%, var(--border, #2a2a3a));
+  background: color-mix(in srgb, #ef4444 12%, transparent);
+  color: var(--text-primary);
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tree-chevron-spacer {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.tree-node-spinner {
+  flex-shrink: 0;
+  animation: ide-spin 0.9s linear infinite;
+}
+
+@keyframes ide-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .explorer-search-box {
   padding: 6px 8px;
 }

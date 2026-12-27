@@ -8,8 +8,10 @@ import {
   onCleanup,
 } from 'solid-js';
 import Check from 'lucide-solid/icons/check';
+import AlertCircle from 'lucide-solid/icons/circle-alert';
 import Folder from 'lucide-solid/icons/folder';
 import FolderOpen from 'lucide-solid/icons/folder-open';
+import FolderPen from 'lucide-solid/icons/folder-pen';
 import FolderPlus from 'lucide-solid/icons/folder-plus';
 import GitBranch from 'lucide-solid/icons/git-branch';
 import LoaderCircle from 'lucide-solid/icons/loader-circle';
@@ -18,6 +20,7 @@ import Trash from 'lucide-solid/icons/trash';
 import X from 'lucide-solid/icons/x';
 import { ideApi, isTauriRuntime } from '../services/ideApi';
 import { ideStore } from '../stores/ideStore';
+import { getMappedProjectFolder } from '../utils/idePersistence';
 import type { ProjectSummary, RecentWorkspace } from '../types/ide';
 
 export type ProjectManagerTab = 'projects' | 'create';
@@ -41,13 +44,28 @@ interface MergedProjectRow {
   key: string;
   name: string;
   path: string;
+  recentPath?: string;
   openPath: string | null;
   projectId: string | null;
+  hasLocalFolder: boolean;
   stack: string;
   sourceLabel: string;
   isActive: boolean;
   isRecent: boolean;
   lastOpened?: string;
+}
+
+function safeGetMappedFolder(projectId: string | null | undefined): string | null {
+  if (!projectId) return null;
+  try {
+    const mapped =
+      typeof getMappedProjectFolder === 'function'
+        ? getMappedProjectFolder(projectId)
+        : null;
+    return mapped && mapped.trim() ? mapped.trim() : null;
+  } catch {
+    return null;
+  }
 }
 
 const TEMPLATE_OPTIONS: ReadonlyArray<{
@@ -86,6 +104,8 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
   const [novenProjects, setNovenProjects] = createSignal<ProjectSummary[]>([]);
   const [loadingProjects, setLoadingProjects] = createSignal(false);
   const [pickerBusy, setPickerBusy] = createSignal(false);
+  const [pickingFolderForId, setPickingFolderForId] = createSignal<string | null>(null);
+  const [mappingRevision, setMappingRevision] = createSignal(0);
   const [openingKey, setOpeningKey] = createSignal<string | null>(null);
   const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
 
@@ -95,6 +115,14 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
   const [template, setTemplate] = createSignal<ProjectTemplateId>('blank');
   const [initGit, setInitGit] = createSignal(true);
   const [creating, setCreating] = createSignal(false);
+
+  const isBusy = createMemo(
+    () =>
+      pickerBusy() ||
+      pickingFolderForId() !== null ||
+      openingKey() !== null ||
+      creating()
+  );
 
   const loadNovenProjects = async () => {
     setLoadingProjects(true);
@@ -135,6 +163,7 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
   });
 
   const mergedRows = createMemo<MergedProjectRow[]>(() => {
+    mappingRevision();
     const activePath = ideStore.workspacePath();
     const activePathKey = activePath ? normalizePathKey(activePath) : '';
     const activeProjId = ideStore.activeProjectId();
@@ -146,7 +175,10 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
     const recents: RecentWorkspace[] = ideStore.recentWorkspaces();
     for (const ws of recents) {
       const isVirtual = ws.path.startsWith('noven://');
-      const norm = ws.path ? normalizePathKey(ws.path) : '';
+      const mappedFolder = isVirtual ? safeGetMappedFolder(ws.projectId) : null;
+      const resolvedOpenPath = isVirtual ? mappedFolder : ws.path.trim() || null;
+      const displayPath = resolvedOpenPath || ws.path;
+      const norm = displayPath ? normalizePathKey(displayPath) : '';
       const isActive = Boolean(
         (activePathKey && norm === activePathKey) ||
           (activeProjId && ws.projectId && ws.projectId === activeProjId)
@@ -154,9 +186,11 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
       const row: MergedProjectRow = {
         key: `recent:${norm || ws.id}`,
         name: ws.name,
-        path: ws.path,
-        openPath: isVirtual ? null : ws.path,
+        path: displayPath,
+        recentPath: ws.path,
+        openPath: resolvedOpenPath,
         projectId: ws.projectId ?? null,
+        hasLocalFolder: Boolean(resolvedOpenPath),
         stack: ws.stack || 'Workspace',
         sourceLabel: ws.projectId ? 'Noven App' : 'Ostatni',
         isActive,
@@ -170,13 +204,20 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
 
     for (const proj of novenProjects()) {
       const dir = proj.project_dir?.trim() || '';
-      const norm = dir ? normalizePathKey(dir) : '';
+      const mappedDir = dir ? null : safeGetMappedFolder(proj.id);
+      const resolvedDir = dir || mappedDir || '';
+      const norm = resolvedDir ? normalizePathKey(resolvedDir) : '';
       const existing =
         (norm ? rowsByPath.get(norm) : undefined) ?? rowsByProjectId.get(proj.id);
 
       if (existing) {
         if (!existing.projectId) {
           existing.projectId = proj.id;
+        }
+        if (!existing.hasLocalFolder && resolvedDir) {
+          existing.path = resolvedDir;
+          existing.openPath = resolvedDir;
+          existing.hasLocalFolder = true;
         }
         existing.sourceLabel = 'Noven App';
         if (activeProjId && proj.id === activeProjId) {
@@ -185,7 +226,7 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
         continue;
       }
 
-      const displayPath = dir || `noven://project/${proj.id}`;
+      const displayPath = resolvedDir || `noven://project/${proj.id}`;
       const isActive = Boolean(
         (activeProjId && proj.id === activeProjId) ||
           (activePathKey && norm && norm === activePathKey)
@@ -194,8 +235,9 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
         key: `noven:${proj.id}`,
         name: proj.name,
         path: displayPath,
-        openPath: dir || null,
+        openPath: resolvedDir || null,
         projectId: proj.id,
+        hasLocalFolder: Boolean(resolvedDir),
         stack: proj.short_desc?.trim() || 'Projekt Noven',
         sourceLabel: 'Noven App',
         isActive,
@@ -214,6 +256,7 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
         path: activePath,
         openPath: activePath,
         projectId: activeProjId ?? null,
+        hasLocalFolder: true,
         stack: 'Workspace',
         sourceLabel: 'Bieżący',
         isActive: true,
@@ -230,7 +273,7 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
   );
 
   const handleOpenFolderFromDisk = async () => {
-    if (pickerBusy()) return;
+    if (isBusy()) return;
     setErrorMsg(null);
     setPickerBusy(true);
     try {
@@ -247,7 +290,7 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
   };
 
   const handleOpenRow = async (row: MergedProjectRow) => {
-    if (openingKey() !== null) return;
+    if (isBusy()) return;
     setErrorMsg(null);
     setOpeningKey(row.key);
     try {
@@ -263,13 +306,33 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
     }
   };
 
+  const handleBindFolderForRow = async (event: MouseEvent, row: MergedProjectRow) => {
+    event.stopPropagation();
+    if (!row.projectId || isBusy()) return;
+    setErrorMsg(null);
+    setPickingFolderForId(row.projectId);
+    setPickerBusy(true);
+    try {
+      const picked = await ideApi.pickWorkspaceFolder();
+      if (!picked) return;
+      await ideStore.bindFolderToProject(row.projectId, picked);
+      setMappingRevision((n) => n + 1);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPickingFolderForId(null);
+      setPickerBusy(false);
+    }
+  };
+
   const handleRemoveRecent = (event: MouseEvent, path: string) => {
     event.stopPropagation();
+    if (isBusy()) return;
     ideStore.removeRecentWorkspace(path);
   };
 
   const handleBrowseParentDir = async () => {
-    if (pickerBusy()) return;
+    if (isBusy()) return;
     setErrorMsg(null);
     setPickerBusy(true);
     try {
@@ -428,7 +491,7 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
               <button
                 type="button"
                 data-testid="pm-open-disk-btn"
-                disabled={pickerBusy()}
+                disabled={isBusy()}
                 onClick={() => void handleOpenFolderFromDisk()}
                 style={{
                   display: 'inline-flex',
@@ -441,8 +504,8 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
                   border: '1px solid var(--border, #2a2a3a)',
                   background: 'var(--bg-secondary, #1f1f22)',
                   color: 'var(--text-primary, #e4e1e6)',
-                  cursor: pickerBusy() ? 'wait' : 'pointer',
-                  opacity: pickerBusy() ? '0.7' : '1',
+                  cursor: isBusy() ? 'wait' : 'pointer',
+                  opacity: isBusy() ? '0.7' : '1',
                 }}
               >
                 <FolderOpen size={13} />
@@ -680,6 +743,27 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
                                 </span>
                               </Show>
 
+                              <Show when={!row.hasLocalFolder}>
+                                <span
+                                  data-testid={`pm-missing-folder-badge-${row.key}`}
+                                  style={{
+                                    display: 'inline-flex',
+                                    'align-items': 'center',
+                                    gap: '3px',
+                                    padding: '1px 6px',
+                                    'border-radius': '999px',
+                                    'font-size': '10px',
+                                    'font-weight': '600',
+                                    border: '1px solid rgba(245, 158, 11, 0.45)',
+                                    background: 'rgba(245, 158, 11, 0.14)',
+                                    color: 'var(--warning, #f59e0b)',
+                                  }}
+                                >
+                                  <AlertCircle size={10} />
+                                  <span>Brak folderu</span>
+                                </span>
+                              </Show>
+
                               <span
                                 style={{
                                   padding: '1px 6px',
@@ -733,10 +817,78 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
                             'flex-shrink': '0',
                           }}
                         >
+                          <Show when={row.projectId && !row.hasLocalFolder}>
+                            <button
+                              type="button"
+                              data-testid={`pm-bind-folder-btn-${row.key}`}
+                              disabled={isBusy()}
+                              onClick={(e) => void handleBindFolderForRow(e, row)}
+                              style={{
+                                display: 'inline-flex',
+                                'align-items': 'center',
+                                gap: '5px',
+                                padding: '5px 10px',
+                                'border-radius': '6px',
+                                'font-size': '12px',
+                                'font-weight': '500',
+                                border: '1px solid rgba(245, 158, 11, 0.5)',
+                                background: 'rgba(245, 158, 11, 0.14)',
+                                color: 'var(--warning, #f59e0b)',
+                                cursor: isBusy() ? 'wait' : 'pointer',
+                                opacity:
+                                  isBusy() && pickingFolderForId() !== row.projectId
+                                    ? '0.6'
+                                    : '1',
+                              }}
+                            >
+                              <Show
+                                when={pickingFolderForId() === row.projectId}
+                                fallback={<FolderOpen size={12} />}
+                              >
+                                <LoaderCircle size={12} />
+                              </Show>
+                              <span>Przypisz folder</span>
+                            </button>
+                          </Show>
+
+                          <Show when={row.projectId && row.hasLocalFolder}>
+                            <button
+                              type="button"
+                              data-testid={`pm-change-folder-btn-${row.key}`}
+                              title="Zmień przypisany folder"
+                              aria-label={`Zmień folder projektu ${row.name}`}
+                              disabled={isBusy()}
+                              onClick={(e) => void handleBindFolderForRow(e, row)}
+                              style={{
+                                display: 'inline-flex',
+                                'align-items': 'center',
+                                'justify-content': 'center',
+                                width: '28px',
+                                height: '28px',
+                                'border-radius': '6px',
+                                border: '1px solid var(--border, #2a2a3a)',
+                                background: 'var(--bg-secondary, #1f1f22)',
+                                color: 'var(--text-secondary, #c7c4d7)',
+                                cursor: isBusy() ? 'wait' : 'pointer',
+                                opacity:
+                                  isBusy() && pickingFolderForId() !== row.projectId
+                                    ? '0.6'
+                                    : '1',
+                              }}
+                            >
+                              <Show
+                                when={pickingFolderForId() === row.projectId}
+                                fallback={<FolderPen size={13} />}
+                              >
+                                <LoaderCircle size={13} />
+                              </Show>
+                            </button>
+                          </Show>
+
                           <button
                             type="button"
                             data-testid={`pm-open-btn-${row.key}`}
-                            disabled={openingKey() !== null}
+                            disabled={isBusy()}
                             onClick={() => void handleOpenRow(row)}
                             style={{
                               display: 'inline-flex',
@@ -755,9 +907,9 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
                               color: row.isActive
                                 ? 'var(--text-primary, #e4e1e6)'
                                 : '#ffffff',
-                              cursor: openingKey() !== null ? 'wait' : 'pointer',
+                              cursor: isBusy() ? 'wait' : 'pointer',
                               opacity:
-                                openingKey() !== null && openingKey() !== row.key
+                                isBusy() && openingKey() !== row.key
                                   ? '0.6'
                                   : '1',
                             }}
@@ -774,7 +926,8 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
                               data-testid={`pm-remove-btn-${row.key}`}
                               title="Usuń z listy ostatnich"
                               aria-label={`Usuń ${row.name} z listy ostatnich`}
-                              onClick={(e) => handleRemoveRecent(e, row.path)}
+                              disabled={isBusy()}
+                              onClick={(e) => handleRemoveRecent(e, row.recentPath ?? row.path)}
                               style={{
                                 display: 'inline-flex',
                                 'align-items': 'center',
@@ -785,7 +938,8 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
                                 border: '1px solid var(--border, #2a2a3a)',
                                 background: 'var(--bg-secondary, #1f1f22)',
                                 color: 'var(--text-muted, #908fa0)',
-                                cursor: 'pointer',
+                                cursor: isBusy() ? 'wait' : 'pointer',
+                                opacity: isBusy() ? '0.6' : '1',
                               }}
                             >
                               <Trash size={13} />
@@ -849,7 +1003,7 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
                     <button
                       type="button"
                       data-testid="pm-browse-parent-btn"
-                      disabled={pickerBusy() || creating()}
+                      disabled={isBusy()}
                       onClick={() => void handleBrowseParentDir()}
                       style={{
                         display: 'inline-flex',
@@ -862,7 +1016,7 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
                         border: '1px solid var(--border, #2a2a3a)',
                         background: 'var(--bg-tertiary, #252532)',
                         color: 'var(--text-primary, #e4e1e6)',
-                        cursor: pickerBusy() || creating() ? 'wait' : 'pointer',
+                        cursor: isBusy() ? 'wait' : 'pointer',
                         'flex-shrink': '0',
                       }}
                     >

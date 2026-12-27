@@ -261,6 +261,7 @@ export interface WorkspaceTreeNode {
   extension?: string | null;
   git_status?: string | null;
   locked_by?: string | null;
+  has_children?: boolean;
   children: WorkspaceTreeNode[];
 }
 

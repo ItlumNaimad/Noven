@@ -11,9 +11,11 @@ import {
   clampIdeFontSize,
   clampIdeUiZoom,
   clampTerminalFontSize,
+  getMappedProjectFolder,
   loadIdeSessionState,
   recordRecentWorkspace,
   saveIdeSessionState,
+  setMappedProjectFolder,
 } from '../utils/idePersistence';
 import { editorStore } from './editorStore';
 import type {
@@ -143,6 +145,9 @@ const [projectContext, setProjectContext] = createSignal<ProjectContext | null>(
 
 // Explorer, Git, Locks, Conflicts, Activity & Output
 const [workspaceTree, setWorkspaceTree] = createSignal<WorkspaceTreeNode[]>([]);
+const [workspaceTreeLoading, setWorkspaceTreeLoading] = createSignal<boolean>(false);
+const [workspaceTreeError, setWorkspaceTreeError] = createSignal<string | null>(null);
+const [expandingDirs, setExpandingDirs] = createSignal<Record<string, boolean>>({});
 const [gitStatus, setGitStatus] = createSignal<WorkspaceGitStatus | null>(null);
 const [todoItems, setTodoItems] = createSignal<TodoNovenItem[]>([]);
 const [activeLocks, setActiveLocks] = createSignal<LockEntry[]>([]);
@@ -300,6 +305,8 @@ let pomodoroInterval: ReturnType<typeof setInterval> | null = null;
 let bridgeInitialized = false;
 let unlistenFns: Array<() => void> = [];
 let workspaceFilesReqSeq = 0;
+let treeLoadSeq = 0;
+const inFlightDirs = new Set<string>();
 let contextReqSeq = 0;
 
 const hasConflicts = createMemo(() => conflicts().length > 0);
@@ -671,11 +678,144 @@ async function refreshLocks(): Promise<LockEntry[]> {
   }
 }
 
+function replaceNodeChildren(
+  nodes: WorkspaceTreeNode[],
+  targetDirNorm: string,
+  children: WorkspaceTreeNode[]
+): WorkspaceTreeNode[] {
+  let changed = false;
+  const next = nodes.map((node) => {
+    if (node.is_dir && normalizeResource(node.path) === targetDirNorm) {
+      changed = true;
+      return { ...node, children };
+    }
+    if (node.children && node.children.length > 0) {
+      const updatedChildren = replaceNodeChildren(node.children, targetDirNorm, children);
+      if (updatedChildren !== node.children) {
+        changed = true;
+        return { ...node, children: updatedChildren };
+      }
+    }
+    return node;
+  });
+  return changed ? next : nodes;
+}
+
+function closeCleanTabsFromWorkspace(prevRoot: string): void {
+  const prevNorm = normalizeResource(prevRoot);
+  if (!prevNorm) return;
+  const tabIdsToClose = editorStore
+    .tabs()
+    .filter((tab) => {
+      if ((tab.kind ?? 'editor') !== 'editor') return false;
+      if (tab.dirty) return false;
+      const tabPathNorm = normalizeResource(tab.path);
+      return tabPathNorm === prevNorm || tabPathNorm.startsWith(`${prevNorm}/`);
+    })
+    .map((tab) => tab.id);
+
+  for (const tabId of tabIdsToClose) {
+    editorStore.closeTab(tabId);
+  }
+}
+
+async function refreshWorkspaceTree(rootPath: string): Promise<void> {
+  const reqId = ++treeLoadSeq;
+  const targetNorm = normalizeResource(rootPath);
+  setWorkspaceTreeLoading(true);
+  setWorkspaceTreeError(null);
+
+  try {
+    const nodes = await ideApi.listWorkspaceTree(rootPath, 2);
+    const currentPath = workspacePath();
+    if (
+      reqId !== treeLoadSeq ||
+      (currentPath !== null && normalizeResource(currentPath) !== targetNorm)
+    ) {
+      return;
+    }
+    setWorkspaceTree(nodes);
+  } catch (err) {
+    const currentPath = workspacePath();
+    if (
+      reqId !== treeLoadSeq ||
+      (currentPath !== null && normalizeResource(currentPath) !== targetNorm)
+    ) {
+      return;
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    setWorkspaceTreeError(msg || 'Failed to load workspace tree');
+    appendOutputLog(`[Explorer] Tree load failed for ${rootPath}: ${msg}`);
+  } finally {
+    if (reqId === treeLoadSeq) {
+      setWorkspaceTreeLoading(false);
+    }
+  }
+}
+
+async function loadDirectoryChildren(dirPath: string): Promise<void> {
+  const root = workspacePath();
+  if (!root) return;
+  const trimmedDir = dirPath.trim();
+  if (!trimmedDir) return;
+  const dirKey = normalizeResource(trimmedDir);
+  if (inFlightDirs.has(dirKey) || expandingDirs()[dirPath]) {
+    return;
+  }
+
+  const listFn = (
+    ideApi as unknown as {
+      listDirectoryChildren?: (
+        rootPath: string,
+        targetDir: string
+      ) => Promise<WorkspaceTreeNode[]>;
+    }
+  ).listDirectoryChildren;
+  if (typeof listFn !== 'function') {
+    return;
+  }
+
+  const reqSeq = treeLoadSeq;
+  const targetRootNorm = normalizeResource(root);
+  inFlightDirs.add(dirKey);
+  setExpandingDirs((prev) => ({ ...prev, [dirPath]: true }));
+
+  try {
+    const children = await listFn.call(ideApi, root, dirPath);
+    const currentPath = workspacePath();
+    if (
+      reqSeq !== treeLoadSeq ||
+      (currentPath !== null && normalizeResource(currentPath) !== targetRootNorm)
+    ) {
+      return;
+    }
+    setWorkspaceTree((prev) => replaceNodeChildren(prev, dirKey, children));
+  } catch (err) {
+    const currentPath = workspacePath();
+    if (
+      reqSeq === treeLoadSeq &&
+      (currentPath === null || normalizeResource(currentPath) === targetRootNorm)
+    ) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setWorkspaceTreeError(msg || 'Failed to load directory contents');
+      appendOutputLog(`[Explorer] Failed to expand ${dirPath}: ${msg}`);
+    }
+  } finally {
+    inFlightDirs.delete(dirKey);
+    setExpandingDirs((prev) => {
+      if (!(dirPath in prev)) return prev;
+      const next = { ...prev };
+      delete next[dirPath];
+      return next;
+    });
+  }
+}
+
 async function refreshWorkspaceFiles(rootPath: string): Promise<void> {
   const reqId = ++workspaceFilesReqSeq;
   const targetNorm = normalizeResource(rootPath);
-  const [treeRes, gitRes, todoRes] = await Promise.allSettled([
-    ideApi.listWorkspaceTree(rootPath, 5),
+  const [, gitRes, todoRes] = await Promise.allSettled([
+    refreshWorkspaceTree(rootPath),
     ideApi.getWorkspaceGitStatus(rootPath),
     ideApi.scanTodoNoven(rootPath),
   ]);
@@ -688,9 +828,6 @@ async function refreshWorkspaceFiles(rootPath: string): Promise<void> {
     return;
   }
 
-  if (treeRes.status === 'fulfilled') {
-    setWorkspaceTree(treeRes.value);
-  }
   if (gitRes.status === 'fulfilled') {
     setGitStatus(gitRes.value);
   }
@@ -723,10 +860,14 @@ async function refreshContext(options?: {
           setWorkspaceName(bridge.context.project.name);
         }
         const projectDir = bridge.context.project?.project_dir?.trim();
-        if (projectDir && !workspacePath()) {
-          discoveredDir = projectDir;
-          setWorkspacePath(projectDir);
-          setWorkspaceName(basename(projectDir));
+        const resolvedProjectId = bridge.context.project?.id ?? bridge.project_id ?? pid;
+        const mappedDir =
+          !projectDir && resolvedProjectId ? getMappedProjectFolder(resolvedProjectId) : null;
+        const effectiveDir = projectDir || mappedDir;
+        if (effectiveDir && !workspacePath()) {
+          discoveredDir = effectiveDir;
+          setWorkspacePath(effectiveDir);
+          setWorkspaceName(basename(effectiveDir));
           setWorkspaceSwitchRevision((n) => n + 1);
         }
         if (bridge.context.active_locks) {
@@ -766,25 +907,40 @@ async function openWorkspace(
   projectId?: string | null,
   targetMode: 'lite' | 'full' = 'full'
 ): Promise<void> {
+  const trimmedInputPath = nextWorkspacePath?.trim() || null;
+  const resolvedInputPath =
+    trimmedInputPath ?? (projectId ? getMappedProjectFolder(projectId) : null);
+
   const prevPath = workspacePath();
   const prevProjectId = activeProjectId();
   const pathChanged =
-    Boolean(nextWorkspacePath) &&
-    (!prevPath || normalizeResource(prevPath) !== normalizeResource(nextWorkspacePath!));
+    resolvedInputPath !== null
+      ? !prevPath || normalizeResource(prevPath) !== normalizeResource(resolvedInputPath)
+      : prevPath !== null && projectId !== undefined && projectId !== prevProjectId;
   const projectChanged = projectId !== undefined && projectId !== prevProjectId;
   const switching = pathChanged || projectChanged;
 
-  const resolvedName = nextWorkspacePath ? basename(nextWorkspacePath) : workspaceName();
+  const resolvedName = resolvedInputPath ? basename(resolvedInputPath) : workspaceName();
+
+  if (pathChanged && prevPath) {
+    closeCleanTabsFromWorkspace(prevPath);
+  }
+
   batch(() => {
     if (switching) {
       workspaceFilesReqSeq += 1;
+      treeLoadSeq += 1;
+      inFlightDirs.clear();
       setWorkspaceTree([]);
+      setWorkspaceTreeError(null);
+      setWorkspaceTreeLoading(Boolean(resolvedInputPath));
+      setExpandingDirs({});
       setGitStatus(null);
       setTodoItems([]);
       setWorkspaceSwitchRevision((n) => n + 1);
     }
-    if (nextWorkspacePath) {
-      setWorkspacePath(nextWorkspacePath);
+    if (resolvedInputPath) {
+      setWorkspacePath(resolvedInputPath);
       setWorkspaceName(resolvedName);
     } else if (projectChanged) {
       setWorkspacePath(null);
@@ -795,8 +951,8 @@ async function openWorkspace(
     setMode(targetMode);
   });
 
-  if (nextWorkspacePath) {
-    const norm = normalizeResource(nextWorkspacePath);
+  if (resolvedInputPath) {
+    const norm = normalizeResource(resolvedInputPath);
     const existing = recentWorkspaces().find((w) => normalizeResource(w.path) === norm);
     const entry: RecentWorkspace = existing
       ? {
@@ -808,7 +964,7 @@ async function openWorkspace(
       : {
           id: `ws-${Date.now().toString(36)}`,
           name: resolvedName,
-          path: nextWorkspacePath,
+          path: resolvedInputPath,
           stack: 'Workspace',
           lastOpened: 'Just now',
           preferredMode: targetMode,
@@ -824,14 +980,87 @@ async function openWorkspace(
   appendOutputLog(`[Workspace] Opened ${resolvedName} (${targetMode})`);
   logActivity('noven_ide', `Opened ${resolvedName} in ${targetMode} mode`, 'sync');
 
-  if (nextWorkspacePath) {
-    await Promise.allSettled([
-      refreshWorkspaceFiles(nextWorkspacePath),
-      refreshContext({ skipFiles: true }),
-    ]);
-  } else {
-    await refreshContext();
+  try {
+    if (resolvedInputPath) {
+      await Promise.allSettled([
+        refreshWorkspaceFiles(resolvedInputPath),
+        refreshContext({ skipFiles: true }),
+      ]);
+    } else {
+      await refreshContext();
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    setWorkspaceTreeError(msg || 'Failed to open workspace');
+    setWorkspaceTreeLoading(false);
+    appendOutputLog(`[Workspace] Open failed: ${msg}`);
   }
+}
+
+async function bindFolderToProject(projectId: string, folderPath: string): Promise<void> {
+  const pid = projectId.trim();
+  const trimmedFolder = folderPath.trim();
+  if (!pid) return;
+
+  setMappedProjectFolder(pid, trimmedFolder || null);
+  if (!trimmedFolder || pid !== activeProjectId()) {
+    return;
+  }
+
+  const prevPath = workspacePath();
+  const pathChanged =
+    !prevPath || normalizeResource(prevPath) !== normalizeResource(trimmedFolder);
+  if (pathChanged && prevPath) {
+    closeCleanTabsFromWorkspace(prevPath);
+  }
+
+  const resolvedName = basename(trimmedFolder);
+  batch(() => {
+    workspaceFilesReqSeq += 1;
+    treeLoadSeq += 1;
+    inFlightDirs.clear();
+    setWorkspaceTree([]);
+    setWorkspaceTreeError(null);
+    setWorkspaceTreeLoading(true);
+    setExpandingDirs({});
+    setGitStatus(null);
+    setTodoItems([]);
+    setWorkspacePath(trimmedFolder);
+    setWorkspaceName(resolvedName);
+    setWorkspaceSwitchRevision((n) => n + 1);
+  });
+
+  const norm = normalizeResource(trimmedFolder);
+  const targetMode: 'lite' | 'full' = mode() === 'lite' ? 'lite' : 'full';
+  const entry: RecentWorkspace = {
+    id: `ws-${Date.now().toString(36)}`,
+    name: resolvedName,
+    path: trimmedFolder,
+    stack: 'Workspace',
+    lastOpened: 'Just now',
+    preferredMode: targetMode,
+    projectId: pid,
+  };
+  setRecentWorkspaces((prev) =>
+    [entry, ...prev.filter((w) => normalizeResource(w.path) !== norm)].slice(0, 8)
+  );
+  recordRecentWorkspace(entry);
+
+  appendOutputLog(`[Workspace] Bound ${trimmedFolder} to project ${pid}`);
+  logActivity('noven_ide', `Linked folder ${resolvedName} to active project`, 'sync');
+
+  await refreshWorkspaceFiles(trimmedFolder);
+}
+
+async function bindFolderToActiveProject(folderPath: string): Promise<void> {
+  const trimmedFolder = folderPath.trim();
+  if (!trimmedFolder) return;
+  const pid = activeProjectId();
+  if (pid) {
+    await bindFolderToProject(pid, trimmedFolder);
+    return;
+  }
+  await openWorkspace(trimmedFolder, null, mode() === 'lite' ? 'lite' : 'full');
 }
 
 async function openLiteFile(filePath: string, projectId?: string | null): Promise<void> {
@@ -1444,6 +1673,11 @@ function disposeIdeBridge(): void {
   }
   unlistenFns = [];
   bridgeInitialized = false;
+  treeLoadSeq += 1;
+  inFlightDirs.clear();
+  setExpandingDirs({});
+  setWorkspaceTreeLoading(false);
+  setWorkspaceTreeError(null);
   stopPomodoroInterval();
   pomodoroTargetEndTime = null;
 }
@@ -1476,6 +1710,9 @@ export const ideStore = {
 
   // Explorer, Git, Locks, Conflicts, Activity & Output
   workspaceTree,
+  workspaceTreeLoading,
+  workspaceTreeError,
+  expandingDirs,
   gitStatus,
   todoItems,
   activeLocks,
@@ -1570,10 +1807,14 @@ export const ideStore = {
   initIdeBridge,
   disposeIdeBridge,
   openWorkspace,
+  bindFolderToProject,
+  bindFolderToActiveProject,
   removeRecentWorkspace,
   openLiteFile,
   switchMode,
   refreshContext,
+  refreshWorkspaceTree,
+  loadDirectoryChildren,
   refreshWorkspaceFiles,
   refreshLocks,
   forceUnlock,

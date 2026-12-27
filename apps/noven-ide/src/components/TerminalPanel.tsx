@@ -30,6 +30,12 @@ export const TerminalPanel: Component = () => {
   let resizeObserver: ResizeObserver | undefined;
   let activePtyId: string | null = null;
   let lastSpawnedWorkspacePath: string | null = null;
+  let initialSpawnAttempted = false;
+  let ptyOpInFlight = false;
+  let pendingWorkspaceRespawn: string | null = null;
+  let respawnTimer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
+  let spawnGeneration = 0;
 
   const resolveTerminalFontFamily = (raw: string | undefined): string => {
     const trimmed = raw?.trim();
@@ -91,37 +97,110 @@ export const TerminalPanel: Component = () => {
     };
   };
 
-  const spawnPtySession = async () => {
-    const cwd = ideStore.workspacePath();
-    lastSpawnedWorkspacePath = cwd ?? null;
-    const cols = termInstance?.cols || 100;
-    const rows = termInstance?.rows || 24;
+  const appendTerminalNotice = (msg: string) => {
+    ideStore.appendOutputLog(msg);
+    if (termInstance) {
+      termInstance.writeln(`\r\n\x1b[36m${msg}\x1b[0m`);
+    } else {
+      setFallbackLines((prev) => [...prev, msg].slice(-200));
+    }
+  };
 
-    if (activePtyId) {
-      await ideApi.ptyKill(activePtyId).catch(() => undefined);
-      activePtyId = null;
+  const clearRespawnTimer = () => {
+    if (respawnTimer !== null) {
+      clearTimeout(respawnTimer);
+      respawnTimer = null;
+    }
+  };
+
+  const spawnPtySession = async (targetWorkspace?: string | null) => {
+    if (disposed) return;
+
+    const requestedCwd =
+      targetWorkspace !== undefined ? targetWorkspace : ideStore.workspacePath();
+
+    if (ptyOpInFlight) {
+      pendingWorkspaceRespawn = requestedCwd ?? '';
+      return;
     }
 
+    ptyOpInFlight = true;
+    initialSpawnAttempted = true;
+    const gen = ++spawnGeneration;
+
     try {
+      const cwd = requestedCwd ? requestedCwd : null;
+      lastSpawnedWorkspacePath = cwd;
+      const cols = termInstance?.cols || 100;
+      const rows = termInstance?.rows || 24;
+
+      if (activePtyId) {
+        const oldId = activePtyId;
+        activePtyId = null;
+        setPtyReady(false);
+        await ideApi.ptyKill(oldId).catch(() => undefined);
+      }
+
+      if (disposed || gen !== spawnGeneration || pendingWorkspaceRespawn !== null) {
+        return;
+      }
+
       const sid = await ideApi.ptySpawn(cwd, cols, rows, (ev) => {
+        if (disposed || gen !== spawnGeneration) {
+          return;
+        }
         if (termInstance) {
           termInstance.write(ev.data);
         } else {
           setFallbackLines((prev) => [...prev, ev.data].slice(-200));
         }
       });
+
+      if (disposed || gen !== spawnGeneration || pendingWorkspaceRespawn !== null) {
+        await ideApi.ptyKill(sid).catch(() => undefined);
+        return;
+      }
+
       activePtyId = sid;
       setPtyReady(true);
       ideStore.appendOutputLog(`[PTY] Spawned shell session ${sid}`);
     } catch (err) {
+      if (disposed || gen !== spawnGeneration) {
+        return;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       ideStore.appendOutputLog(`[PTY] Spawn fallback: ${msg}`);
+      setPtyReady(false);
       if (termInstance) {
         termInstance.writeln(`\r\n\x1b[33m[PTY offline: ${msg}]\x1b[0m`);
       } else {
-        setFallbackLines((prev) => [...prev, `[PTY offline: ${msg}]`]);
+        setFallbackLines((prev) => [...prev, `[PTY offline: ${msg}]`].slice(-200));
+      }
+    } finally {
+      ptyOpInFlight = false;
+      if (!disposed && pendingWorkspaceRespawn !== null) {
+        const nextTarget = pendingWorkspaceRespawn;
+        pendingWorkspaceRespawn = null;
+        void spawnPtySession(nextTarget === '' ? null : nextTarget);
       }
     }
+  };
+
+  const scheduleWorkspaceRespawn = (nextWorkspace: string) => {
+    clearRespawnTimer();
+    respawnTimer = setTimeout(() => {
+      respawnTimer = null;
+      if (disposed) return;
+      if (nextWorkspace === lastSpawnedWorkspacePath && activePtyId && !ptyOpInFlight) {
+        return;
+      }
+      appendTerminalNotice(`[PTY] Workspace changed to ${nextWorkspace}`);
+      if (ptyOpInFlight) {
+        pendingWorkspaceRespawn = nextWorkspace;
+        return;
+      }
+      void spawnPtySession(nextWorkspace);
+    }, 300);
   };
 
   onMount(() => {
@@ -153,12 +232,13 @@ export const TerminalPanel: Component = () => {
       fitAddon.fit();
 
       termInstance.onData((data) => {
-        if (activePtyId) {
+        if (!disposed && activePtyId) {
           void ideApi.ptyWrite(activePtyId, data);
         }
       });
 
       resizeObserver = new ResizeObserver(() => {
+        if (disposed) return;
         try {
           fitAddon?.fit();
           if (termInstance && activePtyId) {
@@ -211,32 +291,32 @@ export const TerminalPanel: Component = () => {
   });
 
   createEffect(() => {
-    // Respawn PTY cleanly when active workspace changes after initial spawn
+    // Debounce and serialize PTY respawn when active workspace changes after initial spawn
     const nextWorkspace = ideStore.workspacePath();
     if (
-      lastSpawnedWorkspacePath !== null &&
-      nextWorkspace &&
-      nextWorkspace !== lastSpawnedWorkspacePath &&
-      activePtyId
+      disposed ||
+      !initialSpawnAttempted ||
+      !nextWorkspace ||
+      nextWorkspace === lastSpawnedWorkspacePath
     ) {
-      const msg = `[PTY] Workspace changed to ${nextWorkspace}`;
-      ideStore.appendOutputLog(msg);
-      if (termInstance) {
-        termInstance.writeln(`\r\n\x1b[36m${msg}\x1b[0m`);
-      } else {
-        setFallbackLines((prev) => [...prev, msg].slice(-200));
-      }
-      void spawnPtySession();
+      return;
     }
+    scheduleWorkspaceRespawn(nextWorkspace);
   });
 
   onCleanup(() => {
+    disposed = true;
+    spawnGeneration += 1;
+    pendingWorkspaceRespawn = null;
+    clearRespawnTimer();
     resizeObserver?.disconnect();
     resizeObserver = undefined;
     if (activePtyId) {
-      void ideApi.ptyKill(activePtyId).catch(() => undefined);
+      const idToKill = activePtyId;
       activePtyId = null;
+      void ideApi.ptyKill(idToKill).catch(() => undefined);
     }
+    setPtyReady(false);
     termInstance?.dispose();
     termInstance = undefined;
   });
@@ -311,7 +391,10 @@ export const TerminalPanel: Component = () => {
             <button
               type="button"
               class="bottom-panel-action"
-              onClick={() => void spawnPtySession()}
+              onClick={() => {
+                clearRespawnTimer();
+                void spawnPtySession();
+              }}
               title="Restart PTY Shell"
             >
               <RotateCcw size={12} />
