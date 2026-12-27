@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_CANVAS_PRESETS,
+  applyBoxBlur,
+  applyColorAdjustments,
+  applyGrayscale,
+  applyInvert,
   base64ToBytes,
   blendModeToCompositeOp,
   blitRectIntoBuffer,
@@ -22,6 +26,7 @@ import {
   normalizeCropRect,
   paintBrushDab,
   rasterizeTextToBuffer,
+  resizeBuffer,
   rgbToHsv,
   rgbaToHex,
   rotate180Buffer,
@@ -604,5 +609,176 @@ describe('canvasEngine crop and text rasterization helpers', () => {
 
     expect(rasterizeTextToBuffer(0, 4, 'Hi', 0, 0, opts).length).toBe(0);
     expect(rasterizeTextToBuffer(4, -2, 'Hi', 0, 0, opts).length).toBe(0);
+  });
+});
+
+describe('canvasEngine color adjustments, filters, blur, and resampling', () => {
+  it('applies color adjustments non-mutatingly with identity copy, brightness, contrast, saturation, and hue shift', () => {
+    const src = new Uint8ClampedArray([
+      255, 0, 0, 200,
+      100, 150, 200, 128,
+      50, 50, 50, 0,
+    ]);
+    const snapshot = new Uint8ClampedArray(src);
+
+    // Identity copy returns a distinct Uint8ClampedArray with identical bytes
+    const id = applyColorAdjustments(src, {
+      brightness: 0,
+      contrast: 0,
+      saturation: 0,
+      hueShift: 0,
+    });
+    expect(id).not.toBe(src);
+    expect(id).toEqual(src);
+
+    // Brightness shift lifts channels and preserves alpha
+    const brighter = applyColorAdjustments(src, {
+      brightness: 20,
+      contrast: 0,
+      saturation: 0,
+      hueShift: 0,
+    });
+    expect(brighter[4]).toBe(151); // 100 + round(51)
+    expect(brighter[5]).toBe(201); // 150 + 51
+    expect(brighter[6]).toBe(251); // 200 + 51
+    expect(brighter[7]).toBe(128);
+    expect(brighter[3]).toBe(200);
+
+    // Contrast boost pushes dark values darker and light values lighter
+    const highContrast = applyColorAdjustments(src, {
+      brightness: 0,
+      contrast: 50,
+      saturation: 0,
+      hueShift: 0,
+    });
+    expect(highContrast[4]).toBeLessThan(100); // below 128 gets darker
+    expect(highContrast[6]).toBeGreaterThan(200); // above 128 gets brighter
+    expect(highContrast[7]).toBe(128);
+
+    // Full desaturation (-100) collapses RGB channels to equal gray values
+    const desat = applyColorAdjustments(src, {
+      brightness: 0,
+      contrast: 0,
+      saturation: -100,
+      hueShift: 0,
+    });
+    expect(desat[0]).toBe(desat[1]);
+    expect(desat[1]).toBe(desat[2]);
+    expect(desat[3]).toBe(200);
+    expect(desat[4]).toBe(desat[5]);
+    expect(desat[5]).toBe(desat[6]);
+    expect(desat[7]).toBe(128);
+
+    // Hue shift +180 rotates pure red (255, 0, 0) to cyan (0, 255, 255)
+    const rotated = applyColorAdjustments(src, {
+      brightness: 0,
+      contrast: 0,
+      saturation: 0,
+      hueShift: 180,
+    });
+    expect(Array.from(rotated.slice(0, 4))).toEqual([0, 255, 255, 200]);
+
+    // Source never mutated
+    expect(src).toEqual(snapshot);
+  });
+
+  it('inverts RGB channels while preserving alpha and restores exact pixels on double-invert', () => {
+    const src = new Uint8ClampedArray([10, 128, 250, 77, 0, 255, 42, 0]);
+    const inv = applyInvert(src);
+    expect(inv).not.toBe(src);
+    expect(Array.from(inv)).toEqual([245, 127, 5, 77, 255, 0, 213, 0]);
+
+    const restored = applyInvert(inv);
+    expect(restored).toEqual(src);
+    expect(Array.from(src)).toEqual([10, 128, 250, 77, 0, 255, 42, 0]);
+  });
+
+  it('computes Rec.709 grayscale luminance and preserves alpha', () => {
+    const src = new Uint8ClampedArray([
+      255, 0, 0, 255,   // 0.2126 * 255 = 54.213 -> 54
+      0, 255, 0, 180,   // 0.7152 * 255 = 182.376 -> 182
+      0, 0, 255, 40,    // 0.0722 * 255 = 18.411 -> 18
+      100, 100, 100, 0, // 100
+    ]);
+    const gray = applyGrayscale(src);
+    expect(gray).not.toBe(src);
+    expect(Array.from(gray)).toEqual([
+      54, 54, 54, 255,
+      182, 182, 182, 180,
+      18, 18, 18, 40,
+      100, 100, 100, 0,
+    ]);
+  });
+
+  it('applies separable alpha-aware box blur with identity radius 0, impulse smoothing, and no black fringe', () => {
+    // Radius 0 returns an exact non-mutating copy
+    const impulse = makeBuffer(5, 5, [0, 0, 0, 255]);
+    setPx(impulse, 5, 2, 2, [255, 255, 255, 255]);
+
+    const id = applyBoxBlur(impulse, 5, 5, 0);
+    expect(id).not.toBe(impulse);
+    expect(id).toEqual(impulse);
+
+    // Radius 1 spreads center impulse evenly across the 3x3 neighborhood (255 / 9 = 28)
+    const blurred = applyBoxBlur(impulse, 5, 5, 1);
+    expect(getPx(blurred, 5, 2, 2)).toEqual([28, 28, 28, 255]);
+    expect(getPx(blurred, 5, 1, 1)).toEqual([28, 28, 28, 255]);
+    expect(getPx(blurred, 5, 3, 3)).toEqual([28, 28, 28, 255]);
+    expect(getPx(blurred, 5, 0, 0)).toEqual([0, 0, 0, 255]);
+    expect(getPx(impulse, 5, 2, 2)).toEqual([255, 255, 255, 255]);
+
+    // Alpha-aware: opaque red next to transparent [0,0,0,0] must not bleed black into RGB
+    const alphaEdge = makeBuffer(4, 1, [0, 0, 0, 0]);
+    setPx(alphaEdge, 4, 0, 0, [255, 0, 0, 255]);
+    setPx(alphaEdge, 4, 1, 0, [255, 0, 0, 255]);
+
+    const edgeBlur = applyBoxBlur(alphaEdge, 4, 1, 1);
+    const feathered = getPx(edgeBlur, 4, 2, 0);
+    expect(feathered[0]).toBe(255); // Pure red RGB preserved, no black fringe
+    expect(feathered[1]).toBe(0);
+    expect(feathered[2]).toBe(0);
+    expect(feathered[3]).toBeGreaterThan(0);
+    expect(feathered[3]).toBeLessThan(255);
+    expect(getPx(edgeBlur, 4, 3, 0)).toEqual([0, 0, 0, 0]);
+  });
+
+  it('resizes buffers using nearest crisp blocks and smooth bilinear interpolation with exact byte lengths', () => {
+    const src = makeBuffer(2, 2);
+    setPx(src, 2, 0, 0, [255, 0, 0, 255]);
+    setPx(src, 2, 1, 0, [0, 255, 0, 255]);
+    setPx(src, 2, 0, 1, [0, 0, 255, 255]);
+    setPx(src, 2, 1, 1, [255, 255, 0, 255]);
+    const snapshot = new Uint8ClampedArray(src);
+
+    // Nearest 2x2 -> 4x4 produces crisp 2x2 quadrants
+    const near = resizeBuffer(src, 2, 2, 4, 4, 'nearest');
+    expect(near.length).toBe(4 * 4 * 4);
+    expect(getPx(near, 4, 0, 0)).toEqual([255, 0, 0, 255]);
+    expect(getPx(near, 4, 1, 1)).toEqual([255, 0, 0, 255]);
+    expect(getPx(near, 4, 2, 0)).toEqual([0, 255, 0, 255]);
+    expect(getPx(near, 4, 3, 1)).toEqual([0, 255, 0, 255]);
+    expect(getPx(near, 4, 0, 3)).toEqual([0, 0, 255, 255]);
+    expect(getPx(near, 4, 3, 3)).toEqual([255, 255, 0, 255]);
+
+    // Bilinear 2x1 black-to-white -> 4x1 produces smooth monotonic intermediate grays
+    const ramp = new Uint8ClampedArray([0, 0, 0, 255, 255, 255, 255, 255]);
+    const smooth = resizeBuffer(ramp, 2, 1, 4, 1, 'bilinear');
+    expect(smooth.length).toBe(4 * 1 * 4);
+    expect(getPx(smooth, 4, 0, 0)).toEqual([0, 0, 0, 255]);
+    expect(getPx(smooth, 4, 1, 0)[0]).toBeGreaterThan(0);
+    expect(getPx(smooth, 4, 1, 0)[0]).toBeLessThan(128);
+    expect(getPx(smooth, 4, 2, 0)[0]).toBeGreaterThan(128);
+    expect(getPx(smooth, 4, 2, 0)[0]).toBeLessThan(255);
+    expect(getPx(smooth, 4, 3, 0)).toEqual([255, 255, 255, 255]);
+
+    // Clamps non-positive / fractional target dims safely to integers >= 1
+    const clamped = resizeBuffer(src, 2, 2, 0, -5, 'bilinear');
+    expect(clamped.length).toBe(4);
+    const same = resizeBuffer(src, 2, 2, 2, 2, 'bilinear');
+    expect(same).not.toBe(src);
+    expect(same).toEqual(src);
+
+    // Source remains untouched
+    expect(src).toEqual(snapshot);
   });
 });
