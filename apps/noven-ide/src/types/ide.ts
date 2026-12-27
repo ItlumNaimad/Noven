@@ -33,6 +33,14 @@ export interface RecentWorkspace {
   projectId?: string | null;
 }
 
+export interface DiscoveredProject {
+  name: string;
+  path: string;
+  stack: string;
+  has_git: boolean;
+  markers: string[];
+}
+
 export interface Tier1Pack {
   id: string;
   name: string;

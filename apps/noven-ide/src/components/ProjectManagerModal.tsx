@@ -14,7 +14,9 @@ import FolderOpen from 'lucide-solid/icons/folder-open';
 import FolderPen from 'lucide-solid/icons/folder-pen';
 import FolderPlus from 'lucide-solid/icons/folder-plus';
 import GitBranch from 'lucide-solid/icons/git-branch';
+import Link from 'lucide-solid/icons/link';
 import LoaderCircle from 'lucide-solid/icons/loader-circle';
+import RefreshCw from 'lucide-solid/icons/refresh-cw';
 import Sparkles from 'lucide-solid/icons/sparkles';
 import Trash from 'lucide-solid/icons/trash';
 import X from 'lucide-solid/icons/x';
@@ -53,6 +55,52 @@ interface MergedProjectRow {
   isActive: boolean;
   isRecent: boolean;
   lastOpened?: string;
+}
+
+interface DiscoveredProjectLike {
+  name: string;
+  path: string;
+  stack: string;
+  has_git: boolean;
+  markers: string[];
+}
+
+function safeDiscoveredProjects(): DiscoveredProjectLike[] {
+  try {
+    const list = ideStore.discoveredProjects?.();
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function safeDiscoveringProjects(): boolean {
+  try {
+    return Boolean(ideStore.discoveringProjects?.());
+  } catch {
+    return false;
+  }
+}
+
+function safeFindSuggestedFolder(projectName: string): DiscoveredProjectLike | null {
+  if (!projectName.trim()) return null;
+  try {
+    const fn = ideStore.findSuggestedLocalFolder;
+    if (typeof fn !== 'function') return null;
+    return fn(projectName) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function safeDiscoverLocalProjects(): Promise<unknown> {
+  try {
+    const fn = ideStore.discoverLocalProjects;
+    if (typeof fn !== 'function') return Promise.resolve([]);
+    return Promise.resolve(fn()).catch(() => []);
+  } catch {
+    return Promise.resolve([]);
+  }
 }
 
 function safeGetMappedFolder(projectId: string | null | undefined): string | null {
@@ -108,6 +156,7 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
   const [mappingRevision, setMappingRevision] = createSignal(0);
   const [openingKey, setOpeningKey] = createSignal<string | null>(null);
   const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
+  const [statusMsg, setStatusMsg] = createSignal<string | null>(null);
 
   // Create project form state
   const [projectName, setProjectName] = createSignal('');
@@ -143,8 +192,10 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
   createEffect(() => {
     if (props.open) {
       setErrorMsg(null);
+      setStatusMsg(null);
       setOpeningKey(null);
       void loadNovenProjects();
+      void safeDiscoverLocalProjects();
     }
   });
 
@@ -268,13 +319,46 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
     return out;
   });
 
+  const unlistedDiscovered = createMemo<DiscoveredProjectLike[]>(() => {
+    const listed = new Set<string>();
+    const activePath = ideStore.workspacePath();
+    if (activePath) {
+      listed.add(normalizePathKey(activePath));
+    }
+    for (const row of mergedRows()) {
+      if (row.openPath) {
+        listed.add(normalizePathKey(row.openPath));
+      }
+      if (row.path && !row.path.startsWith('noven://')) {
+        listed.add(normalizePathKey(row.path));
+      }
+    }
+    const seen = new Set<string>();
+    const out: DiscoveredProjectLike[] = [];
+    for (const proj of safeDiscoveredProjects()) {
+      if (!proj?.path?.trim()) continue;
+      const key = normalizePathKey(proj.path);
+      if (listed.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      out.push(proj);
+    }
+    return out;
+  });
+
   const targetPreviewPath = createMemo(() =>
     previewJoinedPath(parentDir(), projectName())
   );
 
+  const handleRefreshDiscovery = () => {
+    setErrorMsg(null);
+    void loadNovenProjects();
+    void safeDiscoverLocalProjects();
+  };
+
   const handleOpenFolderFromDisk = async () => {
     if (isBusy()) return;
     setErrorMsg(null);
+    setStatusMsg(null);
     setPickerBusy(true);
     try {
       const folder = await ideApi.pickWorkspaceFolder();
@@ -292,6 +376,7 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
   const handleOpenRow = async (row: MergedProjectRow) => {
     if (isBusy()) return;
     setErrorMsg(null);
+    setStatusMsg(null);
     setOpeningKey(row.key);
     try {
       await ideStore.openWorkspace(row.openPath, row.projectId ?? null, 'full');
@@ -306,10 +391,28 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
     }
   };
 
+  const handleOpenDiscovered = async (proj: DiscoveredProjectLike) => {
+    if (isBusy()) return;
+    const key = `discovered:${normalizePathKey(proj.path)}`;
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setOpeningKey(key);
+    try {
+      await ideStore.openWorkspace(proj.path, null, 'full');
+      props.onProjectOpened?.(proj.path);
+      props.onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setOpeningKey(null);
+    }
+  };
+
   const handleBindFolderForRow = async (event: MouseEvent, row: MergedProjectRow) => {
     event.stopPropagation();
     if (!row.projectId || isBusy()) return;
     setErrorMsg(null);
+    setStatusMsg(null);
     setPickingFolderForId(row.projectId);
     setPickerBusy(true);
     try {
@@ -317,6 +420,30 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
       if (!picked) return;
       await ideStore.bindFolderToProject(row.projectId, picked);
       setMappingRevision((n) => n + 1);
+      setStatusMsg(`Przypisano folder do projektu „${row.name}”.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPickingFolderForId(null);
+      setPickerBusy(false);
+    }
+  };
+
+  const handleBindSuggestedFolder = async (
+    event: MouseEvent,
+    row: MergedProjectRow,
+    match: DiscoveredProjectLike
+  ) => {
+    event.stopPropagation();
+    if (!row.projectId || isBusy()) return;
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setPickingFolderForId(row.projectId);
+    setPickerBusy(true);
+    try {
+      await ideStore.bindFolderToProject(row.projectId, match.path);
+      setMappingRevision((n) => n + 1);
+      setStatusMsg(`Połączono projekt „${row.name}” z folderem ${match.name}.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -556,6 +683,7 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
               data-testid="pm-tab-projects"
               onClick={() => {
                 setErrorMsg(null);
+                setStatusMsg(null);
                 setActiveTab('projects');
               }}
               style={tabButtonStyle(activeTab() === 'projects')}
@@ -571,6 +699,7 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
               data-testid="pm-tab-create"
               onClick={() => {
                 setErrorMsg(null);
+                setStatusMsg(null);
                 setActiveTab('create');
               }}
               style={tabButtonStyle(activeTab() === 'create')}
@@ -610,6 +739,30 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
               )}
             </Show>
 
+            <Show when={statusMsg()}>
+              {(msg) => (
+                <div
+                  role="status"
+                  class="pm-status-banner"
+                  data-testid="pm-status-banner"
+                  style={{
+                    display: 'inline-flex',
+                    'align-items': 'center',
+                    gap: '6px',
+                    padding: '8px 12px',
+                    'border-radius': '7px',
+                    'font-size': '12px',
+                    border: '1px solid rgba(34, 197, 94, 0.4)',
+                    background: 'rgba(34, 197, 94, 0.12)',
+                    color: 'var(--text-primary, #e4e1e6)',
+                  }}
+                >
+                  <Check size={13} style={{ color: '#22c55e', 'flex-shrink': '0' }} />
+                  <span>{msg()}</span>
+                </div>
+              )}
+            </Show>
+
             {/* Tab 1: Projects */}
             <Show when={activeTab() === 'projects'}>
               <div
@@ -620,6 +773,59 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
                 }}
                 data-testid="pm-projects-list"
               >
+                <div
+                  style={{
+                    display: 'flex',
+                    'align-items': 'center',
+                    'justify-content': 'space-between',
+                    gap: '8px',
+                  }}
+                >
+                  <span
+                    style={{
+                      'font-size': '11px',
+                      'font-weight': '600',
+                      'text-transform': 'uppercase',
+                      'letter-spacing': '0.05em',
+                      color: 'var(--text-muted, #908fa0)',
+                    }}
+                  >
+                    Projekty i ostatnie ({mergedRows().length})
+                  </span>
+                  <button
+                    type="button"
+                    class="pm-refresh-discovery-btn"
+                    data-testid="pm-refresh-discovery-btn"
+                    title="Odśwież projekty i przeskanuj dysk"
+                    disabled={safeDiscoveringProjects() || loadingProjects()}
+                    onClick={handleRefreshDiscovery}
+                    style={{
+                      display: 'inline-flex',
+                      'align-items': 'center',
+                      gap: '5px',
+                      padding: '4px 8px',
+                      'border-radius': '6px',
+                      'font-size': '11px',
+                      'font-weight': '500',
+                      border: '1px solid var(--border, #2a2a3a)',
+                      background: 'var(--bg-primary, #131316)',
+                      color: 'var(--text-secondary, #c7c4d7)',
+                      cursor: safeDiscoveringProjects() || loadingProjects() ? 'wait' : 'pointer',
+                      opacity: safeDiscoveringProjects() || loadingProjects() ? '0.75' : '1',
+                    }}
+                  >
+                    <RefreshCw
+                      size={12}
+                      style={
+                        safeDiscoveringProjects()
+                          ? { animation: 'ide-spin 0.9s linear infinite' }
+                          : undefined
+                      }
+                    />
+                    <span>{safeDiscoveringProjects() ? 'Skanowanie...' : 'Odśwież'}</span>
+                  </button>
+                </div>
+
                 <Show when={loadingProjects()}>
                   <div
                     style={{
@@ -818,6 +1024,59 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
                           }}
                         >
                           <Show when={row.projectId && !row.hasLocalFolder}>
+                            <Show
+                              when={safeFindSuggestedFolder(row.name)}
+                            >
+                              {(match) => (
+                                <button
+                                  type="button"
+                                  data-testid={`pm-connect-suggestion-btn-${row.key}`}
+                                  title={match().path}
+                                  disabled={isBusy()}
+                                  onClick={(e) => void handleBindSuggestedFolder(e, row, match())}
+                                  style={{
+                                    display: 'inline-flex',
+                                    'align-items': 'center',
+                                    gap: '5px',
+                                    padding: '5px 10px',
+                                    'border-radius': '6px',
+                                    'font-size': '12px',
+                                    'font-weight': '500',
+                                    border: '1px solid rgba(99, 102, 241, 0.5)',
+                                    background: 'var(--accent-subtle, rgba(99, 102, 241, 0.15))',
+                                    color: 'var(--text-primary, #e4e1e6)',
+                                    cursor: isBusy() ? 'wait' : 'pointer',
+                                    opacity:
+                                      isBusy() && pickingFolderForId() !== row.projectId
+                                        ? '0.6'
+                                        : '1',
+                                    'max-width': '200px',
+                                  }}
+                                >
+                                  <Show
+                                    when={pickingFolderForId() === row.projectId}
+                                    fallback={<Link size={12} style={{ 'flex-shrink': '0' }} />}
+                                  >
+                                    <LoaderCircle
+                                      size={12}
+                                      style={{
+                                        'flex-shrink': '0',
+                                        animation: 'ide-spin 0.9s linear infinite',
+                                      }}
+                                    />
+                                  </Show>
+                                  <span
+                                    style={{
+                                      overflow: 'hidden',
+                                      'text-overflow': 'ellipsis',
+                                      'white-space': 'nowrap',
+                                    }}
+                                  >
+                                    Połącz: {match().name}
+                                  </span>
+                                </button>
+                              )}
+                            </Show>
                             <button
                               type="button"
                               data-testid={`pm-bind-folder-btn-${row.key}`}
@@ -950,6 +1209,230 @@ export const ProjectManagerModal: Component<ProjectManagerModalProps> = (props) 
                     )}
                   </For>
                 </Show>
+
+                {/* Discovered local projects section */}
+                <div
+                  class="pm-discovered-section"
+                  data-testid="pm-discovered-section"
+                  style={{
+                    display: 'flex',
+                    'flex-direction': 'column',
+                    gap: '8px',
+                    'margin-top': '10px',
+                    'padding-top': '12px',
+                    'border-top': '1px solid var(--border, #2a2a3a)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      'align-items': 'center',
+                      gap: '6px',
+                    }}
+                  >
+                    <Folder size={13} style={{ color: 'var(--accent, #6366f1)' }} />
+                    <span
+                      style={{
+                        'font-size': '11px',
+                        'font-weight': '600',
+                        'text-transform': 'uppercase',
+                        'letter-spacing': '0.05em',
+                        color: 'var(--text-muted, #908fa0)',
+                      }}
+                    >
+                      Wykryte na dysku
+                      <Show when={unlistedDiscovered().length > 0}>
+                        {` (${unlistedDiscovered().length})`}
+                      </Show>
+                    </span>
+                  </div>
+
+                  <Show when={safeDiscoveringProjects()}>
+                    <div
+                      data-testid="pm-discovered-loading"
+                      style={{
+                        display: 'inline-flex',
+                        'align-items': 'center',
+                        gap: '6px',
+                        'font-size': '12px',
+                        color: 'var(--text-muted, #908fa0)',
+                      }}
+                    >
+                      <LoaderCircle
+                        size={13}
+                        style={{ animation: 'ide-spin 0.9s linear infinite' }}
+                      />
+                      <span>Skanowanie katalogów lokalnych...</span>
+                    </div>
+                  </Show>
+
+                  <Show
+                    when={unlistedDiscovered().length > 0}
+                    fallback={
+                      <Show when={!safeDiscoveringProjects()}>
+                        <div
+                          data-testid="pm-discovered-empty"
+                          style={{
+                            padding: '12px 14px',
+                            'border-radius': '8px',
+                            border: '1px dashed var(--border, #2a2a3a)',
+                            color: 'var(--text-muted, #908fa0)',
+                            'font-size': '12px',
+                          }}
+                        >
+                          {safeDiscoveredProjects().length > 0
+                            ? 'Wszystkie wykryte projekty są już na liście powyżej.'
+                            : 'Nie wykryto projektów na dysku. Dodaj własne katalogi w: Ustawienia → Katalogi skanowania projektów.'}
+                        </div>
+                      </Show>
+                    }
+                  >
+                    <For each={unlistedDiscovered()}>
+                      {(proj) => {
+                        const projKey = () => `discovered:${normalizePathKey(proj.path)}`;
+                        return (
+                          <div
+                            data-testid={`pm-discovered-row-${normalizePathKey(proj.path)}`}
+                            style={{
+                              display: 'flex',
+                              'align-items': 'center',
+                              'justify-content': 'space-between',
+                              gap: '12px',
+                              padding: '9px 12px',
+                              'border-radius': '8px',
+                              border: '1px solid var(--border, #2a2a3a)',
+                              background: 'var(--bg-primary, #131316)',
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: 'flex',
+                                'align-items': 'flex-start',
+                                gap: '10px',
+                                'min-width': '0',
+                                flex: '1',
+                              }}
+                            >
+                              <div
+                                style={{
+                                  width: '28px',
+                                  height: '28px',
+                                  'border-radius': '7px',
+                                  display: 'inline-flex',
+                                  'align-items': 'center',
+                                  'justify-content': 'center',
+                                  'flex-shrink': '0',
+                                  background: 'var(--bg-tertiary, #252532)',
+                                  border: '1px solid var(--border, #2a2a3a)',
+                                  color: 'var(--text-secondary, #c7c4d7)',
+                                }}
+                              >
+                                <Folder size={14} />
+                              </div>
+
+                              <div style={{ 'min-width': '0', flex: '1' }}>
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    'align-items': 'center',
+                                    gap: '6px',
+                                    'flex-wrap': 'wrap',
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      'font-size': '13px',
+                                      'font-weight': '600',
+                                      color: 'var(--text-primary, #e4e1e6)',
+                                    }}
+                                  >
+                                    {proj.name}
+                                  </span>
+                                  <span
+                                    style={{
+                                      padding: '1px 6px',
+                                      'border-radius': '5px',
+                                      'font-size': '10px',
+                                      'font-weight': '500',
+                                      border: '1px solid var(--border, #2a2a3a)',
+                                      background: 'var(--bg-tertiary, #252532)',
+                                      color: 'var(--text-secondary, #c7c4d7)',
+                                    }}
+                                  >
+                                    {proj.stack || 'Workspace'}
+                                  </span>
+                                  <Show when={proj.has_git}>
+                                    <span
+                                      style={{
+                                        display: 'inline-flex',
+                                        'align-items': 'center',
+                                        gap: '3px',
+                                        padding: '1px 6px',
+                                        'border-radius': '5px',
+                                        'font-size': '10px',
+                                        'font-weight': '500',
+                                        border: '1px solid rgba(99, 102, 241, 0.35)',
+                                        background: 'rgba(99, 102, 241, 0.1)',
+                                        color: 'var(--text-secondary, #c7c4d7)',
+                                      }}
+                                    >
+                                      <GitBranch size={10} />
+                                      <span>Git</span>
+                                    </span>
+                                  </Show>
+                                </div>
+                                <div
+                                  title={proj.path}
+                                  style={{
+                                    'margin-top': '3px',
+                                    'font-size': '11px',
+                                    'font-family': 'var(--font-mono, monospace)',
+                                    color: 'var(--text-muted, #908fa0)',
+                                    'white-space': 'nowrap',
+                                    overflow: 'hidden',
+                                    'text-overflow': 'ellipsis',
+                                  }}
+                                >
+                                  {proj.path}
+                                </div>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              data-testid={`pm-discovered-open-btn-${normalizePathKey(proj.path)}`}
+                              disabled={isBusy()}
+                              onClick={() => void handleOpenDiscovered(proj)}
+                              style={{
+                                display: 'inline-flex',
+                                'align-items': 'center',
+                                gap: '5px',
+                                padding: '5px 10px',
+                                'border-radius': '6px',
+                                'font-size': '12px',
+                                'font-weight': '500',
+                                border: '1px solid var(--accent, #6366f1)',
+                                background: 'var(--accent, #6366f1)',
+                                color: '#ffffff',
+                                cursor: isBusy() ? 'wait' : 'pointer',
+                                opacity: isBusy() && openingKey() !== projKey() ? '0.6' : '1',
+                                'flex-shrink': '0',
+                              }}
+                            >
+                              <Show when={openingKey() === projKey()}>
+                                <LoaderCircle
+                                  size={12}
+                                  style={{ animation: 'ide-spin 0.9s linear infinite' }}
+                                />
+                              </Show>
+                              <span>Otwórz</span>
+                            </button>
+                          </div>
+                        );
+                      }}
+                    </For>
+                  </Show>
+                </div>
               </div>
             </Show>
 

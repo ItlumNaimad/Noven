@@ -60,6 +60,39 @@ export interface IdeSessionState {
   terminalCursorBlink?: boolean;
   showLanguageSuggestions?: boolean;
   projectFolderMap?: Record<string, string>;
+  projectScanRoots?: string[];
+}
+
+const LEGACY_LIGHTLESS_PATH = 'c:/projects/lightlessvr';
+const LEGACY_NOVEN_CORE_PATH = 'c:/users/naimad/documents/noven';
+
+export function isLegacyPlaceholderWorkspace(ws: RecentWorkspace): boolean {
+  if (!ws || typeof ws !== 'object' || typeof ws.path !== 'string') {
+    return false;
+  }
+  const normPath = normalizeWorkspacePath(ws.path);
+  return (
+    (ws.id === 'godot-rpg' && normPath === LEGACY_LIGHTLESS_PATH) ||
+    (ws.id === 'noven-core' && normPath === LEGACY_NOVEN_CORE_PATH)
+  );
+}
+
+export function sanitizeProjectScanRoots(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const key = normalizeWorkspacePath(trimmed);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
 }
 
 export function createDefaultIdeSessionState(): IdeSessionState {
@@ -268,6 +301,9 @@ export function sanitizeIdeSessionState(raw: unknown): IdeSessionState {
   ) {
     result.projectFolderMap = sanitizeProjectFolderMap(data.projectFolderMap);
   }
+  if ('projectScanRoots' in data && data.projectScanRoots !== undefined) {
+    result.projectScanRoots = sanitizeProjectScanRoots(data.projectScanRoots);
+  }
 
   return result;
 }
@@ -318,7 +354,24 @@ export function loadIdeSessionState(storage?: Storage | null): IdeSessionState {
     if (!raw) {
       return createDefaultIdeSessionState();
     }
-    return sanitizeIdeSessionState(JSON.parse(raw));
+    const parsed = sanitizeIdeSessionState(JSON.parse(raw));
+    const recentWorkspaces = parsed.recentWorkspaces.filter(
+      (ws) => !isLegacyPlaceholderWorkspace(ws)
+    );
+    let projectFolderMap = parsed.projectFolderMap;
+    if (projectFolderMap) {
+      const cleanedMap: Record<string, string> = {};
+      for (const [k, v] of Object.entries(projectFolderMap)) {
+        if (normalizeWorkspacePath(v) === LEGACY_LIGHTLESS_PATH) continue;
+        cleanedMap[k] = v;
+      }
+      projectFolderMap = cleanedMap;
+    }
+    return {
+      ...parsed,
+      recentWorkspaces,
+      ...(projectFolderMap !== undefined ? { projectFolderMap } : {}),
+    };
   } catch {
     return createDefaultIdeSessionState();
   }
@@ -419,6 +472,25 @@ export function setMappedProjectFolder(
     {
       ...current,
       projectFolderMap: nextMap,
+    },
+    storage
+  );
+}
+
+export function loadProjectScanRoots(storage?: Storage | null): string[] {
+  const state = loadIdeSessionState(storage);
+  return [...(state.projectScanRoots ?? [])];
+}
+
+export function saveProjectScanRoots(
+  roots: string[],
+  storage?: Storage | null
+): void {
+  const current = loadIdeSessionState(storage);
+  saveIdeSessionState(
+    {
+      ...current,
+      projectScanRoots: sanitizeProjectScanRoots(roots),
     },
     storage
   );
