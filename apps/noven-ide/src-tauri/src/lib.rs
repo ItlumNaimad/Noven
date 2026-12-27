@@ -1,5 +1,6 @@
 pub mod bridge;
 pub mod cli;
+pub mod crash_log;
 pub mod dap;
 pub mod diff_locks;
 pub mod extensions;
@@ -356,76 +357,115 @@ pub mod commands {
     }
 
     #[tauri::command]
-    pub fn list_workspace_tree(
+    pub async fn list_workspace_tree(
         root_path: String,
         max_depth: Option<usize>,
     ) -> Result<Vec<WorkspaceTreeNode>, String> {
-        fs_git::list_workspace_tree_impl(&root_path, max_depth)
+        tokio::task::spawn_blocking(move || {
+            fs_git::list_workspace_tree_impl(&root_path, max_depth)
+        })
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
     }
 
     #[tauri::command]
-    pub fn read_workspace_file(path: String) -> Result<String, String> {
-        fs_git::read_workspace_file_impl(&path)
+    pub async fn list_directory_children(
+        root_path: String,
+        dir_path: String,
+    ) -> Result<Vec<WorkspaceTreeNode>, String> {
+        tokio::task::spawn_blocking(move || {
+            fs_git::list_directory_children_impl(&root_path, &dir_path)
+        })
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
     }
 
     #[tauri::command]
-    pub fn write_workspace_file(
+    pub async fn read_workspace_file(path: String) -> Result<String, String> {
+        tokio::task::spawn_blocking(move || fs_git::read_workspace_file_impl(&path))
+            .await
+            .map_err(|e| format!("Task join error: {e}"))?
+    }
+
+    #[tauri::command]
+    pub async fn write_workspace_file(
         path: String,
         content: String,
         force_override: Option<bool>,
     ) -> Result<WorkspaceWriteResult, String> {
-        fs_git::write_workspace_file_impl(&path, &content, force_override.unwrap_or(false))
+        let force = force_override.unwrap_or(false);
+        tokio::task::spawn_blocking(move || {
+            fs_git::write_workspace_file_impl(&path, &content, force)
+        })
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
     }
 
     #[tauri::command]
-    pub fn scan_todo_noven(root_path: String) -> Result<Vec<TodoNovenItem>, String> {
-        fs_git::scan_todo_noven_impl(&root_path)
+    pub async fn scan_todo_noven(root_path: String) -> Result<Vec<TodoNovenItem>, String> {
+        tokio::task::spawn_blocking(move || fs_git::scan_todo_noven_impl(&root_path))
+            .await
+            .map_err(|e| format!("Task join error: {e}"))?
     }
 
     #[tauri::command]
-    pub fn get_workspace_git_status(root_path: String) -> Result<WorkspaceGitStatus, String> {
-        fs_git::get_workspace_git_status_impl(&root_path)
+    pub async fn get_workspace_git_status(root_path: String) -> Result<WorkspaceGitStatus, String> {
+        tokio::task::spawn_blocking(move || fs_git::get_workspace_git_status_impl(&root_path))
+            .await
+            .map_err(|e| format!("Task join error: {e}"))?
     }
 
     #[tauri::command]
-    pub fn get_file_git_head_content(
+    pub async fn get_file_git_head_content(
         root_path: String,
         rel_path: String,
     ) -> Result<Option<String>, String> {
-        fs_git::get_file_git_head_content_impl(&root_path, rel_path)
+        tokio::task::spawn_blocking(move || {
+            fs_git::get_file_git_head_content_impl(&root_path, rel_path)
+        })
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
     }
 
     #[tauri::command]
-    pub fn get_file_git_diff(root_path: String, rel_path: String) -> Result<String, String> {
-        fs_git::get_file_git_diff_impl(&root_path, rel_path)
+    pub async fn get_file_git_diff(
+        root_path: String,
+        rel_path: String,
+    ) -> Result<String, String> {
+        tokio::task::spawn_blocking(move || fs_git::get_file_git_diff_impl(&root_path, rel_path))
+            .await
+            .map_err(|e| format!("Task join error: {e}"))?
     }
 
     #[tauri::command]
-    pub fn pick_workspace_folder() -> Result<Option<String>, String> {
-        Ok(fs_git::pick_workspace_folder_impl())
+    pub async fn pick_workspace_folder() -> Result<Option<String>, String> {
+        Ok(fs_git::pick_workspace_folder_async().await)
     }
 
     #[tauri::command]
-    pub fn pick_quick_file() -> Result<Option<String>, String> {
-        Ok(fs_git::pick_quick_file_impl())
+    pub async fn pick_quick_file() -> Result<Option<String>, String> {
+        Ok(fs_git::pick_quick_file_async().await)
     }
 
     #[tauri::command]
-    pub fn pty_spawn(
+    pub async fn pty_spawn(
         cwd: Option<String>,
         cols: u16,
         rows: u16,
         on_output: tauri::ipc::Channel<PtyOutputEvent>,
-        pty: State<'_, PtyManager>,
+        pty: State<'_, Arc<PtyManager>>,
     ) -> Result<String, String> {
-        pty.spawn_session(cwd, cols, rows, on_output)
+        let pty = Arc::clone(pty.inner());
+        tokio::task::spawn_blocking(move || pty.spawn_session(cwd, cols, rows, on_output))
+            .await
+            .map_err(|e| format!("Task join error: {e}"))?
     }
 
     #[tauri::command]
     pub fn pty_write(
         session_id: String,
         data: String,
-        pty: State<'_, PtyManager>,
+        pty: State<'_, Arc<PtyManager>>,
     ) -> Result<(), String> {
         pty.write_session(&session_id, &data)
     }
@@ -435,14 +475,20 @@ pub mod commands {
         session_id: String,
         cols: u16,
         rows: u16,
-        pty: State<'_, PtyManager>,
+        pty: State<'_, Arc<PtyManager>>,
     ) -> Result<(), String> {
         pty.resize_session(&session_id, cols, rows)
     }
 
     #[tauri::command]
-    pub fn pty_kill(session_id: String, pty: State<'_, PtyManager>) -> Result<(), String> {
-        pty.kill_session(&session_id)
+    pub async fn pty_kill(
+        session_id: String,
+        pty: State<'_, Arc<PtyManager>>,
+    ) -> Result<(), String> {
+        let pty = Arc::clone(pty.inner());
+        tokio::task::spawn_blocking(move || pty.kill_session(&session_id))
+            .await
+            .map_err(|e| format!("Task join error: {e}"))?
     }
 
     #[tauri::command]
@@ -601,11 +647,13 @@ pub mod commands {
 }
 
 pub fn run() {
+    crash_log::install_panic_hook();
+
     let args: Vec<String> = std::env::args().collect();
     let initial_launch = cli::parse_cli_args(&args);
     let bridge_state = Arc::new(IdeBridgeState::new(initial_launch));
     let setup_bridge = Arc::clone(&bridge_state);
-    let pty_manager = PtyManager::new();
+    let pty_manager = Arc::new(PtyManager::new());
     let lsp_supervisor = Arc::new(LspSupervisor::new());
     let dap_bridge = Arc::new(DapBridge::new());
     let marketplace_state = Arc::new(marketplace::MarketplaceState::new());
@@ -665,6 +713,7 @@ pub fn run() {
             commands::get_theme_bridge,
             commands::set_active_theme_bridge,
             commands::list_workspace_tree,
+            commands::list_directory_children,
             commands::read_workspace_file,
             commands::write_workspace_file,
             commands::scan_todo_noven,

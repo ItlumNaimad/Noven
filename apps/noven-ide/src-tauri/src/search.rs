@@ -349,7 +349,7 @@ pub fn search_workspace_files_impl(
 }
 
 #[tauri::command]
-pub fn search_workspace_files(
+pub async fn search_workspace_files(
     root_path: String,
     query: String,
     case_sensitive: Option<bool>,
@@ -357,14 +357,20 @@ pub fn search_workspace_files(
     extension_filter: Option<String>,
     max_results: Option<usize>,
 ) -> Result<WorkspaceSearchResult, String> {
-    search_workspace_files_impl(
-        &root_path,
-        &query,
-        case_sensitive.unwrap_or(false),
-        whole_word.unwrap_or(false),
-        extension_filter.as_deref(),
-        max_results,
-    )
+    let cs = case_sensitive.unwrap_or(false);
+    let ww = whole_word.unwrap_or(false);
+    tokio::task::spawn_blocking(move || {
+        search_workspace_files_impl(
+            &root_path,
+            &query,
+            cs,
+            ww,
+            extension_filter.as_deref(),
+            max_results,
+        )
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[cfg(test)]

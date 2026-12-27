@@ -371,33 +371,45 @@ pub fn git_init_repo_impl(root_path: &str) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub fn git_init_repo(root_path: String) -> Result<bool, String> {
-    git_init_repo_impl(&root_path)
+pub async fn git_init_repo(root_path: String) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || git_init_repo_impl(&root_path))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
-pub fn git_list_changes(root_path: String) -> Result<GitChangesSummary, String> {
-    git_list_changes_impl(&root_path)
+pub async fn git_list_changes(root_path: String) -> Result<GitChangesSummary, String> {
+    tokio::task::spawn_blocking(move || git_list_changes_impl(&root_path))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
-pub fn git_stage_file(root_path: String, rel_path: String) -> Result<(), String> {
-    git_stage_file_impl(&root_path, &rel_path)
+pub async fn git_stage_file(root_path: String, rel_path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || git_stage_file_impl(&root_path, &rel_path))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
-pub fn git_unstage_file(root_path: String, rel_path: String) -> Result<(), String> {
-    git_unstage_file_impl(&root_path, &rel_path)
+pub async fn git_unstage_file(root_path: String, rel_path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || git_unstage_file_impl(&root_path, &rel_path))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
-pub fn git_commit_staged(root_path: String, message: String) -> Result<String, String> {
-    git_commit_staged_impl(&root_path, &message)
+pub async fn git_commit_staged(root_path: String, message: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || git_commit_staged_impl(&root_path, &message))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
-pub fn git_discard_file(root_path: String, rel_path: String) -> Result<(), String> {
-    git_discard_file_impl(&root_path, &rel_path)
+pub async fn git_discard_file(root_path: String, rel_path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || git_discard_file_impl(&root_path, &rel_path))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[cfg(test)]
