@@ -38,6 +38,8 @@ pub const MAX_TREE_NODES: usize = 5000;
 pub const MAX_TODO_FILES: usize = 1500;
 pub const MAX_TODO_DEPTH: usize = 8;
 pub const DEFAULT_INITIAL_TREE_DEPTH: usize = 2;
+pub const MAX_DISCOVERED_PROJECTS: usize = 60;
+const MAX_DISCOVERY_DEPTH: usize = 2;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceTreeNode {
@@ -86,6 +88,15 @@ pub struct CreatedProjectResult {
     pub template: String,
     pub files_created: Vec<String>,
     pub git_initialized: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DiscoveredProject {
+    pub name: String,
+    pub path: String,
+    pub stack: String,
+    pub has_git: bool,
+    pub markers: Vec<String>,
 }
 
 fn normalize_slashes(raw: &str) -> String {
@@ -1358,6 +1369,339 @@ pub async fn pick_quick_file_async() -> Option<String> {
         .map(|h| h.path().to_string_lossy().replace('\\', "/"))
 }
 
+fn normalize_dir_path(raw: &str) -> String {
+    let replaced = raw.trim().replace('\\', "/");
+    let stripped = strip_verbatim_prefix(&replaced);
+    if stripped == "/" {
+        return "/".to_string();
+    }
+    if stripped.len() == 3
+        && stripped.as_bytes()[0].is_ascii_alphabetic()
+        && stripped.as_bytes()[1] == b':'
+        && stripped.as_bytes()[2] == b'/'
+    {
+        return stripped.to_string();
+    }
+    let trimmed = stripped.trim_end_matches('/');
+    if trimmed.len() == 2
+        && trimmed.as_bytes()[0].is_ascii_alphabetic()
+        && trimmed.as_bytes()[1] == b':'
+    {
+        return format!("{trimmed}/");
+    }
+    trimmed.to_string()
+}
+
+fn canonical_dedup_key(path: &Path) -> String {
+    if let Ok(canon) = fs::canonicalize(path) {
+        return normalize_dir_path(&canon.to_string_lossy()).to_ascii_lowercase();
+    }
+    normalize_dir_path(&path.to_string_lossy()).to_ascii_lowercase()
+}
+
+pub fn check_paths_exist_impl(paths: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut existing = Vec::new();
+
+    for raw in paths {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let path = Path::new(trimmed);
+        if !path.is_dir() {
+            continue;
+        }
+        let normalized = normalize_dir_path(trimmed);
+        if normalized.is_empty() {
+            continue;
+        }
+        let key = normalized.to_ascii_lowercase();
+        if seen.insert(key) {
+            existing.push(normalized);
+        }
+    }
+
+    existing
+}
+
+fn infer_project_stack(markers: &[String]) -> String {
+    let has = |m: &str| markers.iter().any(|x| x == m);
+
+    if has("project.godot") {
+        if has(".csproj") || has(".sln") {
+            return "Godot / C#".to_string();
+        }
+        return "Godot".to_string();
+    }
+    if has("Cargo.toml") {
+        return "Rust".to_string();
+    }
+    if has("package.json") {
+        return "TypeScript / Node".to_string();
+    }
+    if has("CMakeLists.txt") {
+        return "C/C++".to_string();
+    }
+    if has("go.mod") {
+        return "Go".to_string();
+    }
+    if has("pyproject.toml") {
+        return "Python".to_string();
+    }
+    if has("pom.xml") || has("build.gradle") || has("build.gradle.kts") {
+        return "Java".to_string();
+    }
+    if has(".sln") || has(".csproj") {
+        return "C# / .NET".to_string();
+    }
+    if has(".git") {
+        return "Git Repo".to_string();
+    }
+    "Project".to_string()
+}
+
+fn detect_marker_label(name: &str, file_type: &fs::FileType) -> Option<&'static str> {
+    if name == ".git" && (file_type.is_dir() || file_type.is_file()) {
+        return Some(".git");
+    }
+    if !file_type.is_file() {
+        return None;
+    }
+
+    if name.eq_ignore_ascii_case("Cargo.toml") {
+        return Some("Cargo.toml");
+    }
+    if name.eq_ignore_ascii_case("package.json") {
+        return Some("package.json");
+    }
+    if name.eq_ignore_ascii_case("project.godot") {
+        return Some("project.godot");
+    }
+    if name.eq_ignore_ascii_case("CMakeLists.txt") {
+        return Some("CMakeLists.txt");
+    }
+    if name.eq_ignore_ascii_case("go.mod") {
+        return Some("go.mod");
+    }
+    if name.eq_ignore_ascii_case("pyproject.toml") {
+        return Some("pyproject.toml");
+    }
+    if name.eq_ignore_ascii_case("pom.xml") {
+        return Some("pom.xml");
+    }
+    if name.eq_ignore_ascii_case("build.gradle") {
+        return Some("build.gradle");
+    }
+    if name.eq_ignore_ascii_case("build.gradle.kts") {
+        return Some("build.gradle.kts");
+    }
+
+    let path = Path::new(name);
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        if ext.eq_ignore_ascii_case("sln") {
+            return Some(".sln");
+        }
+        if ext.eq_ignore_ascii_case("csproj") {
+            return Some(".csproj");
+        }
+    }
+
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_project_dir_recursive(
+    dir: &Path,
+    depth: usize,
+    max_depth: usize,
+    check_self_markers: bool,
+    max_projects: usize,
+    visited_dirs: &mut HashSet<String>,
+    seen_projects: &mut HashSet<String>,
+    discovered: &mut Vec<DiscoveredProject>,
+) {
+    if discovered.len() >= max_projects {
+        return;
+    }
+
+    let dir_key = canonical_dedup_key(dir);
+    if !visited_dirs.insert(dir_key.clone()) {
+        return;
+    }
+
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+
+    let mut markers: Vec<String> = Vec::new();
+    let mut subdirs: Vec<(String, PathBuf)> = Vec::new();
+    let should_check = depth >= 1 || check_self_markers;
+
+    for entry in entries.flatten() {
+        let file_type = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(_) => continue,
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+
+        if should_check {
+            if let Some(label) = detect_marker_label(&name, &file_type) {
+                if !markers.iter().any(|m| m == label) {
+                    markers.push(label.to_string());
+                }
+            }
+        }
+
+        if depth < max_depth
+            && !file_type.is_symlink()
+            && file_type.is_dir()
+            && !name.starts_with('.')
+            && !should_skip_dir_name(&name)
+        {
+            subdirs.push((name, entry.path()));
+        }
+    }
+
+    if should_check && !markers.is_empty() {
+        if seen_projects.insert(dir_key) {
+            markers.sort_by_key(|m| m.to_ascii_lowercase());
+            let has_git = markers.iter().any(|m| m == ".git");
+            let stack = infer_project_stack(&markers);
+            let display_path = normalize_dir_path(&dir.to_string_lossy());
+            let name = dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| display_path.clone());
+
+            discovered.push(DiscoveredProject {
+                name,
+                path: display_path,
+                stack,
+                has_git,
+                markers,
+            });
+        }
+        // Do not recurse inside an already-detected project root.
+        return;
+    }
+
+    if depth >= max_depth {
+        return;
+    }
+
+    subdirs.sort_by(|a, b| {
+        a.0.to_ascii_lowercase()
+            .cmp(&b.0.to_ascii_lowercase())
+            .then_with(|| a.0.cmp(&b.0))
+    });
+
+    for (_, sub_path) in subdirs {
+        if discovered.len() >= max_projects {
+            break;
+        }
+        scan_project_dir_recursive(
+            &sub_path,
+            depth + 1,
+            max_depth,
+            true,
+            max_projects,
+            visited_dirs,
+            seen_projects,
+            discovered,
+        );
+    }
+}
+
+fn discover_projects_in_roots(
+    candidate_roots: Vec<(PathBuf, bool)>,
+    max_projects: usize,
+) -> Vec<DiscoveredProject> {
+    let mut seen_roots = HashSet::new();
+    let mut deduped_roots: Vec<(PathBuf, bool)> = Vec::new();
+
+    for (root, check_self) in candidate_roots {
+        if !root.is_dir() {
+            continue;
+        }
+        let key = canonical_dedup_key(&root);
+        if seen_roots.insert(key) {
+            deduped_roots.push((root, check_self));
+        }
+    }
+
+    let mut visited_dirs = HashSet::new();
+    let mut seen_projects = HashSet::new();
+    let mut discovered = Vec::new();
+
+    for (root, check_self) in deduped_roots {
+        if discovered.len() >= max_projects {
+            break;
+        }
+        scan_project_dir_recursive(
+            &root,
+            0,
+            MAX_DISCOVERY_DEPTH,
+            check_self,
+            max_projects,
+            &mut visited_dirs,
+            &mut seen_projects,
+            &mut discovered,
+        );
+    }
+
+    discovered.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.path.to_ascii_lowercase().cmp(&b.path.to_ascii_lowercase()))
+    });
+
+    discovered
+}
+
+pub fn discover_local_projects_impl(extra_roots: Vec<String>) -> Vec<DiscoveredProject> {
+    let mut candidate_roots: Vec<(PathBuf, bool)> = Vec::new();
+
+    // User-configured roots come first so they take priority and may point directly to a project.
+    for raw in extra_roots {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let path = PathBuf::from(trimmed);
+        if path.is_dir() {
+            candidate_roots.push((path, true));
+        }
+    }
+
+    if let Some(doc_dir) = dirs::document_dir() {
+        candidate_roots.push((doc_dir, false));
+    }
+
+    if let Some(home_dir) = dirs::home_dir() {
+        for rel in [
+            "Documents",
+            "Projects",
+            "source/repos",
+            "dev",
+            "Code",
+            "GitHub",
+            "workspace",
+        ] {
+            candidate_roots.push((home_dir.join(rel), false));
+        }
+    }
+
+    if let Some(desktop_dir) = dirs::desktop_dir() {
+        candidate_roots.push((desktop_dir, false));
+    }
+
+    discover_projects_in_roots(candidate_roots, MAX_DISCOVERED_PROJECTS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1863,7 +2207,161 @@ mod tests {
         assert_eq!(MAX_TODO_FILES, 1500);
         assert_eq!(MAX_TODO_DEPTH, 8);
         assert_eq!(DEFAULT_INITIAL_TREE_DEPTH, 2);
+        assert_eq!(MAX_DISCOVERED_PROJECTS, 60);
 
         let _ = fs::remove_dir_all(&work_dir);
+    }
+
+    #[test]
+    fn test_check_paths_exist_impl_filters_and_deduplicates() {
+        let root = make_temp_dir("check_paths_exist");
+        let dir_a = root.join("AlphaDir");
+        let dir_b = root.join("BetaDir");
+        let file_only = root.join("not_a_dir.txt");
+        let missing = root.join("does_not_exist");
+
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+        fs::write(&file_only, "hello").unwrap();
+
+        let dir_a_slashes = dir_a.to_string_lossy().replace('\\', "/");
+        let dir_a_upper_trailing = format!("{}/", dir_a_slashes.to_ascii_uppercase());
+        let dir_a_verbatim = format!("\\\\?\\{}", dir_a.to_string_lossy());
+        let dir_b_str = dir_b.to_string_lossy().into_owned();
+
+        let result = check_paths_exist_impl(vec![
+            "   ".to_string(),
+            "".to_string(),
+            missing.to_string_lossy().into_owned(),
+            file_only.to_string_lossy().into_owned(),
+            format!("  {dir_a_verbatim}  "),
+            dir_a_upper_trailing,
+            dir_b_str.clone(),
+            dir_b.to_string_lossy().replace('\\', "/") + "/",
+        ]);
+
+        assert_eq!(result.len(), 2);
+        assert_eq!(result[0], dir_a_slashes);
+        assert_eq!(result[1], dir_b.to_string_lossy().replace('\\', "/"));
+        assert!(!result[0].contains(r"\\?\"));
+        assert!(!result[0].contains("//?/"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_discover_local_projects_markers_no_recurse_skips_and_dedup() {
+        let root = make_temp_dir("discover_markers");
+
+        // Depth 1 projects with different stacks
+        let rust_proj = root.join("zeta-rust");
+        fs::create_dir_all(rust_proj.join("crates/nested-subcrate")).unwrap();
+        fs::write(rust_proj.join("Cargo.toml"), "[package]\nname = \"zeta\"\n").unwrap();
+        fs::create_dir_all(rust_proj.join(".git")).unwrap();
+        // Nested package inside detected project root MUST NOT be discovered
+        fs::write(
+            rust_proj.join("crates/nested-subcrate/Cargo.toml"),
+            "[package]\nname = \"nested\"\n",
+        )
+        .unwrap();
+
+        let godot_cs = root.join("AlphaGodot");
+        fs::create_dir_all(&godot_cs).unwrap();
+        fs::write(godot_cs.join("project.godot"), "config_version=5\n").unwrap();
+        fs::write(godot_cs.join("Game.csproj"), "<Project />\n").unwrap();
+
+        let node_proj = root.join("group/beta-web");
+        fs::create_dir_all(&node_proj).unwrap();
+        fs::write(node_proj.join("package.json"), "{}\n").unwrap();
+
+        let git_only = root.join("group/gamma-git");
+        fs::create_dir_all(git_only.join(".git")).unwrap();
+
+        // Depth 3 project (too deep under `root`) should NOT be discovered
+        let too_deep = root.join("group/sub/too-deep");
+        fs::create_dir_all(&too_deep).unwrap();
+        fs::write(too_deep.join("go.mod"), "module deep\n").unwrap();
+
+        // Projects inside SKIP_DIRS and hidden dirs MUST be ignored
+        let in_node_modules = root.join("node_modules/fake-pkg");
+        fs::create_dir_all(&in_node_modules).unwrap();
+        fs::write(in_node_modules.join("package.json"), "{}\n").unwrap();
+
+        let in_hidden = root.join(".hidden-folder/secret-proj");
+        fs::create_dir_all(&in_hidden).unwrap();
+        fs::write(in_hidden.join("Cargo.toml"), "[package]\n").unwrap();
+
+        // Direct project passed as an extra_root itself
+        let direct_py = make_temp_dir("direct_py_proj");
+        fs::write(direct_py.join("pyproject.toml"), "[project]\nname = \"py\"\n").unwrap();
+        fs::create_dir_all(direct_py.join("sub_pkg")).unwrap();
+        fs::write(direct_py.join("sub_pkg/package.json"), "{}\n").unwrap();
+
+        // Pass duplicate roots (including trailing slash / case variation)
+        let projects = discover_projects_in_roots(
+            vec![
+                (root.clone(), false),
+                (root.clone(), false),
+                (direct_py.clone(), true),
+                (direct_py.clone(), true),
+            ],
+            MAX_DISCOVERED_PROJECTS,
+        );
+
+        let names: Vec<&str> = projects.iter().map(|p| p.name.as_str()).collect();
+        let direct_name = direct_py.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(projects.len(), 5, "found unexpected projects: {names:?}");
+        assert!(names.contains(&"AlphaGodot"));
+        assert!(names.contains(&"beta-web"));
+        assert!(names.contains(&"gamma-git"));
+        assert!(names.contains(&"zeta-rust"));
+        assert!(names.contains(&direct_name.as_str()));
+        assert!(!names.contains(&"nested-subcrate"));
+        assert!(!names.contains(&"fake-pkg"));
+        assert!(!names.contains(&"secret-proj"));
+        assert!(!names.contains(&"too-deep"));
+        assert!(!names.contains(&"sub_pkg"));
+
+        // Verify case-insensitive alphabetical sort
+        let mut expected_sorted = names.clone();
+        expected_sorted.sort_by_key(|n| n.to_ascii_lowercase());
+        assert_eq!(names, expected_sorted);
+
+        let by_name: HashMap<&str, &DiscoveredProject> =
+            projects.iter().map(|p| (p.name.as_str(), p)).collect();
+        assert_eq!(by_name["AlphaGodot"].stack, "Godot / C#");
+        assert!(!by_name["AlphaGodot"].has_git);
+        assert_eq!(by_name["zeta-rust"].stack, "Rust");
+        assert!(by_name["zeta-rust"].has_git);
+        assert_eq!(by_name["beta-web"].stack, "TypeScript / Node");
+        assert_eq!(by_name["gamma-git"].stack, "Git Repo");
+        assert!(by_name["gamma-git"].has_git);
+        assert_eq!(by_name[direct_name.as_str()].stack, "Python");
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&direct_py);
+    }
+
+    #[test]
+    fn test_discover_local_projects_respects_max_cap_and_extra_roots_priority() {
+        let root = make_temp_dir("discover_cap");
+        for i in 0..(MAX_DISCOVERED_PROJECTS + 10) {
+            let dir = root.join(format!("proj_{i:03}"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("go.mod"), format!("module example.com/p{i}\n")).unwrap();
+        }
+
+        // Calling the public impl with extra_roots containing > MAX_DISCOVERED_PROJECTS
+        // hits the cap cleanly and prioritizes extra_roots ahead of OS default roots.
+        let discovered = discover_local_projects_impl(vec![
+            root.to_string_lossy().into_owned(),
+            root.to_string_lossy().replace('\\', "/") + "/",
+        ]);
+
+        assert_eq!(discovered.len(), MAX_DISCOVERED_PROJECTS);
+        assert!(discovered.iter().all(|p| p.stack == "Go"));
+        assert!(discovered.iter().all(|p| p.name.starts_with("proj_")));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

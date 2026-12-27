@@ -11,6 +11,7 @@ import type {
   DapSessionInfo,
   DapStateSnapshot,
   DapStepAction,
+  DiscoveredProject,
   ExtensionManifest,
   ExtensionPermission,
   FlushOutboxResult,
@@ -502,6 +503,18 @@ export const ideApi = {
 
   async pickQuickFile(): Promise<string | null> {
     return invokeTauri<string | null>('pick_quick_file', undefined, () => null);
+  },
+
+  async checkPathsExist(paths: string[]): Promise<string[]> {
+    return invokeTauri<string[]>('check_paths_exist', { paths }, () => []);
+  },
+
+  async discoverLocalProjects(extraRoots?: string[]): Promise<DiscoveredProject[]> {
+    return invokeTauri<DiscoveredProject[]>(
+      'discover_local_projects',
+      { extraRoots: extraRoots ?? [] },
+      () => []
+    );
   },
 
   async createWorkspaceProject(

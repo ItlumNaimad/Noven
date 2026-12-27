@@ -27,7 +27,9 @@ use dap::{
     DapStepAction,
 };
 use diff_locks::ThreeWayDiffResult;
-use fs_git::{TodoNovenItem, WorkspaceGitStatus, WorkspaceTreeNode, WorkspaceWriteResult};
+use fs_git::{
+    DiscoveredProject, TodoNovenItem, WorkspaceGitStatus, WorkspaceTreeNode, WorkspaceWriteResult,
+};
 use lsp::{LspDiagnostic, LspDiagnosticsEvent, LspSessionConfig, LspSessionInfo, LspSupervisor};
 use noven_core::{locks, outbox, paths, source::Source, LockEntry, Project};
 use pty::{PtyManager, PtyOutputEvent};
@@ -448,6 +450,23 @@ pub mod commands {
     }
 
     #[tauri::command]
+    pub async fn check_paths_exist(paths: Vec<String>) -> Result<Vec<String>, String> {
+        tokio::task::spawn_blocking(move || fs_git::check_paths_exist_impl(paths))
+            .await
+            .map_err(|e| format!("Task join error: {e}"))
+    }
+
+    #[tauri::command]
+    pub async fn discover_local_projects(
+        extra_roots: Option<Vec<String>>,
+    ) -> Result<Vec<DiscoveredProject>, String> {
+        let roots = extra_roots.unwrap_or_default();
+        tokio::task::spawn_blocking(move || fs_git::discover_local_projects_impl(roots))
+            .await
+            .map_err(|e| format!("Task join error: {e}"))
+    }
+
+    #[tauri::command]
     pub async fn pty_spawn(
         cwd: Option<String>,
         cols: u16,
@@ -722,6 +741,8 @@ pub fn run() {
             commands::get_file_git_diff,
             commands::pick_workspace_folder,
             commands::pick_quick_file,
+            commands::check_paths_exist,
+            commands::discover_local_projects,
             fs_git::create_workspace_project,
             commands::pty_spawn,
             commands::pty_write,
