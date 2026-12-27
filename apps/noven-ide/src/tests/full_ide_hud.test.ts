@@ -3,9 +3,11 @@ import { render } from 'solid-js/web';
 import { createComponent } from 'solid-js';
 import { isolateHistory, redo, undo } from '@codemirror/commands';
 import App from '../App';
+import { resolvePrimaryTaskAction } from '../components/ContextHudPanel';
 import { ideApi } from '../services/ideApi';
 import { editorStore } from '../stores/editorStore';
 import { ideStore } from '../stores/ideStore';
+import type { ContextColumnSummary, ContextTaskSummary } from '../types/ide';
 import {
   flushPromises,
   getMountedEditorView,
@@ -425,6 +427,191 @@ describe('Milestone M5: Full IDE Workspace (IDE-02), Context HUD & Lite↔Full P
 
     expect(editorStore.tabs().some((t) => t.id === 'tab-spec')).toBe(false);
     expect(editorStore.hasSession('tab-spec')).toBe(false);
+
+    dispose();
+    container.remove();
+  });
+
+  it('resolvePrimaryTaskAction resolves Review vs Done targets across standard, 2-column, fallback, and Polish boards', () => {
+    const makeTask = (column_id: string, column_name: string): ContextTaskSummary => ({
+      short_id: 'NV-99',
+      title: 'Sample task',
+      column_id,
+      column_name,
+      priority: 'medium',
+      updated_at: '2026-12-20T10:00:00Z',
+      completed_at: null,
+    });
+
+    const fourCols: ContextColumnSummary[] = [
+      { id: 'col-backlog', name: 'Backlog', color: '#64748b', is_done: false, tasks_count: 1 },
+      { id: 'col-prog', name: 'In Progress', color: '#6366f1', is_done: false, tasks_count: 1 },
+      { id: 'col-review', name: 'Review', color: '#f59e0b', is_done: false, tasks_count: 0 },
+      { id: 'col-done', name: 'Done', color: '#34d399', is_done: true, tasks_count: 0 },
+    ];
+
+    // Backlog & In Progress -> Move to Review
+    expect(resolvePrimaryTaskAction(makeTask('col-backlog', 'Backlog'), fourCols)).toEqual({
+      targetColumn: fourCols[2],
+      label: 'Move to Review',
+      kind: 'review',
+    });
+    expect(resolvePrimaryTaskAction(makeTask('col-prog', 'In Progress'), fourCols)).toEqual({
+      targetColumn: fourCols[2],
+      label: 'Move to Review',
+      kind: 'review',
+    });
+
+    // Task already in Review -> Move to Done
+    expect(resolvePrimaryTaskAction(makeTask('col-review', 'Review'), fourCols)).toEqual({
+      targetColumn: fourCols[3],
+      label: 'Move to Done',
+      kind: 'done',
+    });
+
+    // Task already in Done -> null
+    expect(resolvePrimaryTaskAction(makeTask('col-done', 'Done'), fourCols)).toBeNull();
+
+    // 2-column board with no Review -> Move to Done
+    const twoCols: ContextColumnSummary[] = [
+      { id: 'col-todo', name: 'To Do', color: '#64748b', is_done: false, tasks_count: 1 },
+      { id: 'col-done', name: 'Done', color: '#34d399', is_done: true, tasks_count: 0 },
+    ];
+    expect(resolvePrimaryTaskAction(makeTask('col-todo', 'To Do'), twoCols)).toEqual({
+      targetColumn: twoCols[1],
+      label: 'Move to Done',
+      kind: 'done',
+    });
+    expect(resolvePrimaryTaskAction(makeTask('col-done', 'Done'), twoCols)).toBeNull();
+
+    // Polish column name "Do sprawdzenia" -> matched as Review
+    const polishCols: ContextColumnSummary[] = [
+      { id: 'pl-todo', name: 'Do zrobienia', color: '#64748b', is_done: false, tasks_count: 1 },
+      { id: 'pl-prog', name: 'W trakcie', color: '#6366f1', is_done: false, tasks_count: 1 },
+      { id: 'pl-rev', name: 'Do sprawdzenia', color: '#f59e0b', is_done: false, tasks_count: 0 },
+      { id: 'pl-done', name: 'Zakończone', color: '#34d399', is_done: true, tasks_count: 0 },
+    ];
+    expect(resolvePrimaryTaskAction(makeTask('pl-prog', 'W trakcie'), polishCols)).toEqual({
+      targetColumn: polishCols[2],
+      label: 'Move to Review',
+      kind: 'review',
+    });
+    expect(resolvePrimaryTaskAction(makeTask('pl-rev', 'Do sprawdzenia'), polishCols)).toEqual({
+      targetColumn: polishCols[3],
+      label: 'Move to Done',
+      kind: 'done',
+    });
+
+    // 3-column board without explicit Review name falls back to column immediately preceding Done
+    const threeCols: ContextColumnSummary[] = [
+      { id: 'c1', name: 'Backlog', color: '#64748b', is_done: false, tasks_count: 1 },
+      { id: 'c2', name: 'Implementing', color: '#6366f1', is_done: false, tasks_count: 0 },
+      { id: 'c3', name: 'Done', color: '#34d399', is_done: true, tasks_count: 0 },
+    ];
+    expect(resolvePrimaryTaskAction(makeTask('c1', 'Backlog'), threeCols)).toEqual({
+      targetColumn: threeCols[1],
+      label: 'Move to Review',
+      kind: 'review',
+    });
+    expect(resolvePrimaryTaskAction(makeTask('c2', 'Implementing'), threeCols)).toEqual({
+      targetColumn: threeCols[2],
+      label: 'Move to Done',
+      kind: 'done',
+    });
+  });
+
+  it('Context HUD renders Move to Review, transitions to Move to Done once in Review, and supports quick column select', async () => {
+    const sampleCtx = makeSampleProjectContext({
+      columns: [
+        { id: 'col-backlog', name: 'Backlog', color: '#64748b', is_done: false, tasks_count: 1 },
+        { id: 'col-prog', name: 'In Progress', color: '#6366f1', is_done: false, tasks_count: 1 },
+        { id: 'col-review', name: 'Review', color: '#f59e0b', is_done: false, tasks_count: 0 },
+        { id: 'col-done', name: 'Done', color: '#34d399', is_done: true, tasks_count: 1 },
+      ],
+    });
+    sampleCtx.tasks_summary.by_id['task-43'] = {
+      ...sampleCtx.tasks_summary.by_id['task-43'],
+      column_id: 'col-backlog',
+      column_name: 'Backlog',
+    };
+
+    vi.spyOn(ideApi, 'fetchProjectContext').mockResolvedValue({
+      project_id: sampleCtx.project.id,
+      context: sampleCtx,
+      sync: makeDefaultSyncState({ status: 'online', outbox_count: 0, api_port: 48901 }),
+      conflicts: [],
+    });
+    vi.spyOn(ideApi, 'listWorkspaceTree').mockResolvedValue(makeSampleWorkspaceTree());
+    vi.spyOn(ideApi, 'getWorkspaceGitStatus').mockResolvedValue(makeSampleGitStatus());
+    vi.spyOn(ideApi, 'scanTodoNoven').mockResolvedValue([]);
+    vi.spyOn(ideApi, 'listActiveLocks').mockResolvedValue([]);
+    const mutationSpy = vi.spyOn(ideApi, 'queueOrSendMutation').mockResolvedValue({
+      status: 'applied',
+      replay: false,
+      response: null,
+      conflict: null,
+      sync: makeDefaultSyncState({ status: 'online', outbox_count: 0, api_port: 48901 }),
+    });
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const dispose = render(() => createComponent(App, {}), container);
+
+    await ideStore.openWorkspace('C:/Projects/LightlessVR', sampleCtx.project.id, 'full');
+    await flushPromises(6);
+
+    // Task in In Progress shows Move to Review with --review class
+    const moveToReviewBtn = container.querySelector(
+      '[data-testid="move-to-review-NV-42"]'
+    ) as HTMLButtonElement | null;
+    expect(moveToReviewBtn).not.toBeNull();
+    expect(moveToReviewBtn!.textContent).toBe('Move to Review');
+    expect(moveToReviewBtn!.classList.contains('hud-mini-btn--review')).toBe(true);
+
+    // Quick column select reflects current column and lists all 4 columns
+    const colSelect = container.querySelector(
+      '[data-testid="task-col-select-NV-42"]'
+    ) as HTMLSelectElement | null;
+    expect(colSelect).not.toBeNull();
+    expect(colSelect!.options.length).toBe(4);
+    expect(colSelect!.value).toBe('col-prog');
+
+    // Clicking Move to Review dispatches move_task to col-review and keeps task open
+    moveToReviewBtn!.click();
+    await flushPromises();
+
+    expect(mutationSpy).toHaveBeenCalledTimes(1);
+    expect(mutationSpy.mock.calls[0][0]).toMatchObject({
+      project_id: sampleCtx.project.id,
+      op: 'move_task',
+      endpoint: `/api/projects/${sampleCtx.project.id}/tasks/task-42/move`,
+      payload: { target_column_id: 'col-review', source: 'noven_ide' },
+    });
+    expect(ideStore.projectContext()?.tasks_summary.by_id['task-42'].column_id).toBe('col-review');
+
+    // Now that NV-42 is in Review, its primary button becomes Move to Done
+    const moveToDoneBtn = container.querySelector(
+      '[data-testid="move-to-done-NV-42"]'
+    ) as HTMLButtonElement | null;
+    expect(moveToDoneBtn).not.toBeNull();
+    expect(moveToDoneBtn!.textContent).toBe('Move to Done');
+    expect(moveToDoneBtn!.classList.contains('hud-mini-btn--review')).toBe(false);
+
+    // Quick column select moves NV-43 directly to In Progress
+    const select43 = container.querySelector(
+      '[data-testid="task-col-select-NV-43"]'
+    ) as HTMLSelectElement;
+    expect(select43.value).toBe('col-backlog');
+    select43.value = 'col-prog';
+    select43.dispatchEvent(new Event('change', { bubbles: true }));
+    await flushPromises();
+
+    expect(mutationSpy).toHaveBeenCalledTimes(2);
+    expect(mutationSpy.mock.calls[1][0]).toMatchObject({
+      endpoint: `/api/projects/${sampleCtx.project.id}/tasks/task-43/move`,
+      payload: { target_column_id: 'col-prog', source: 'noven_ide' },
+    });
+    expect(ideStore.projectContext()?.tasks_summary.by_id['task-43'].column_id).toBe('col-prog');
 
     dispose();
     container.remove();

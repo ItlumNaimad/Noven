@@ -15,8 +15,66 @@ import Unlock from 'lucide-solid/icons/lock-open';
 import { ideApi } from '../services/ideApi';
 import { editorStore } from '../stores/editorStore';
 import { ideStore } from '../stores/ideStore';
-import type { ContextTaskSummary, LockEntry } from '../types/ide';
+import type { ContextColumnSummary, ContextTaskSummary, LockEntry } from '../types/ide';
 import { formatSyncPill } from './TitleBar';
+
+const REVIEW_COLUMN_REGEX =
+  /\b(review|in review|code review|do sprawdzenia|weryfikacja|qa|testing)\b/i;
+
+export interface PrimaryTaskAction {
+  targetColumn: ContextColumnSummary;
+  label: string;
+  kind: 'review' | 'done' | 'next';
+}
+
+export function resolvePrimaryTaskAction(
+  task: ContextTaskSummary,
+  columns: ContextColumnSummary[]
+): PrimaryTaskAction | null {
+  if (!columns || columns.length === 0) return null;
+
+  const doneCol =
+    columns.find((c) => c.is_done) ??
+    columns.find((c) => c.name.toLowerCase().includes('done')) ??
+    columns[columns.length - 1] ??
+    null;
+
+  let reviewCol =
+    columns.find(
+      (c) =>
+        !c.is_done &&
+        c.id !== doneCol?.id &&
+        REVIEW_COLUMN_REGEX.test(c.name.toLowerCase())
+    ) ?? null;
+
+  if (!reviewCol && columns.length >= 3 && doneCol) {
+    const doneIdx = columns.findIndex((c) => c.id === doneCol.id);
+    if (doneIdx > 0) {
+      const candidate = columns[doneIdx - 1];
+      if (candidate && !candidate.is_done && candidate.id !== doneCol.id) {
+        reviewCol = candidate;
+      }
+    }
+  }
+
+  if (reviewCol && task.column_id !== reviewCol.id && task.column_id !== doneCol?.id) {
+    return {
+      targetColumn: reviewCol,
+      label: 'Move to Review',
+      kind: 'review',
+    };
+  }
+
+  if (doneCol && task.column_id !== doneCol.id) {
+    return {
+      targetColumn: doneCol,
+      label: 'Move to Done',
+      kind: 'done',
+    };
+  }
+
+  return null;
+}
 
 function formatCountdown(totalSeconds: number): string {
   const mins = Math.floor(totalSeconds / 60);
@@ -47,16 +105,6 @@ export const ContextHudPanel: Component = () => {
   const syncView = createMemo(() => formatSyncPill(ideStore.syncState()));
   const ctx = createMemo(() => ideStore.projectContext());
   const sprint = createMemo(() => ctx()?.active_sprint ?? null);
-
-  const doneColumn = createMemo(() => {
-    const cols = ctx()?.columns ?? [];
-    return (
-      cols.find((c) => c.is_done) ??
-      cols.find((c) => c.name.toLowerCase().includes('done')) ??
-      cols[cols.length - 1] ??
-      null
-    );
-  });
 
   const taskEntries = createMemo<Array<{ id: string; task: ContextTaskSummary }>>(() => {
     const byId = ctx()?.tasks_summary?.by_id ?? {};
@@ -271,39 +319,73 @@ export const ContextHudPanel: Component = () => {
         >
           <div class="hud-atom-list">
             <For each={openTaskEntries().slice(0, 6)}>
-              {({ id, task }) => (
-                <div
-                  class="hud-atom-card"
-                  classList={{ 'is-selected': isSelectedMatch(id, task.short_id) }}
-                  data-testid={`hud-atom-${task.short_id || id}`}
-                  onClick={() => ideStore.setSelectedAtomId(task.short_id || id)}
-                >
-                  <div class="hud-atom-top">
-                    <span class="hud-atom-id">
-                      #{task.short_id || id.slice(0, 6)}
-                    </span>
-                    <Show when={doneColumn()}>
-                      {(done) => (
-                        <button
-                          type="button"
-                          class="hud-mini-btn"
-                          data-testid={`move-to-done-${task.short_id || id}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void ideStore.moveTaskToColumn(id, done().id);
-                          }}
-                        >
-                          Move to Done
-                        </button>
-                      )}
+              {({ id, task }) => {
+                const primaryAction = createMemo(() =>
+                  resolvePrimaryTaskAction(task, ctx()?.columns ?? [])
+                );
+                return (
+                  <div
+                    class="hud-atom-card"
+                    classList={{ 'is-selected': isSelectedMatch(id, task.short_id) }}
+                    data-testid={`hud-atom-${task.short_id || id}`}
+                    onClick={() => ideStore.setSelectedAtomId(task.short_id || id)}
+                  >
+                    <div class="hud-atom-top">
+                      <span class="hud-atom-id">
+                        #{task.short_id || id.slice(0, 6)}
+                      </span>
+                      <Show when={primaryAction()}>
+                        {(action) => (
+                          <button
+                            type="button"
+                            class={
+                              action().kind === 'review'
+                                ? 'hud-mini-btn hud-mini-btn--review'
+                                : 'hud-mini-btn'
+                            }
+                            data-testid={
+                              action().kind === 'review'
+                                ? `move-to-review-${task.short_id || id}`
+                                : `move-to-done-${task.short_id || id}`
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void ideStore.moveTaskToColumn(id, action().targetColumn.id);
+                            }}
+                          >
+                            {action().label}
+                          </button>
+                        )}
+                      </Show>
+                    </div>
+                    <div class="hud-atom-title">{task.title}</div>
+                    <div class="hud-atom-meta">
+                      {task.column_name} • {task.priority}
+                    </div>
+                    <Show when={(ctx()?.columns ?? []).length > 0}>
+                      <select
+                        class="hud-col-select"
+                        aria-label="Move task to column"
+                        data-testid={`task-col-select-${task.short_id || id}`}
+                        value={task.column_id}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => {
+                          e.stopPropagation();
+                          void ideStore.moveTaskToColumn(id, e.currentTarget.value);
+                        }}
+                      >
+                        <For each={ctx()?.columns ?? []}>
+                          {(col) => (
+                            <option value={col.id} selected={col.id === task.column_id}>
+                              {col.name}
+                            </option>
+                          )}
+                        </For>
+                      </select>
                     </Show>
                   </div>
-                  <div class="hud-atom-title">{task.title}</div>
-                  <div class="hud-atom-meta">
-                    {task.column_name} • {task.priority}
-                  </div>
-                </div>
-              )}
+                );
+              }}
             </For>
           </div>
         </Show>
