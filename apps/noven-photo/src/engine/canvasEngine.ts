@@ -1074,3 +1074,313 @@ export function rasterizeTextToBuffer(
 
   return new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data);
 }
+
+export interface ColorAdjustments {
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  hueShift: number;
+}
+
+function clampRange(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return 0;
+  if (value < min) return min;
+  if (value > max) return max;
+  return value;
+}
+
+export function applyColorAdjustments(
+  src: Uint8ClampedArray,
+  adj: ColorAdjustments,
+): Uint8ClampedArray {
+  const brightness = clampRange(adj.brightness, -100, 100);
+  const contrast = clampRange(adj.contrast, -100, 100);
+  const saturation = clampRange(adj.saturation, -100, 100);
+  const hueShift = clampRange(adj.hueShift, -180, 180);
+
+  if (brightness === 0 && contrast === 0 && saturation === 0 && hueShift === 0) {
+    return new Uint8ClampedArray(src);
+  }
+
+  const out = new Uint8ClampedArray(src.length);
+  const brightnessOffset = (brightness / 100) * 255;
+  const c = (contrast / 100) * 255;
+  const contrastFactor = contrast === 0 ? 1 : (259 * (c + 255)) / (255 * (259 - c));
+  const satScale = 1 + saturation / 100;
+  const needsHsv = saturation !== 0 || hueShift !== 0;
+
+  for (let i = 0; i + 3 < src.length; i += 4) {
+    let r = src[i];
+    let g = src[i + 1];
+    let b = src[i + 2];
+
+    if (brightness !== 0) {
+      r += brightnessOffset;
+      g += brightnessOffset;
+      b += brightnessOffset;
+    }
+
+    if (contrast !== 0) {
+      r = contrastFactor * (r - 128) + 128;
+      g = contrastFactor * (g - 128) + 128;
+      b = contrastFactor * (b - 128) + 128;
+    }
+
+    r = clampByte(r);
+    g = clampByte(g);
+    b = clampByte(b);
+
+    if (needsHsv) {
+      const [h, s, v] = rgbToHsv(r, g, b);
+      const nextH = (h + hueShift + 360) % 360;
+      const nextS = Math.max(0, Math.min(1, s * satScale));
+      const [nr, ng, nb] = hsvToRgb(nextH, nextS, v);
+      r = nr;
+      g = ng;
+      b = nb;
+    }
+
+    out[i] = r;
+    out[i + 1] = g;
+    out[i + 2] = b;
+    out[i + 3] = src[i + 3];
+  }
+
+  return out;
+}
+
+export function applyInvert(src: Uint8ClampedArray): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(src.length);
+  for (let i = 0; i + 3 < src.length; i += 4) {
+    out[i] = 255 - src[i];
+    out[i + 1] = 255 - src[i + 1];
+    out[i + 2] = 255 - src[i + 2];
+    out[i + 3] = src[i + 3];
+  }
+  return out;
+}
+
+export function applyGrayscale(src: Uint8ClampedArray): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(src.length);
+  for (let i = 0; i + 3 < src.length; i += 4) {
+    const lum = clampByte(0.2126 * src[i] + 0.7152 * src[i + 1] + 0.0722 * src[i + 2]);
+    out[i] = lum;
+    out[i + 1] = lum;
+    out[i + 2] = lum;
+    out[i + 3] = src[i + 3];
+  }
+  return out;
+}
+
+export function applyBoxBlur(
+  src: Uint8ClampedArray,
+  width: number,
+  height: number,
+  radius: number,
+): Uint8ClampedArray {
+  const r = Number.isFinite(radius) ? Math.max(0, Math.min(20, Math.round(radius))) : 0;
+  const w = Number.isFinite(width) ? Math.floor(width) : 0;
+  const h = Number.isFinite(height) ? Math.floor(height) : 0;
+
+  if (r === 0 || w <= 0 || h <= 0 || src.length < w * h * 4) {
+    return new Uint8ClampedArray(src);
+  }
+
+  const win = 2 * r + 1;
+  const invWin = 1 / win;
+  const temp = new Float64Array(w * h * 4);
+  const out = new Uint8ClampedArray(w * h * 4);
+
+  // Horizontal pass in premultiplied RGB*A space (O(w * h) sliding window)
+  for (let y = 0; y < h; y++) {
+    const rowOffset = y * w * 4;
+    let sumR = 0;
+    let sumG = 0;
+    let sumB = 0;
+    let sumA = 0;
+
+    for (let k = -r; k <= r; k++) {
+      const sx = k < 0 ? 0 : k >= w ? w - 1 : k;
+      const idx = rowOffset + sx * 4;
+      const a = src[idx + 3];
+      sumR += src[idx] * a;
+      sumG += src[idx + 1] * a;
+      sumB += src[idx + 2] * a;
+      sumA += a;
+    }
+
+    for (let x = 0; x < w; x++) {
+      const dstIdx = rowOffset + x * 4;
+      temp[dstIdx] = sumR * invWin;
+      temp[dstIdx + 1] = sumG * invWin;
+      temp[dstIdx + 2] = sumB * invWin;
+      temp[dstIdx + 3] = sumA * invWin;
+
+      const leftX = x - r < 0 ? 0 : x - r;
+      const rightX = x + r + 1 >= w ? w - 1 : x + r + 1;
+      const lIdx = rowOffset + leftX * 4;
+      const rIdx = rowOffset + rightX * 4;
+      const la = src[lIdx + 3];
+      const ra = src[rIdx + 3];
+
+      sumR += src[rIdx] * ra - src[lIdx] * la;
+      sumG += src[rIdx + 1] * ra - src[lIdx + 1] * la;
+      sumB += src[rIdx + 2] * ra - src[lIdx + 2] * la;
+      sumA += ra - la;
+    }
+  }
+
+  // Vertical pass in premultiplied space, then unpremultiply RGB by alpha weight
+  const rowStride = w * 4;
+  for (let x = 0; x < w; x++) {
+    const colOffset = x * 4;
+    let sumR = 0;
+    let sumG = 0;
+    let sumB = 0;
+    let sumA = 0;
+
+    for (let k = -r; k <= r; k++) {
+      const sy = k < 0 ? 0 : k >= h ? h - 1 : k;
+      const idx = sy * rowStride + colOffset;
+      sumR += temp[idx];
+      sumG += temp[idx + 1];
+      sumB += temp[idx + 2];
+      sumA += temp[idx + 3];
+    }
+
+    for (let y = 0; y < h; y++) {
+      const dstIdx = y * rowStride + colOffset;
+      const avgA = sumA * invWin;
+      if (avgA <= 1e-6 || sumA <= 1e-6) {
+        out[dstIdx] = 0;
+        out[dstIdx + 1] = 0;
+        out[dstIdx + 2] = 0;
+        out[dstIdx + 3] = 0;
+      } else {
+        out[dstIdx] = clampByte(sumR / sumA);
+        out[dstIdx + 1] = clampByte(sumG / sumA);
+        out[dstIdx + 2] = clampByte(sumB / sumA);
+        out[dstIdx + 3] = clampByte(avgA);
+      }
+
+      const topY = y - r < 0 ? 0 : y - r;
+      const botY = y + r + 1 >= h ? h - 1 : y + r + 1;
+      const tIdx = topY * rowStride + colOffset;
+      const bIdx = botY * rowStride + colOffset;
+
+      sumR += temp[bIdx] - temp[tIdx];
+      sumG += temp[bIdx + 1] - temp[tIdx + 1];
+      sumB += temp[bIdx + 2] - temp[tIdx + 2];
+      sumA += temp[bIdx + 3] - temp[tIdx + 3];
+    }
+  }
+
+  return out;
+}
+
+export function resizeBuffer(
+  src: Uint8ClampedArray,
+  srcW: number,
+  srcH: number,
+  dstW: number,
+  dstH: number,
+  mode: 'nearest' | 'bilinear' = 'bilinear',
+): Uint8ClampedArray {
+  const outW = Number.isFinite(dstW) ? Math.max(1, Math.round(dstW)) : 1;
+  const outH = Number.isFinite(dstH) ? Math.max(1, Math.round(dstH)) : 1;
+  const inW = Number.isFinite(srcW) ? Math.floor(srcW) : 0;
+  const inH = Number.isFinite(srcH) ? Math.floor(srcH) : 0;
+
+  if (inW <= 0 || inH <= 0 || src.length < inW * inH * 4) {
+    return new Uint8ClampedArray(outW * outH * 4);
+  }
+
+  if (inW === outW && inH === outH) {
+    return new Uint8ClampedArray(src.subarray(0, outW * outH * 4));
+  }
+
+  const out = new Uint8ClampedArray(outW * outH * 4);
+
+  if (mode === 'nearest') {
+    for (let y = 0; y < outH; y++) {
+      const sy = Math.min(inH - 1, Math.floor(((y + 0.5) * inH) / outH));
+      const srcRow = sy * inW * 4;
+      const dstRow = y * outW * 4;
+      for (let x = 0; x < outW; x++) {
+        const sx = Math.min(inW - 1, Math.floor(((x + 0.5) * inW) / outW));
+        const sIdx = srcRow + sx * 4;
+        const dIdx = dstRow + x * 4;
+        out[dIdx] = src[sIdx];
+        out[dIdx + 1] = src[sIdx + 1];
+        out[dIdx + 2] = src[sIdx + 2];
+        out[dIdx + 3] = src[sIdx + 3];
+      }
+    }
+    return out;
+  }
+
+  // Bilinear alpha-aware resampling
+  for (let y = 0; y < outH; y++) {
+    const rawY = ((y + 0.5) * inH) / outH - 0.5;
+    const cy = rawY < 0 ? 0 : rawY > inH - 1 ? inH - 1 : rawY;
+    const y0 = Math.floor(cy);
+    const y1 = y0 + 1 < inH ? y0 + 1 : y0;
+    const fy = cy - y0;
+    const row0 = y0 * inW * 4;
+    const row1 = y1 * inW * 4;
+    const dstRow = y * outW * 4;
+
+    for (let x = 0; x < outW; x++) {
+      const rawX = ((x + 0.5) * inW) / outW - 0.5;
+      const cx = rawX < 0 ? 0 : rawX > inW - 1 ? inW - 1 : rawX;
+      const x0 = Math.floor(cx);
+      const x1 = x0 + 1 < inW ? x0 + 1 : x0;
+      const fx = cx - x0;
+
+      const w00 = (1 - fx) * (1 - fy);
+      const w10 = fx * (1 - fy);
+      const w01 = (1 - fx) * fy;
+      const w11 = fx * fy;
+
+      const i00 = row0 + x0 * 4;
+      const i10 = row0 + x1 * 4;
+      const i01 = row1 + x0 * 4;
+      const i11 = row1 + x1 * 4;
+
+      const wa00 = w00 * src[i00 + 3];
+      const wa10 = w10 * src[i10 + 3];
+      const wa01 = w01 * src[i01 + 3];
+      const wa11 = w11 * src[i11 + 3];
+      const outA = wa00 + wa10 + wa01 + wa11;
+
+      const dIdx = dstRow + x * 4;
+      if (outA <= 1e-6) {
+        out[dIdx] = 0;
+        out[dIdx + 1] = 0;
+        out[dIdx + 2] = 0;
+        out[dIdx + 3] = 0;
+      } else {
+        out[dIdx] = clampByte(
+          (src[i00] * wa00 + src[i10] * wa10 + src[i01] * wa01 + src[i11] * wa11) / outA,
+        );
+        out[dIdx + 1] = clampByte(
+          (src[i00 + 1] * wa00 +
+            src[i10 + 1] * wa10 +
+            src[i01 + 1] * wa01 +
+            src[i11 + 1] * wa11) /
+            outA,
+        );
+        out[dIdx + 2] = clampByte(
+          (src[i00 + 2] * wa00 +
+            src[i10 + 2] * wa10 +
+            src[i01 + 2] * wa01 +
+            src[i11 + 2] * wa11) /
+            outA,
+        );
+        out[dIdx + 3] = clampByte(outA);
+      }
+    }
+  }
+
+  return out;
+}
