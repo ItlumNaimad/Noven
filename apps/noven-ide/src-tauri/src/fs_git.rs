@@ -7,11 +7,37 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use uuid::Uuid;
 
-const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", "dist", ".vite", ".next"];
+const SKIP_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    ".vite",
+    ".next",
+    ".godot",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "build",
+    "out",
+    "bin",
+    "obj",
+    ".cache",
+    ".vs",
+    "Library",
+    "Temp",
+    ".cargo",
+    ".gradle",
+    ".idea",
+    ".pytest_cache",
+];
 const MAX_SCAN_FILE_BYTES: u64 = 1_048_576; // 1 MiB
 const MAX_PREVIEW_FILE_BYTES: u64 = 4 * 1024 * 1024; // 4 MiB
 const BINARY_SNIFF_BYTES: usize = 8192;
-const DEFAULT_MAX_TREE_DEPTH: usize = 16;
+pub const MAX_TREE_NODES: usize = 5000;
+pub const MAX_TODO_FILES: usize = 1500;
+pub const MAX_TODO_DEPTH: usize = 8;
+pub const DEFAULT_INITIAL_TREE_DEPTH: usize = 2;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceTreeNode {
@@ -22,6 +48,8 @@ pub struct WorkspaceTreeNode {
     pub extension: Option<String>,
     pub git_status: Option<String>,
     pub locked_by: Option<String>,
+    #[serde(default)]
+    pub has_children: bool,
     pub children: Vec<WorkspaceTreeNode>,
 }
 
@@ -139,31 +167,69 @@ fn should_skip_dir_name(name: &str) -> bool {
     SKIP_DIRS.iter().any(|skip| name.eq_ignore_ascii_case(skip))
 }
 
+fn dir_has_visible_children(dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let file_type = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(_) => continue,
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if file_type.is_dir() && should_skip_dir_name(&name) {
+            continue;
+        }
+        return true;
+    }
+    false
+}
+
+fn sort_tree_nodes(nodes: &mut [WorkspaceTreeNode]) {
+    nodes.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_tree_recursive(
     root: &Path,
     dir: &Path,
     depth: usize,
     max_depth: usize,
+    max_nodes: usize,
+    node_count: &mut usize,
     file_statuses: &HashMap<String, String>,
     active_locks: &[LockEntry],
     visited_dirs: &mut HashSet<PathBuf>,
-) -> Result<Vec<WorkspaceTreeNode>, String> {
-    if depth >= max_depth {
-        return Ok(Vec::new());
+) -> Vec<WorkspaceTreeNode> {
+    if depth >= max_depth || *node_count >= max_nodes {
+        return Vec::new();
     }
 
     if let Ok(canon) = fs::canonicalize(dir) {
         if !visited_dirs.insert(canon) {
-            return Ok(Vec::new());
+            return Vec::new();
         }
     }
 
-    let entries = fs::read_dir(dir)
-        .map_err(|e| format!("Failed to read directory '{}': {e}", dir.display()))?;
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
 
     let mut nodes = Vec::new();
 
     for entry in entries.flatten() {
+        if *node_count >= max_nodes {
+            break;
+        }
+
         let entry_path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
 
@@ -182,7 +248,8 @@ fn build_tree_recursive(
             continue;
         }
 
-        let full_str = entry_path.to_string_lossy().replace('\\', "/");
+        let full_str = strip_verbatim_prefix(&entry_path.to_string_lossy().replace('\\', "/"))
+            .to_string();
         let rel_path = normalize_rel_path(root, &entry_path);
 
         let locked_by = active_locks
@@ -205,18 +272,34 @@ fn build_tree_recursive(
                 .map(|s| s.to_ascii_lowercase())
         };
 
-        let children = if is_dir && depth + 1 < max_depth {
+        *node_count += 1;
+
+        let children = if is_dir && depth + 1 < max_depth && *node_count < max_nodes {
             build_tree_recursive(
                 root,
                 &entry_path,
                 depth + 1,
                 max_depth,
+                max_nodes,
+                node_count,
                 file_statuses,
                 active_locks,
                 visited_dirs,
-            )?
+            )
         } else {
             Vec::new()
+        };
+
+        let has_children = if is_dir {
+            if !children.is_empty() {
+                true
+            } else if depth + 1 >= max_depth || *node_count >= max_nodes {
+                dir_has_visible_children(&entry_path)
+            } else {
+                false
+            }
+        } else {
+            false
         };
 
         nodes.push(WorkspaceTreeNode {
@@ -227,18 +310,14 @@ fn build_tree_recursive(
             extension,
             git_status,
             locked_by,
+            has_children,
             children,
         });
     }
 
-    nodes.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
-            .then_with(|| a.name.cmp(&b.name))
-    });
+    sort_tree_nodes(&mut nodes);
 
-    Ok(nodes)
+    nodes
 }
 
 pub fn list_workspace_tree_impl(
@@ -253,7 +332,7 @@ pub fn list_workspace_tree_impl(
         return Err(format!("Workspace path is not a directory: '{root_path}'"));
     }
 
-    let depth_limit = max_depth.unwrap_or(DEFAULT_MAX_TREE_DEPTH);
+    let depth_limit = max_depth.unwrap_or(DEFAULT_INITIAL_TREE_DEPTH);
     if depth_limit == 0 {
         return Ok(Vec::new());
     }
@@ -267,16 +346,123 @@ pub fn list_workspace_tree_impl(
     });
     let active_locks = locks::list_active_locks();
     let mut visited_dirs = HashSet::new();
+    let mut node_count = 0usize;
 
-    build_tree_recursive(
+    Ok(build_tree_recursive(
         root,
         root,
         0,
         depth_limit,
+        MAX_TREE_NODES,
+        &mut node_count,
         &git_status.file_statuses,
         &active_locks,
         &mut visited_dirs,
-    )
+    ))
+}
+
+pub fn list_directory_children_impl(
+    root_path: &str,
+    dir_path: &str,
+) -> Result<Vec<WorkspaceTreeNode>, String> {
+    let canon_root = fs::canonicalize(root_path)
+        .map_err(|e| format!("Failed to resolve workspace root '{root_path}': {e}"))?;
+    if !canon_root.is_dir() {
+        return Err(format!("Workspace path is not a directory: '{root_path}'"));
+    }
+
+    let canon_dir = fs::canonicalize(dir_path)
+        .map_err(|e| format!("Failed to resolve directory '{dir_path}': {e}"))?;
+    if !canon_dir.is_dir() {
+        return Err(format!("Target path is not a directory: '{dir_path}'"));
+    }
+
+    if !(canon_dir == canon_root || canon_dir.starts_with(&canon_root)) {
+        return Err(format!(
+            "Path traversal rejected: '{dir_path}' is outside workspace root '{root_path}'"
+        ));
+    }
+
+    let git_status = get_workspace_git_status_impl(root_path).unwrap_or(WorkspaceGitStatus {
+        is_repo: false,
+        branch: None,
+        modified_files: Vec::new(),
+        untracked_files: Vec::new(),
+        file_statuses: HashMap::new(),
+    });
+    let active_locks = locks::list_active_locks();
+
+    let Ok(entries) = fs::read_dir(&canon_dir) else {
+        return Ok(Vec::new());
+    };
+
+    let canon_root_norm = normalize_slashes(&strip_verbatim_prefix(&canon_root.to_string_lossy()));
+    let mut nodes = Vec::new();
+
+    for entry in entries.flatten() {
+        if nodes.len() >= MAX_TREE_NODES {
+            break;
+        }
+
+        let entry_path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+
+        let file_type = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(_) => continue,
+        };
+
+        if file_type.is_symlink() {
+            continue;
+        }
+
+        let is_dir = file_type.is_dir();
+        if is_dir && should_skip_dir_name(&name) {
+            continue;
+        }
+
+        let full_str = strip_verbatim_prefix(&entry_path.to_string_lossy().replace('\\', "/"))
+            .to_string();
+        let rel_path = strip_root_prefix(&canon_root_norm, &full_str)
+            .unwrap_or_else(|| normalize_rel_path(&canon_root, &entry_path));
+
+        let locked_by = active_locks
+            .iter()
+            .find(|lock| lock_matches_paths(lock, &full_str, &rel_path))
+            .map(|lock| lock.locked_by.clone());
+
+        let git_status = if is_dir {
+            None
+        } else {
+            git_status.file_statuses.get(&rel_path).cloned()
+        };
+
+        let extension = if is_dir {
+            None
+        } else {
+            entry_path
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_ascii_lowercase())
+        };
+
+        let has_children = is_dir && dir_has_visible_children(&entry_path);
+
+        nodes.push(WorkspaceTreeNode {
+            name,
+            path: full_str,
+            rel_path,
+            is_dir,
+            extension,
+            git_status,
+            locked_by,
+            has_children,
+            children: Vec::new(),
+        });
+    }
+
+    sort_tree_nodes(&mut nodes);
+    Ok(nodes)
 }
 
 pub fn read_workspace_file_impl(path: &str) -> Result<String, String> {
@@ -498,25 +684,39 @@ fn parse_todo_noven_line(line_text: &str) -> Option<(Option<String>, String)> {
     Some((task_id, title))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scan_todo_recursive(
     root: &Path,
     dir: &Path,
+    depth: usize,
+    max_depth: usize,
+    max_files: usize,
+    files_scanned: &mut usize,
     items: &mut Vec<TodoNovenItem>,
     visited_dirs: &mut HashSet<PathBuf>,
-) -> Result<(), String> {
+) {
+    if depth >= max_depth || *files_scanned >= max_files {
+        return;
+    }
+
     if let Ok(canon) = fs::canonicalize(dir) {
         if !visited_dirs.insert(canon) {
-            return Ok(());
+            return;
         }
     }
 
-    let entries = fs::read_dir(dir)
-        .map_err(|e| format!("Failed to read directory '{}': {e}", dir.display()))?;
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
 
     let mut sorted_entries: Vec<_> = entries.flatten().collect();
     sorted_entries.sort_by_key(|e| e.file_name());
 
     for entry in sorted_entries {
+        if *files_scanned >= max_files {
+            break;
+        }
+
         let path = entry.path();
         let file_type = match entry.file_type() {
             Ok(ft) => ft,
@@ -529,7 +729,16 @@ fn scan_todo_recursive(
         let name = entry.file_name().to_string_lossy().into_owned();
         if file_type.is_dir() {
             if !should_skip_dir_name(&name) {
-                scan_todo_recursive(root, &path, items, visited_dirs)?;
+                scan_todo_recursive(
+                    root,
+                    &path,
+                    depth + 1,
+                    max_depth,
+                    max_files,
+                    files_scanned,
+                    items,
+                    visited_dirs,
+                );
             }
             continue;
         }
@@ -537,6 +746,8 @@ fn scan_todo_recursive(
         if !file_type.is_file() {
             continue;
         }
+
+        *files_scanned += 1;
 
         let Ok(meta) = entry.metadata() else {
             continue;
@@ -571,8 +782,6 @@ fn scan_todo_recursive(
             }
         }
     }
-
-    Ok(())
 }
 
 pub fn scan_todo_noven_impl(root_path: &str) -> Result<Vec<TodoNovenItem>, String> {
@@ -586,7 +795,17 @@ pub fn scan_todo_noven_impl(root_path: &str) -> Result<Vec<TodoNovenItem>, Strin
 
     let mut items = Vec::new();
     let mut visited_dirs = HashSet::new();
-    scan_todo_recursive(root, root, &mut items, &mut visited_dirs)?;
+    let mut files_scanned = 0usize;
+    scan_todo_recursive(
+        root,
+        root,
+        0,
+        MAX_TODO_DEPTH,
+        MAX_TODO_FILES,
+        &mut files_scanned,
+        &mut items,
+        &mut visited_dirs,
+    );
     Ok(items)
 }
 
@@ -859,13 +1078,17 @@ pub fn create_workspace_project_impl(
 }
 
 #[tauri::command]
-pub fn create_workspace_project(
+pub async fn create_workspace_project(
     parent_dir: String,
     name: String,
     template: String,
     init_git: bool,
 ) -> Result<CreatedProjectResult, String> {
-    create_workspace_project_impl(&parent_dir, &name, &template, init_git)
+    tokio::task::spawn_blocking(move || {
+        create_workspace_project_impl(&parent_dir, &name, &template, init_git)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 pub fn resolve_git_binary() -> PathBuf {
@@ -1117,6 +1340,22 @@ pub fn pick_quick_file_impl() -> Option<String> {
     rfd::FileDialog::new()
         .pick_file()
         .map(|p| p.to_string_lossy().replace('\\', "/"))
+}
+
+pub async fn pick_workspace_folder_async() -> Option<String> {
+    rfd::AsyncFileDialog::new()
+        .set_title("Open Workspace Folder")
+        .pick_folder()
+        .await
+        .map(|h| h.path().to_string_lossy().replace('\\', "/"))
+}
+
+pub async fn pick_quick_file_async() -> Option<String> {
+    rfd::AsyncFileDialog::new()
+        .set_title("Open File")
+        .pick_file()
+        .await
+        .map(|h| h.path().to_string_lossy().replace('\\', "/"))
 }
 
 #[cfg(test)]
@@ -1451,5 +1690,180 @@ mod tests {
         assert!(out.status.success());
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(stdout.to_ascii_lowercase().contains("git version"));
+    }
+
+    #[test]
+    fn test_max_tree_nodes_cap_and_lazy_children_has_children() {
+        let work_dir = make_temp_dir("tree_cap");
+        fs::create_dir_all(work_dir.join("dir_with_child/nested")).unwrap();
+        fs::write(work_dir.join("dir_with_child/nested/deep.rs"), "fn f() {}").unwrap();
+        fs::create_dir_all(work_dir.join("empty_dir")).unwrap();
+        fs::create_dir_all(work_dir.join("only_skipped_dir/.godot")).unwrap();
+        for i in 0..5 {
+            fs::write(work_dir.join(format!("file_{i}.txt")), "x").unwrap();
+        }
+
+        // Verify build_tree_recursive respects node cap strictly.
+        let mut count = 0usize;
+        let mut visited = HashSet::new();
+        let capped = build_tree_recursive(
+            &work_dir,
+            &work_dir,
+            0,
+            DEFAULT_INITIAL_TREE_DEPTH,
+            3,
+            &mut count,
+            &HashMap::new(),
+            &[],
+            &mut visited,
+        );
+        assert_eq!(count, 3);
+        let total_nodes: usize = capped
+            .iter()
+            .map(|n| 1 + n.children.len())
+            .sum();
+        assert_eq!(total_nodes, 3);
+
+        // Verify single-level lazy load + accurate has_children flags.
+        let root_str = work_dir.to_string_lossy().into_owned();
+        let children = list_directory_children_impl(&root_str, &root_str).unwrap();
+        let names: Vec<&str> = children.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "dir_with_child",
+                "empty_dir",
+                "only_skipped_dir",
+                "file_0.txt",
+                "file_1.txt",
+                "file_2.txt",
+                "file_3.txt",
+                "file_4.txt",
+            ]
+        );
+        assert!(children[0].has_children);
+        assert!(children[0].children.is_empty());
+        assert!(!children[1].has_children);
+        assert!(!children[2].has_children);
+        assert!(!children[3].has_children);
+        assert!(!children[0].path.contains(r"\\?\"));
+        assert!(!children[0].path.contains("//?/"));
+        assert_eq!(children[0].rel_path, "dir_with_child");
+
+        // Lazy load sub-directory returns only its immediate children.
+        let sub_path = work_dir.join("dir_with_child").to_string_lossy().into_owned();
+        let sub_children = list_directory_children_impl(&root_str, &sub_path).unwrap();
+        assert_eq!(sub_children.len(), 1);
+        assert_eq!(sub_children[0].name, "nested");
+        assert_eq!(sub_children[0].rel_path, "dir_with_child/nested");
+        assert!(sub_children[0].has_children);
+        assert!(sub_children[0].children.is_empty());
+
+        let _ = fs::remove_dir_all(&work_dir);
+    }
+
+    #[test]
+    fn test_list_directory_children_rejects_path_traversal() {
+        let parent = make_temp_dir("traversal_parent");
+        let root = parent.join("workspace");
+        let sibling = parent.join("workspace_secret");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&sibling).unwrap();
+        fs::write(sibling.join("secret.txt"), "nope").unwrap();
+
+        let root_str = root.to_string_lossy().into_owned();
+        let parent_str = parent.to_string_lossy().into_owned();
+        let sibling_str = sibling.to_string_lossy().into_owned();
+        let dotdot_str = format!("{root_str}/..");
+
+        assert!(list_directory_children_impl(&root_str, &parent_str).is_err());
+        assert!(list_directory_children_impl(&root_str, &sibling_str).is_err());
+        assert!(list_directory_children_impl(&root_str, &dotdot_str).is_err());
+
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn test_expanded_skip_dirs_filtering() {
+        let work_dir = make_temp_dir("expanded_skips");
+        for skip in [
+            ".godot",
+            ".venv",
+            "venv",
+            "__pycache__",
+            "build",
+            "out",
+            "bin",
+            "obj",
+            ".cache",
+            ".vs",
+            "Library",
+            "Temp",
+            ".cargo",
+            ".gradle",
+            ".idea",
+            ".pytest_cache",
+        ] {
+            let p = work_dir.join(skip);
+            fs::create_dir_all(&p).unwrap();
+            fs::write(p.join("skip.rs"), "// TODO(@noven id=SKIP) nope\n").unwrap();
+        }
+        fs::create_dir_all(work_dir.join("src")).unwrap();
+        fs::write(work_dir.join("src/ok.rs"), "// TODO(@noven id=OK) keep\n").unwrap();
+
+        let tree = list_workspace_tree_impl(&work_dir.to_string_lossy(), None).unwrap();
+        let names: Vec<&str> = tree.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, vec!["src"]);
+
+        let todos = scan_todo_noven_impl(&work_dir.to_string_lossy()).unwrap();
+        assert_eq!(todos.len(), 1);
+        assert_eq!(todos[0].task_id.as_deref(), Some("OK"));
+
+        let _ = fs::remove_dir_all(&work_dir);
+    }
+
+    #[test]
+    fn test_scan_todo_noven_depth_and_file_limits() {
+        let work_dir = make_temp_dir("todo_limits");
+        fs::create_dir_all(work_dir.join("a/b/c")).unwrap();
+        fs::write(work_dir.join("a/top.rs"), "// TODO(@noven id=D1) depth1\n").unwrap();
+        fs::write(work_dir.join("a/b/mid.rs"), "// TODO(@noven id=D2) depth2\n").unwrap();
+        fs::write(work_dir.join("a/b/c/deep.rs"), "// TODO(@noven id=D3) depth3\n").unwrap();
+
+        // Depth cap of 2 scans root (0) and `a` (1), skips `a/b` (2) and deeper.
+        let mut items = Vec::new();
+        let mut visited = HashSet::new();
+        let mut scanned = 0usize;
+        scan_todo_recursive(&work_dir, &work_dir, 0, 2, 100, &mut scanned, &mut items, &mut visited);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].task_id.as_deref(), Some("D1"));
+
+        // File cap of 2 stops cleanly without scanning everything.
+        let mut items_capped = Vec::new();
+        let mut visited_capped = HashSet::new();
+        let mut scanned_capped = 0usize;
+        fs::write(work_dir.join("01.rs"), "// TODO(@noven id=F1) one\n").unwrap();
+        fs::write(work_dir.join("02.rs"), "// TODO(@noven id=F2) two\n").unwrap();
+        fs::write(work_dir.join("03.rs"), "// TODO(@noven id=F3) three\n").unwrap();
+        scan_todo_recursive(
+            &work_dir,
+            &work_dir,
+            0,
+            MAX_TODO_DEPTH,
+            2,
+            &mut scanned_capped,
+            &mut items_capped,
+            &mut visited_capped,
+        );
+        assert_eq!(scanned_capped, 2);
+        assert_eq!(items_capped.len(), 2);
+
+        // Verify exported constants.
+        assert_eq!(MAX_TREE_NODES, 5000);
+        assert_eq!(MAX_TODO_FILES, 1500);
+        assert_eq!(MAX_TODO_DEPTH, 8);
+        assert_eq!(DEFAULT_INITIAL_TREE_DEPTH, 2);
+
+        let _ = fs::remove_dir_all(&work_dir);
     }
 }

@@ -434,7 +434,18 @@ export const ideApi = {
   async listWorkspaceTree(rootPath: string, maxDepth?: number): Promise<WorkspaceTreeNode[]> {
     return invokeTauri<WorkspaceTreeNode[]>(
       'list_workspace_tree',
-      { rootPath, maxDepth: maxDepth ?? 5 },
+      { rootPath, maxDepth: maxDepth ?? 2 },
+      () => []
+    );
+  },
+
+  async listDirectoryChildren(
+    rootPath: string,
+    dirPath: string
+  ): Promise<WorkspaceTreeNode[]> {
+    return invokeTauri<WorkspaceTreeNode[]>(
+      'list_directory_children',
+      { rootPath, dirPath },
       () => []
     );
   },

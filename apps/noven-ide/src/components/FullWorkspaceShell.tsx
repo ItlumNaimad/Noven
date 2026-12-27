@@ -27,6 +27,7 @@ import GitBranch from 'lucide-solid/icons/git-branch';
 import GitCompare from 'lucide-solid/icons/git-compare';
 import ImageIcon from 'lucide-solid/icons/image';
 import KanbanIcon from 'lucide-solid/icons/kanban';
+import LoaderCircle from 'lucide-solid/icons/loader-circle';
 import Lock from 'lucide-solid/icons/lock';
 import Package from 'lucide-solid/icons/package';
 import PanelRight from 'lucide-solid/icons/panel-right';
@@ -106,13 +107,17 @@ interface TreeBranchProps {
   node: WorkspaceTreeNode;
   depth: number;
   expandedMap: () => Record<string, boolean>;
-  onToggleDir: (path: string) => void;
+  expandingMap: () => Record<string, boolean>;
+  onToggleDir: (node: WorkspaceTreeNode, isCurrentlyExpanded: boolean) => void;
   onOpenFile: (node: WorkspaceTreeNode) => void;
   findLock: (path: string) => LockEntry | null;
 }
 
 const TreeBranch: Component<TreeBranchProps> = (props) => {
   const isExpanded = () => props.expandedMap()[props.node.path] ?? props.depth < 1;
+  const isExpanding = () => Boolean(props.expandingMap()[props.node.path]);
+  const hasChildren = () =>
+    Boolean(props.node.has_children || (props.node.children && props.node.children.length > 0));
   const nodeLock = () => props.findLock(props.node.path);
   const isPhoto = () => !props.node.is_dir && isEditablePhotoFile(props.node.path);
 
@@ -125,7 +130,7 @@ const TreeBranch: Component<TreeBranchProps> = (props) => {
         style={{ 'padding-left': `${8 + props.depth * 12}px` }}
         onClick={() => {
           if (props.node.is_dir) {
-            props.onToggleDir(props.node.path);
+            props.onToggleDir(props.node, isExpanded());
           } else {
             props.onOpenFile(props.node);
           }
@@ -147,8 +152,20 @@ const TreeBranch: Component<TreeBranchProps> = (props) => {
             </Show>
           }
         >
-          <Show when={isExpanded()} fallback={<ChevronRight size={12} />}>
-            <ChevronDown size={12} />
+          <Show
+            when={isExpanding()}
+            fallback={
+              <Show
+                when={hasChildren()}
+                fallback={<span class="tree-chevron-spacer" aria-hidden="true" />}
+              >
+                <Show when={isExpanded()} fallback={<ChevronRight size={12} />}>
+                  <ChevronDown size={12} />
+                </Show>
+              </Show>
+            }
+          >
+            <LoaderCircle size={12} class="tree-node-spinner" aria-label="Loading directory" />
           </Show>
           <Show when={isExpanded()} fallback={<Folder size={13} />}>
             <FolderOpen size={13} />
@@ -185,6 +202,7 @@ const TreeBranch: Component<TreeBranchProps> = (props) => {
                 node={child}
                 depth={props.depth + 1}
                 expandedMap={props.expandedMap}
+                expandingMap={props.expandingMap}
                 onToggleDir={props.onToggleDir}
                 onOpenFile={props.onOpenFile}
                 findLock={props.findLock}
@@ -201,6 +219,7 @@ export const FullWorkspaceShell: Component = () => {
   const [expandedDirs, setExpandedDirs] = createSignal<Record<string, boolean>>({});
   const [forceUnlockedIds, setForceUnlockedIds] = createSignal<Record<string, boolean>>({});
   const [saving, setSaving] = createSignal(false);
+  const [bindingFolder, setBindingFolder] = createSignal(false);
   const [marketplaceItems, setMarketplaceItems] = createSignal<MarketplaceItem[] | undefined>(
     undefined
   );
@@ -410,11 +429,33 @@ export const FullWorkspaceShell: Component = () => {
     return `<pre>${escapeHtml(tab.content)}</pre>`;
   });
 
-  const handleToggleDir = (path: string) => {
+  const handleToggleDir = (node: WorkspaceTreeNode, isCurrentlyExpanded: boolean) => {
+    const nextExpanded = !isCurrentlyExpanded;
     setExpandedDirs((prev) => ({
       ...prev,
-      [path]: !(prev[path] ?? false),
+      [node.path]: nextExpanded,
     }));
+    if (
+      nextExpanded &&
+      node.is_dir &&
+      node.children.length === 0 &&
+      node.has_children
+    ) {
+      void ideStore.loadDirectoryChildren(node.path);
+    }
+  };
+
+  const handleBindFolderToActiveProject = async () => {
+    if (bindingFolder()) return;
+    setBindingFolder(true);
+    try {
+      const picked = await ideApi.pickWorkspaceFolder();
+      if (picked) {
+        await ideStore.bindFolderToActiveProject(picked);
+      }
+    } finally {
+      setBindingFolder(false);
+    }
   };
 
   const handleOpenInNovenPhoto = async (filePath: string | null) => {
@@ -833,23 +874,66 @@ export const FullWorkspaceShell: Component = () => {
 
             <div class="explorer-tree-scroll">
               <Show when={ideStore.explorerTab() === 'files'}>
-                <Show
-                  when={ideStore.workspaceTree().length > 0}
-                  fallback={
-                    <div class="explorer-empty">
-                      <p>Open tabs are active in editor.</p>
+                <Show when={ideStore.workspaceTreeLoading()}>
+                  <div class="explorer-status-row" role="status" aria-live="polite">
+                    <LoaderCircle size={12} class="tree-node-spinner" />
+                    <span>Loading workspace tree...</span>
+                  </div>
+                </Show>
+
+                <Show when={ideStore.workspaceTreeError()}>
+                  {(errMsg) => (
+                    <div class="explorer-error-banner" role="alert">
+                      <span>{errMsg()}</span>
                       <button
                         type="button"
                         class="hud-mini-btn"
                         onClick={() => {
-                          void ideApi.pickWorkspaceFolder().then((folder) => {
-                            if (folder) void ideStore.openWorkspace(folder, null, 'full');
-                          });
+                          const ws = ideStore.workspacePath();
+                          if (ws) void ideStore.refreshWorkspaceTree(ws);
                         }}
                       >
-                        Open Workspace Folder
+                        Retry
                       </button>
                     </div>
+                  )}
+                </Show>
+
+                <Show
+                  when={ideStore.workspaceTree().length > 0}
+                  fallback={
+                    <Show when={!ideStore.workspaceTreeLoading()}>
+                      <div class="explorer-empty">
+                        <p>
+                          {!ideStore.workspacePath() && ideStore.activeProjectId()
+                            ? 'Aktywny projekt nie ma jeszcze przypisanego folderu.'
+                            : 'Open tabs are active in editor.'}
+                        </p>
+                        <Show
+                          when={!ideStore.workspacePath()}
+                          fallback={
+                            <button
+                              type="button"
+                              class="hud-mini-btn"
+                              onClick={handleOpenFolder}
+                            >
+                              Open Workspace Folder
+                            </button>
+                          }
+                        >
+                          <button
+                            type="button"
+                            class="hud-mini-btn"
+                            disabled={bindingFolder()}
+                            onClick={() => void handleBindFolderToActiveProject()}
+                          >
+                            {bindingFolder()
+                              ? 'Wybieranie folderu...'
+                              : 'Przypisz folder dla projektu'}
+                          </button>
+                        </Show>
+                      </div>
+                    </Show>
                   }
                 >
                   <For each={ideStore.workspaceTree()}>
@@ -858,6 +942,7 @@ export const FullWorkspaceShell: Component = () => {
                         node={node}
                         depth={0}
                         expandedMap={expandedDirs}
+                        expandingMap={ideStore.expandingDirs}
                         onToggleDir={handleToggleDir}
                         onOpenFile={(n) => void handleOpenTreeFile(n)}
                         findLock={findLockForPath}
