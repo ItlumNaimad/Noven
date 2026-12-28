@@ -2,7 +2,19 @@
   "mcpServers": {
     "noven": {
       "command": "node",
-      "args": ["./mcp-server/index.js"]
+      "args": [
+        "./mcp-server/index.js"
+      ]
+    },
+    "sqlite-noven": {
+      "command": "C:\\Users\\naimad\\.local\\bin\\uvx.exe",
+      "args": [
+        "--with",
+        "mcp<2",
+        "mcp-server-sqlite",
+        "--db-path",
+        "C:\\Users\\naimad\\AppData\\Roaming\\noven\\data.db"
+      ]
     }
   }
 }
