@@ -1,6 +1,6 @@
-# Noven MCP Server (`noven-mcp`) v2.1.0
+# Noven MCP Server (`noven-mcp`) v2.2.0
 
-Serwer **Model Context Protocol (MCP)** dla aplikacji desktopowej **Noven**. Pozwala agentom AI (Antigravity, Cursor, Claude Desktop, Claude Code CLI, OpenCode, Codex) bezpiecznie odczytywać i modyfikować dane projektu Noven przez wywołania **JSON-RPC over stdio** kierowane do lokalnego serwera REST API uruchomionej aplikacji Noven Desktop (właściciela bazy `data.db`).
+Serwer **Model Context Protocol (MCP)** dla pakietu desktopowego **Noven** (App, IDE, Photo). Pozwala agentom AI (Antigravity, Cursor, Claude Desktop, Claude Code CLI, OpenCode, Codex) bezpiecznie odczytywać i modyfikować dane przez wywołania **JSON-RPC over stdio** kierowane do lokalnych mostków HTTP uruchomionych aplikacji Noven Desktop (`.api_port`), Noven IDE (`.ide_api_port`) oraz Noven Photo (`.photo_api_port`). Wybrane operacje IDE i Photo posiadają bezgłowe fallbacki offline.
 
 > Pełny przewodnik instalacji dla użytkowników i agentów AI znajduje się również w pliku [`../docs/AI_AGENTS_AND_MCP.md`](../docs/AI_AGENTS_AND_MCP.md).
 
@@ -52,6 +52,12 @@ Opcjonalnie możesz nadpisać wykrywanie katalogu danych, portu/tokenu API lub k
         "NOVEN_HOME": "<KATALOG_DANYCH_NOVEN>",
         "NOVEN_API_PORT": "48901",
         "NOVEN_API_TOKEN": "<TOKEN_Z_.api_token>",
+        "NOVEN_IDE_API_PORT": "<PORT_Z_.ide_api_port>",
+        "NOVEN_IDE_API_TOKEN": "<TOKEN_Z_.ide_api_token>",
+        "NOVEN_IDE_BIN": "<SCIEZKA_DO_NOVEN_IDE>",
+        "NOVEN_PHOTO_API_PORT": "<PORT_Z_.photo_api_port>",
+        "NOVEN_PHOTO_API_TOKEN": "<TOKEN_Z_.photo_api_token>",
+        "NOVEN_PHOTO_BIN": "<SCIEZKA_DO_NOVEN_PHOTO>",
         "NOVEN_LOCKS_DIR": "<KATALOG_BLOKAD>"
       }
     }
@@ -71,7 +77,7 @@ Opcjonalnie możesz nadpisać wykrywanie katalogu danych, portu/tokenu API lub k
 
 ---
 
-## Dostępne Narzędzia MCP (57 narzędzi)
+## Dostępne Narzędzia MCP (69 narzędzi)
 
 ### System, Schemat i Blokady Współbieżne (`AGENTS.md`)
 - `noven_get_status` — status bazy SQLite, liczba projektów/zadań/notatek/wydarzeń
@@ -110,6 +116,24 @@ Opcjonalnie możesz nadpisać wykrywanie katalogu danych, portu/tokenu API lub k
 - `noven_parse_nvt` — walidacja/parsowanie składni `.nvt`
 - `noven_vault_sync`, `noven_sync_project_files`
 - `noven_git_status`, `noven_git_commit`
+
+### Noven IDE (`noven_ide_*` — 6 narzędzi)
+- `noven_ide_status` — status mostka HTTP Noven IDE (`online: false`, gdy aplikacja nie działa)
+- `noven_ide_discover_projects` — wykrywanie projektów przez IDE lub skanowanie `~/Documents`, `~/Projects`, `~/dev`, `~/code` (głębokość 2)
+- `noven_ide_open` — otwarcie pliku/katalogu (opcjonalnie z linią); offline uruchamia binarkę z `NOVEN_IDE_BIN` lub katalogów `target/`
+- `noven_ide_workspace_search` — wyszukiwanie w plikach workspace przez IDE lub fallback Node.js grep (pomija `.git`, `node_modules`, `target`, `dist` i pliki > 1 MiB)
+- `noven_ide_git_changes` — zmiany Git przez IDE lub fallback `git status --porcelain=v1 -b` z wyczyszczonymi zmiennymi `GIT_*`
+- `noven_ide_diagnostics` — błędy i ostrzeżenia LSP z aktywnego Noven IDE
+
+### Noven Photo (`noven_photo_*` — 6 narzędzi)
+- `noven_photo_status` — status Noven Photo oraz obecność modelu `models/rmbg-1.4.onnx`
+- `noven_photo_list_recent` — ostatnie pliki/projekty (online z API lub offline z `photo_recent.json`)
+- `noven_photo_open` — otwarcie pliku w Noven Photo; offline uruchamia `noven-photo --open <path>` (`NOVEN_PHOTO_BIN` lub `target/`)
+- `noven_photo_insert_layer` — wstawienie warstwy (wymaga uruchomionego Noven Photo)
+- `noven_photo_ai_providers` — status providerów AI; offline sonduje porty `8188` (ComfyUI), `7860` (A1111) i `8080`
+- `noven_photo_ai_generate` — generowanie obrazu AI (timeout `180s`, Lock Guard na `output_path`; wymaga uruchomionego Noven Photo)
+
+Mostki IDE i Photo nie fallbackują do `.api_port` / `.api_token` głównej aplikacji Noven.
 
 ---
 
