@@ -327,6 +327,12 @@ export interface ActiveThemeResponse {
 
 export type IdeCliOpenEvent = LaunchContext;
 
+export interface IdeMcpOpenEvent {
+  path: string;
+  line?: number | null;
+  project_id?: string | null;
+}
+
 export interface IdeThemeChangedEvent {
   theme: string;
   accent_color?: string | null;

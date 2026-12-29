@@ -1,4 +1,4 @@
-import { batch, createMemo, createSignal } from 'solid-js';
+import { batch, createEffect, createMemo, createRoot, createSignal } from 'solid-js';
 import { THEMES, themeManager, type NvThemeV1 } from '@noven/ui-tokens';
 import { ideApi, isTauriRuntime } from '../services/ideApi';
 import {
@@ -430,6 +430,8 @@ let pomodoroInterval: ReturnType<typeof setInterval> | null = null;
 // Bridge init / listener cleanup & async race guards
 let bridgeInitialized = false;
 let unlistenFns: Array<() => void> = [];
+let disposeActiveWorkspaceSync: (() => void) | null = null;
+let lastSyncedWorkspaceKey: string | null = null;
 let workspaceFilesReqSeq = 0;
 let treeLoadSeq = 0;
 let discoverSeq = 0;
@@ -1645,6 +1647,22 @@ async function initIdeBridge(): Promise<void> {
           );
         }
       }),
+      ideApi.onIdeMcpOpen(async (payload) => {
+        const rawPath = payload.path?.trim();
+        if (!rawPath) return;
+        const lastSegment = rawPath.replace(/\\/g, '/').split('/').pop() ?? '';
+        const looksLikeFile =
+          (payload.line !== null && payload.line !== undefined) ||
+          (lastSegment.includes('.') && !lastSegment.startsWith('.'));
+        if (looksLikeFile) {
+          await openLiteFile(rawPath, payload.project_id ?? undefined);
+          if (typeof payload.line === 'number' && payload.line > 0) {
+            void editorStore.jumpToLine(rawPath, payload.line);
+          }
+        } else {
+          await openWorkspace(rawPath, payload.project_id ?? undefined, 'full');
+        }
+      }),
       ideApi.onIdeSyncState((nextSync) => {
         setSyncState({
           ...nextSync,
@@ -1706,6 +1724,39 @@ async function initIdeBridge(): Promise<void> {
   };
 
   await registerListeners().catch(() => undefined);
+
+  if (disposeActiveWorkspaceSync) {
+    disposeActiveWorkspaceSync();
+  }
+  lastSyncedWorkspaceKey = null;
+  disposeActiveWorkspaceSync = createRoot((dispose) => {
+    createEffect(() => {
+      const ws = workspacePath();
+      const pid = activeProjectId();
+      const activeTab = editorStore.activeTab();
+      const file =
+        activeTab && activeTab.kind !== 'kanban' && activeTab.kind !== 'conflict'
+          ? activeTab.path
+          : null;
+      const key = `${ws ?? ''}\0${file ?? ''}\0${pid ?? ''}`;
+      if (key === lastSyncedWorkspaceKey) return;
+      lastSyncedWorkspaceKey = key;
+
+      const updateFn = (
+        ideApi as unknown as {
+          updateIdeActiveWorkspace?: (
+            workspacePath: string | null,
+            activeFilePath: string | null,
+            projectId: string | null
+          ) => Promise<void>;
+        }
+      ).updateIdeActiveWorkspace;
+      if (typeof updateFn === 'function') {
+        void updateFn.call(ideApi, ws, file, pid).catch(() => undefined);
+      }
+    });
+    return dispose;
+  });
 
   const [statusRes, locksRes, themesRes, launchRes] = await Promise.allSettled([
     ideApi.getIdeStatus(),
@@ -1833,6 +1884,11 @@ function disposeIdeBridge(): void {
     }
   }
   unlistenFns = [];
+  if (disposeActiveWorkspaceSync) {
+    disposeActiveWorkspaceSync();
+    disposeActiveWorkspaceSync = null;
+  }
+  lastSyncedWorkspaceKey = null;
   bridgeInitialized = false;
   treeLoadSeq += 1;
   discoverSeq += 1;
