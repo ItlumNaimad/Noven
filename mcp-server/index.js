@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 /**
- * Noven MCP (Model Context Protocol) Server v2.1
- * Pełna integracja środowiska Noven z agentami AI: Antigravity, Claude Desktop, Cursor, Freebuff, Kimi.
+ * Noven MCP (Model Context Protocol) Server v2.2
+ * Pełna integracja środowiska Noven (App, IDE, Photo) z agentami AI: Antigravity, Claude Desktop, Cursor, Freebuff, Kimi.
  * Umożliwia pełne sterowanie projektami, zadaniami (Kanban & planowanie), sprintami,
  * wydarzeniami kalendarza (przedziały godzinowe, wydarzenia wielodniowe, harmonogram tygodnia, Kokpit),
  * dokumentami .nvt (@event{}, calendar{}, @task{}), grafem wiedzy, analityką Pryzmat, blokadami oraz Git/Vault.
@@ -12,6 +12,7 @@ import readline from 'node:readline';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { TOOLS, RESOURCES } from './schema.js';
 
@@ -149,6 +150,438 @@ export function assertResourceUnlocked(resources, actor = 'mcp') {
   }
 
   return null;
+}
+
+function getServiceApiConfig(envPortKey, envTokenKey, portFile, tokenFile) {
+  const dataDir = getNovenDataDir();
+  let port = process.env[envPortKey]?.trim() || '';
+  let token = process.env[envTokenKey]?.trim() || '';
+
+  if (!port && portFile) {
+    const portPath = path.join(dataDir, portFile);
+    if (fs.existsSync(portPath)) {
+      try {
+        port = fs.readFileSync(portPath, 'utf8').trim();
+      } catch {
+        port = '';
+      }
+    }
+  }
+
+  if (!token && tokenFile) {
+    const tokenPath = path.join(dataDir, tokenFile);
+    if (fs.existsSync(tokenPath)) {
+      try {
+        token = fs.readFileSync(tokenPath, 'utf8').trim();
+      } catch {
+        token = '';
+      }
+    }
+  }
+
+  const portNum = Number(port);
+  const validPort = port && Number.isInteger(portNum) && portNum > 0 && portNum <= 65535 ? String(portNum) : null;
+
+  return {
+    port: validPort,
+    token,
+    configured: Boolean(validPort),
+  };
+}
+
+function getIdeApiConfig() {
+  return getServiceApiConfig(
+    'NOVEN_IDE_API_PORT',
+    'NOVEN_IDE_API_TOKEN',
+    '.ide_api_port',
+    '.ide_api_token'
+  );
+}
+
+function getPhotoApiConfig() {
+  return getServiceApiConfig(
+    'NOVEN_PHOTO_API_PORT',
+    'NOVEN_PHOTO_API_TOKEN',
+    '.photo_api_port',
+    '.photo_api_token'
+  );
+}
+
+async function callServiceApi(config, endpoint, options = {}, timeoutMs = 8000) {
+  if (!config || !config.configured || !config.port) {
+    return {
+      offline: true,
+      reason: 'not_configured',
+      message: 'Brak aktywnego pliku portu lub zmiennej środowiskowej dla usługi.',
+    };
+  }
+
+  const url = `http://127.0.0.1:${config.port}${endpoint}`;
+  const headers = {
+    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(options.headers || {}),
+  };
+
+  if (config.token) {
+    headers['Authorization'] = `Bearer ${config.token}`;
+  }
+
+  try {
+    const fetchOpts = {
+      ...options,
+      headers,
+      signal: options.signal || AbortSignal.timeout(timeoutMs),
+    };
+    const response = await fetch(url, fetchOpts);
+
+    if (!response.ok) {
+      const errText = await response.text();
+      return {
+        error: true,
+        status: response.status,
+        message: `Błąd usługi HTTP (${response.status}): ${errText}`,
+      };
+    }
+
+    const rawText = await response.text();
+    if (!rawText) return {};
+    try {
+      return JSON.parse(rawText);
+    } catch {
+      return { raw: rawText };
+    }
+  } catch (err) {
+    return {
+      offline: true,
+      reason: err?.name || 'unreachable',
+      message: `Nie można połączyć się z usługą na porcie ${config.port}: ${err.message}`,
+    };
+  }
+}
+
+const SKIP_SCAN_DIRS = new Set(['.git', 'node_modules', 'target', 'dist']);
+const PROJECT_MARKERS = ['.git', 'Cargo.toml', 'package.json', 'project.godot'];
+const MAX_SEARCH_FILE_BYTES = 1024 * 1024;
+const SANITIZED_GIT_ENV_KEYS = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_PREFIX',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+];
+
+function getSanitizedGitEnv() {
+  const env = { ...process.env };
+  for (const key of SANITIZED_GIT_ENV_KEYS) {
+    delete env[key];
+  }
+  return env;
+}
+
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function parseGitPorcelainStatus(output) {
+  const lines = String(output || '').split(/\r?\n/).filter(Boolean);
+  let branch = null;
+  let ahead = 0;
+  let behind = 0;
+  const files = [];
+
+  for (const line of lines) {
+    if (line.startsWith('## ')) {
+      const header = line.slice(3).trim();
+      const [branchPart, rest] = header.split(' ', 2);
+      const [localBranch] = branchPart.split('...');
+      branch = localBranch || null;
+      if (rest) {
+        const aheadMatch = rest.match(/ahead (\d+)/);
+        const behindMatch = rest.match(/behind (\d+)/);
+        if (aheadMatch) ahead = Number(aheadMatch[1]);
+        if (behindMatch) behind = Number(behindMatch[1]);
+      }
+      continue;
+    }
+    if (line.length >= 3) {
+      files.push({
+        status: line.slice(0, 2).trim() || line.slice(0, 2),
+        path: line.slice(3),
+      });
+    }
+  }
+
+  return {
+    branch,
+    ahead,
+    behind,
+    clean: files.length === 0,
+    files,
+  };
+}
+
+function scanProjectsHeadless(customRoots, maxDepthInput) {
+  const maxDepth = Math.max(0, Math.min(4, Number.isFinite(Number(maxDepthInput)) ? Number(maxDepthInput) : 2));
+  const home = os.homedir();
+  const roots = Array.isArray(customRoots) && customRoots.length > 0
+    ? customRoots
+    : [
+        path.join(home, 'Documents'),
+        path.join(home, 'Projects'),
+        path.join(home, 'dev'),
+        path.join(home, 'code'),
+      ];
+
+  const found = new Map();
+
+  function walk(dir, depth) {
+    if (depth > maxDepth) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    const entryNames = new Set(entries.map((e) => e.name));
+    const matchedMarkers = PROJECT_MARKERS.filter((m) => entryNames.has(m));
+    if (matchedMarkers.length > 0) {
+      const resolved = path.resolve(dir);
+      if (!found.has(resolved)) {
+        found.set(resolved, {
+          name: path.basename(resolved),
+          path: resolved,
+          markers: matchedMarkers,
+        });
+      }
+    }
+
+    if (depth === maxDepth) return;
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      if (SKIP_SCAN_DIRS.has(entry.name) || entry.name.startsWith('.')) continue;
+      walk(path.join(dir, entry.name), depth + 1);
+    }
+  }
+
+  for (const root of roots) {
+    if (typeof root === 'string' && root.trim() && fs.existsSync(root)) {
+      walk(path.resolve(root), 0);
+    }
+  }
+
+  return {
+    online: false,
+    app: 'noven-ide',
+    source: 'headless_scan',
+    projects: Array.from(found.values()),
+  };
+}
+
+function searchWorkspaceHeadless(args) {
+  const root = String(args.root || '').trim();
+  const query = String(args.query || '');
+  if (!root || !query) {
+    return { error: true, message: 'Parametry root oraz query są wymagane.' };
+  }
+  const resolvedRoot = path.resolve(root);
+  if (!fs.existsSync(resolvedRoot)) {
+    return { error: true, message: `Katalog nie istnieje: ${resolvedRoot}` };
+  }
+
+  const caseSensitive = args.case_sensitive === true;
+  const wholeWord = args.whole_word === true;
+  const maxResults = Math.max(1, Math.min(500, Number(args.max_results) || 100));
+  const extFilterRaw = String(args.extension_filter || '').trim();
+  const allowedExts = extFilterRaw
+    ? new Set(
+        extFilterRaw
+          .split(',')
+          .map((e) => e.trim().toLowerCase())
+          .filter(Boolean)
+          .map((e) => (e.startsWith('.') ? e : `.${e}`))
+      )
+    : null;
+
+  const pattern = wholeWord ? `\\b${escapeRegExp(query)}\\b` : escapeRegExp(query);
+  const matcher = new RegExp(pattern, caseSensitive ? '' : 'i');
+
+  const matches = [];
+  let truncated = false;
+
+  function walk(dir) {
+    if (truncated) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      if (truncated) return;
+      if (entry.isDirectory()) {
+        if (SKIP_SCAN_DIRS.has(entry.name)) continue;
+        walk(path.join(dir, entry.name));
+        continue;
+      }
+      if (!entry.isFile()) continue;
+
+      const filePath = path.join(dir, entry.name);
+      if (allowedExts && !allowedExts.has(path.extname(entry.name).toLowerCase())) {
+        continue;
+      }
+
+      let stat;
+      try {
+        stat = fs.statSync(filePath);
+      } catch {
+        continue;
+      }
+      if (!stat.isFile() || stat.size > MAX_SEARCH_FILE_BYTES) continue;
+
+      let buf;
+      try {
+        buf = fs.readFileSync(filePath);
+      } catch {
+        continue;
+      }
+      if (buf.includes(0)) continue;
+
+      const lines = buf.toString('utf8').split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        const lineText = lines[i];
+        const m = matcher.exec(lineText);
+        if (m) {
+          matches.push({
+            path: filePath,
+            line: i + 1,
+            column: m.index + 1,
+            text: lineText.slice(0, 300),
+          });
+          if (matches.length >= maxResults) {
+            truncated = true;
+            return;
+          }
+        }
+      }
+    }
+  }
+
+  walk(resolvedRoot);
+
+  return {
+    online: false,
+    app: 'noven-ide',
+    source: 'headless_fs',
+    root: resolvedRoot,
+    query,
+    total_matches: matches.length,
+    truncated,
+    matches,
+  };
+}
+
+function findAppBinary(envKey, baseNames) {
+  const envBin = process.env[envKey]?.trim();
+  if (envBin && fs.existsSync(envBin)) {
+    return envBin;
+  }
+
+  const exeNames = process.platform === 'win32'
+    ? baseNames.flatMap((n) => (n.endsWith('.exe') ? [n] : [`${n}.exe`, n]))
+    : baseNames;
+
+  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+  const repoRoot = path.resolve(moduleDir, '..');
+  const searchDirs = [
+    path.join(repoRoot, 'target', 'release'),
+    path.join(repoRoot, 'target', 'debug'),
+    path.dirname(process.execPath),
+    path.join(getNovenDataDir(), 'bin'),
+  ];
+
+  for (const dir of searchDirs) {
+    for (const exe of exeNames) {
+      const candidate = path.join(dir, exe);
+      try {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          return candidate;
+        }
+      } catch {
+        // Ignore stat errors
+      }
+    }
+  }
+
+  return null;
+}
+
+function trySpawnDetached(binaryPath, cliArgs) {
+  try {
+    const child = spawn(binaryPath, cliArgs, {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.on('error', () => {
+      // Prevent unhandled async spawn error events from crashing the MCP server
+    });
+    child.unref();
+    return { spawned: true, binary: binaryPath, pid: child.pid ?? null };
+  } catch (err) {
+    return { spawned: false, binary: binaryPath, error: err.message };
+  }
+}
+
+function getRmbgFallbackStatus() {
+  const rmbgPath = path.join(getNovenDataDir(), 'models', 'rmbg-1.4.onnx');
+  let rmbgInstalled = false;
+  try {
+    const stat = fs.statSync(rmbgPath);
+    rmbgInstalled = stat.isFile() && stat.size > 0;
+  } catch {
+    rmbgInstalled = false;
+  }
+  return { rmbg_installed: rmbgInstalled, rmbg_path: rmbgPath };
+}
+
+async function probePhotoAiProvidersHeadless() {
+  const targets = [
+    { provider: 'comfyui', url: 'http://127.0.0.1:8188/system_stats' },
+    { provider: 'a1111', url: 'http://127.0.0.1:7860/sdapi/v1/sd-models' },
+    { provider: 'local_sd', url: 'http://127.0.0.1:8080/health' },
+  ];
+
+  const providers = await Promise.all(
+    targets.map(async (target) => {
+      try {
+        const res = await fetch(target.url, { signal: AbortSignal.timeout(1500) });
+        return {
+          provider: target.provider,
+          endpoint_url: target.url,
+          available: res.ok,
+          status: res.status,
+        };
+      } catch (err) {
+        return {
+          provider: target.provider,
+          endpoint_url: target.url,
+          available: false,
+          error: err.message,
+        };
+      }
+    })
+  );
+
+  return {
+    online: false,
+    app: 'noven-photo',
+    source: 'headless_probe',
+    providers,
+  };
 }
 
 function getNovenApiConfig() {
@@ -796,6 +1229,305 @@ export async function handleToolCall(name, args = {}) {
       });
     }
 
+    // --- NOVEN IDE ---
+    case 'noven_ide_status': {
+      const res = await callServiceApi(getIdeApiConfig(), '/api/ide/status');
+      if (res?.offline) {
+        return {
+          online: false,
+          app: 'noven-ide',
+          message: 'Noven IDE nie jest uruchomiony (brak aktywnego mostka HTTP).',
+        };
+      }
+      return res;
+    }
+
+    case 'noven_ide_discover_projects': {
+      const res = await callServiceApi(getIdeApiConfig(), '/api/ide/projects/discover');
+      if (res?.offline) {
+        return scanProjectsHeadless(args.roots, args.max_depth);
+      }
+      return res;
+    }
+
+    case 'noven_ide_workspace_search': {
+      if (!args.root || !args.query) {
+        return { error: true, message: 'Parametry root oraz query są wymagane.' };
+      }
+      const res = await callServiceApi(getIdeApiConfig(), '/api/ide/workspace/search', {
+        method: 'POST',
+        body: JSON.stringify({
+          root: args.root,
+          query: args.query,
+          case_sensitive: args.case_sensitive,
+          whole_word: args.whole_word,
+          extension_filter: args.extension_filter,
+          max_results: args.max_results,
+        }),
+      });
+      if (res?.offline) {
+        return searchWorkspaceHeadless(args);
+      }
+      return res;
+    }
+
+    case 'noven_ide_git_changes': {
+      const root = String(args.root || '').trim();
+      if (!root) {
+        return { error: true, message: 'Parametr root jest wymagany.' };
+      }
+      const res = await callServiceApi(
+        getIdeApiConfig(),
+        `/api/ide/git/changes${buildQuery({ root })}`
+      );
+      if (res?.offline) {
+        try {
+          const out = execFileSync(
+            'git',
+            ['-C', root, 'status', '--porcelain=v1', '-b'],
+            {
+              env: getSanitizedGitEnv(),
+              encoding: 'utf8',
+              timeout: 8000,
+              stdio: ['ignore', 'pipe', 'pipe'],
+            }
+          );
+          return {
+            online: false,
+            app: 'noven-ide',
+            source: 'headless_git',
+            root,
+            ...parseGitPorcelainStatus(out),
+          };
+        } catch (err) {
+          return {
+            error: true,
+            online: false,
+            app: 'noven-ide',
+            message: `Nie udało się uruchomić git status dla '${root}': ${err.message}`,
+          };
+        }
+      }
+      return res;
+    }
+
+    case 'noven_ide_diagnostics': {
+      const res = await callServiceApi(getIdeApiConfig(), '/api/ide/workspace/diagnostics');
+      if (res?.offline) {
+        return {
+          online: false,
+          app: 'noven-ide',
+          diagnostics: [],
+          message: 'Noven IDE nie jest uruchomiony; diagnostyka LSP jest niedostępna offline.',
+        };
+      }
+      return res;
+    }
+
+    case 'noven_ide_open': {
+      const targetPath = String(args.path || '').trim();
+      if (!targetPath) {
+        return { error: true, message: 'Parametr path jest wymagany.' };
+      }
+      const res = await callServiceApi(getIdeApiConfig(), '/api/ide/open', {
+        method: 'POST',
+        body: JSON.stringify({
+          path: targetPath,
+          line: args.line,
+          project_id: args.project_id,
+        }),
+      });
+      if (res?.offline) {
+        const binPath = findAppBinary('NOVEN_IDE_BIN', ['noven-ide', 'Noven IDE']);
+        if (!binPath) {
+          return {
+            error: true,
+            online: false,
+            app: 'noven-ide',
+            message:
+              'Noven IDE nie jest uruchomiony i nie znaleziono pliku wykonywalnego (ustaw NOVEN_IDE_BIN).',
+          };
+        }
+        const spawnArgs = [targetPath];
+        if (args.line !== undefined && args.line !== null) {
+          spawnArgs.push('--line', String(args.line));
+        }
+        const launched = trySpawnDetached(binPath, spawnArgs);
+        if (!launched.spawned) {
+          return {
+            error: true,
+            online: false,
+            app: 'noven-ide',
+            message: `Nie udało się uruchomić Noven IDE (${binPath}): ${launched.error}`,
+          };
+        }
+        return {
+          online: false,
+          app: 'noven-ide',
+          launched: true,
+          binary: launched.binary,
+          pid: launched.pid,
+          path: targetPath,
+        };
+      }
+      return res;
+    }
+
+    // --- NOVEN PHOTO ---
+    case 'noven_photo_status': {
+      const res = await callServiceApi(getPhotoApiConfig(), '/api/photo/status');
+      if (res?.offline) {
+        return {
+          online: false,
+          app: 'noven-photo',
+          ...getRmbgFallbackStatus(),
+        };
+      }
+      return res;
+    }
+
+    case 'noven_photo_list_recent': {
+      const res = await callServiceApi(getPhotoApiConfig(), '/api/photo/recent');
+      if (res?.offline) {
+        const recentPath = path.join(getNovenDataDir(), 'photo_recent.json');
+        if (!fs.existsSync(recentPath)) {
+          return [];
+        }
+        try {
+          const parsed = JSON.parse(fs.readFileSync(recentPath, 'utf8'));
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return [];
+        }
+      }
+      return res;
+    }
+
+    case 'noven_photo_open': {
+      const targetPath = String(args.path || '').trim();
+      if (!targetPath) {
+        return { error: true, message: 'Parametr path jest wymagany.' };
+      }
+      const res = await callServiceApi(getPhotoApiConfig(), '/api/photo/open', {
+        method: 'POST',
+        body: JSON.stringify({ path: targetPath }),
+      });
+      if (res?.offline) {
+        const binPath = findAppBinary('NOVEN_PHOTO_BIN', ['noven-photo', 'Noven Photo']);
+        if (!binPath) {
+          return {
+            error: true,
+            online: false,
+            app: 'noven-photo',
+            message:
+              'Noven Photo nie jest uruchomiony i nie znaleziono pliku wykonywalnego (ustaw NOVEN_PHOTO_BIN).',
+          };
+        }
+        const launched = trySpawnDetached(binPath, ['--open', targetPath]);
+        if (!launched.spawned) {
+          return {
+            error: true,
+            online: false,
+            app: 'noven-photo',
+            message: `Nie udało się uruchomić Noven Photo (${binPath}): ${launched.error}`,
+          };
+        }
+        return {
+          online: false,
+          app: 'noven-photo',
+          launched: true,
+          binary: launched.binary,
+          pid: launched.pid,
+          path: targetPath,
+        };
+      }
+      return res;
+    }
+
+    case 'noven_photo_ai_providers': {
+      const res = await callServiceApi(getPhotoApiConfig(), '/api/photo/ai/health', {
+        method: 'POST',
+        body: JSON.stringify({
+          provider: args.provider,
+          endpoint_url: args.endpoint_url,
+          cli_binary_path: args.cli_binary_path,
+        }),
+      });
+      if (res?.offline) {
+        return await probePhotoAiProvidersHeadless();
+      }
+      return res;
+    }
+
+    case 'noven_photo_insert_layer': {
+      const res = await callServiceApi(getPhotoApiConfig(), '/api/photo/insert-layer', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: args.name,
+          path: args.path,
+          png_base64: args.png_base64,
+          data_url: args.data_url,
+          x: args.x,
+          y: args.y,
+        }),
+      });
+      if (res?.offline) {
+        return {
+          error: true,
+          offline: true,
+          app: 'noven-photo',
+          message: 'Noven Photo nie jest uruchomiony. Uruchom aplikację Noven Photo, aby wstawić warstwę.',
+        };
+      }
+      return res;
+    }
+
+    case 'noven_photo_ai_generate': {
+      if (args.output_path) {
+        const lockErr = assertResourceUnlocked([args.output_path], 'mcp');
+        if (lockErr) return lockErr;
+      }
+      if (!args.provider || !args.prompt) {
+        return { error: true, message: 'Parametry provider oraz prompt są wymagane.' };
+      }
+      const res = await callServiceApi(
+        getPhotoApiConfig(),
+        '/api/photo/ai/generate',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            provider: args.provider,
+            endpoint_url: args.endpoint_url,
+            cli_binary_path: args.cli_binary_path,
+            model_path: args.model_path,
+            prompt: args.prompt,
+            negative_prompt: args.negative_prompt,
+            width: args.width,
+            height: args.height,
+            steps: args.steps,
+            cfg_scale: args.cfg_scale,
+            seed: args.seed,
+            checkpoint: args.checkpoint,
+            sampler: args.sampler,
+            timeout_secs: args.timeout_secs,
+            output_path: args.output_path,
+            insert_as_layer: args.insert_as_layer,
+            layer_name: args.layer_name,
+          }),
+        },
+        180000
+      );
+      if (res?.offline) {
+        return {
+          error: true,
+          offline: true,
+          app: 'noven-photo',
+          message: 'Noven Photo nie jest uruchomiony. Uruchom aplikację Noven Photo, aby wygenerować obraz AI.',
+        };
+      }
+      return res;
+    }
+
     default:
       return { error: true, message: `Nieznane narzędzie: ${name}` };
   }
@@ -816,7 +1548,7 @@ export async function handleJsonRpcRequest(request) {
         },
         serverInfo: {
           name: 'noven-mcp',
-          version: '2.1.0',
+          version: '2.2.0',
         },
       },
     };

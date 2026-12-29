@@ -12,6 +12,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { assertResourceUnlocked, handleToolCall } from './index.js';
+import { execFileSync } from 'node:child_process';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -272,6 +273,235 @@ try {
   mockServer.close();
 }
 
+// Bezpośrednie testy mostków HTTP IDE & Photo (weryfikacja nagłówka Bearer Authorization i wszystkich 12 narzędzi)
+const ideRequests = [];
+const ideServer = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (chunk) => { body += chunk; });
+  req.on('end', () => {
+    ideRequests.push({
+      method: req.method,
+      url: req.url,
+      auth: req.headers.authorization || '',
+      body: body ? JSON.parse(body) : null,
+    });
+    res.setHeader('Content-Type', 'application/json');
+    if (req.headers.authorization !== 'Bearer ide-secret-token') {
+      res.statusCode = 401;
+      res.end(JSON.stringify({ error: 'Unauthorized' }));
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/api/ide/status') {
+      res.end(JSON.stringify({ online: true, app: 'noven-ide', version: '0.2.0' }));
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/api/ide/projects/discover') {
+      res.end(JSON.stringify({ projects: [{ name: 'Noven', path: '/tmp/noven' }] }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/api/ide/open') {
+      res.end(JSON.stringify({ ok: true, opened: JSON.parse(body).path }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/api/ide/workspace/search') {
+      res.end(JSON.stringify({ matches: [{ path: 'src/lib.rs', line: 10, text: 'fn main()' }] }));
+      return;
+    }
+    if (req.method === 'GET' && req.url?.startsWith('/api/ide/git/changes')) {
+      res.end(JSON.stringify({ branch: 'main', clean: false, files: [{ status: 'M', path: 'README.md' }] }));
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/api/ide/workspace/diagnostics') {
+      res.end(JSON.stringify({ diagnostics: [{ severity: 'warning', message: 'unused var' }] }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end(JSON.stringify({ error: 'Not found' }));
+  });
+});
+
+const photoRequests = [];
+const photoServer = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (chunk) => { body += chunk; });
+  req.on('end', () => {
+    photoRequests.push({
+      method: req.method,
+      url: req.url,
+      auth: req.headers.authorization || '',
+      body: body ? JSON.parse(body) : null,
+    });
+    res.setHeader('Content-Type', 'application/json');
+    if (req.headers.authorization !== 'Bearer photo-secret-token') {
+      res.statusCode = 401;
+      res.end(JSON.stringify({ error: 'Unauthorized' }));
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/api/photo/status') {
+      res.end(JSON.stringify({ online: true, app: 'noven-photo', rmbg_installed: true }));
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/api/photo/recent') {
+      res.end(JSON.stringify([{ name: 'banner.png', path: '/tmp/banner.png' }]));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/api/photo/open') {
+      res.end(JSON.stringify({ ok: true, opened: JSON.parse(body).path }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/api/photo/insert-layer') {
+      res.end(JSON.stringify({ ok: true, layer_id: 'layer-1' }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/api/photo/ai/health') {
+      res.end(JSON.stringify({ providers: [{ provider: 'comfyui', available: true }] }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/api/photo/ai/generate') {
+      res.end(JSON.stringify({ ok: true, output_path: JSON.parse(body).output_path || '/tmp/gen.png' }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end(JSON.stringify({ error: 'Not found' }));
+  });
+});
+
+await new Promise((resolve) => ideServer.listen(0, '127.0.0.1', resolve));
+await new Promise((resolve) => photoServer.listen(0, '127.0.0.1', resolve));
+const idePort = ideServer.address().port;
+const photoPort = photoServer.address().port;
+
+const savedBridgeEnv = {
+  NOVEN_IDE_API_PORT: process.env.NOVEN_IDE_API_PORT,
+  NOVEN_IDE_API_TOKEN: process.env.NOVEN_IDE_API_TOKEN,
+  NOVEN_PHOTO_API_PORT: process.env.NOVEN_PHOTO_API_PORT,
+  NOVEN_PHOTO_API_TOKEN: process.env.NOVEN_PHOTO_API_TOKEN,
+  NOVEN_HOME: process.env.NOVEN_HOME,
+};
+
+function restoreEnvKey(key, val) {
+  if (val === undefined) delete process.env[key];
+  else process.env[key] = val;
+}
+
+const tempHomeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'noven-mcp-home-'));
+const tempWsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'noven-mcp-ws-'));
+
+try {
+  // 1) Live IDE HTTP bridge (6 tools)
+  process.env.NOVEN_IDE_API_PORT = String(idePort);
+  process.env.NOVEN_IDE_API_TOKEN = 'ide-secret-token';
+  process.env.NOVEN_PHOTO_API_PORT = String(photoPort);
+  process.env.NOVEN_PHOTO_API_TOKEN = 'photo-secret-token';
+
+  assert.equal((await handleToolCall('noven_ide_status', {})).online, true);
+  assert.equal((await handleToolCall('noven_ide_discover_projects', {})).projects?.[0]?.name, 'Noven');
+  assert.equal((await handleToolCall('noven_ide_open', { path: 'src/main.rs', line: 42, project_id: 'p-1' })).ok, true);
+  assert.equal((await handleToolCall('noven_ide_workspace_search', { root: '/tmp/noven', query: 'fn main', case_sensitive: true, max_results: 10 })).matches?.length, 1);
+  assert.equal((await handleToolCall('noven_ide_git_changes', { root: '/tmp/noven' })).branch, 'main');
+  assert.equal((await handleToolCall('noven_ide_diagnostics', {})).diagnostics?.length, 1);
+
+  assert.equal(ideRequests.length, 6);
+  assert.ok(ideRequests.every((r) => r.auth === 'Bearer ide-secret-token'));
+
+  // 2) Live Photo HTTP bridge (6 tools)
+  assert.equal((await handleToolCall('noven_photo_status', {})).online, true);
+  assert.equal((await handleToolCall('noven_photo_list_recent', {}))[0]?.name, 'banner.png');
+  assert.equal((await handleToolCall('noven_photo_open', { path: '/tmp/banner.png' })).ok, true);
+  assert.equal((await handleToolCall('noven_photo_insert_layer', { name: 'Overlay', path: '/tmp/o.png', x: 10, y: 20 })).layer_id, 'layer-1');
+  assert.equal((await handleToolCall('noven_photo_ai_providers', { provider: 'comfyui' })).providers?.[0]?.available, true);
+  assert.equal((await handleToolCall('noven_photo_ai_generate', { provider: 'comfyui', prompt: 'cyberpunk owl', output_path: '/tmp/owl.png' })).ok, true);
+
+  assert.equal(photoRequests.length, 6);
+  assert.ok(photoRequests.every((r) => r.auth === 'Bearer photo-secret-token'));
+  console.log('  ✅ [PASS] Mostki HTTP IDE & Photo (12 narzędzi + nagłówki Bearer Authorization)');
+
+  // 3) Offline headless fallbacks (w tym weryfikacja braku fallbacku do .api_port/.api_token!)
+  delete process.env.NOVEN_IDE_API_PORT;
+  delete process.env.NOVEN_IDE_API_TOKEN;
+  delete process.env.NOVEN_PHOTO_API_PORT;
+  delete process.env.NOVEN_PHOTO_API_TOKEN;
+  process.env.NOVEN_HOME = tempHomeDir;
+  fs.writeFileSync(path.join(tempHomeDir, '.api_port'), String(idePort));
+  fs.writeFileSync(path.join(tempHomeDir, '.api_token'), 'ide-secret-token');
+
+  const offIdeStatus = await handleToolCall('noven_ide_status', {});
+  assert.equal(offIdeStatus.online, false);
+  assert.equal(offIdeStatus.app, 'noven-ide');
+
+  // Headless workspace search: skips node_modules/.git/target/dist and files > 1 MiB
+  fs.writeFileSync(path.join(tempWsDir, 'hello.txt'), 'needle_token here\nother line\n');
+  fs.writeFileSync(path.join(tempWsDir, 'big.txt'), 'needle_token ' + 'x'.repeat(1024 * 1024 + 16));
+  fs.mkdirSync(path.join(tempWsDir, 'node_modules'), { recursive: true });
+  fs.writeFileSync(path.join(tempWsDir, 'node_modules', 'skip.js'), 'needle_token skip');
+  fs.mkdirSync(path.join(tempWsDir, 'dist'), { recursive: true });
+  fs.writeFileSync(path.join(tempWsDir, 'dist', 'skip.js'), 'needle_token skip');
+
+  const offSearch = await handleToolCall('noven_ide_workspace_search', {
+    root: tempWsDir,
+    query: 'needle_token',
+  });
+  assert.equal(offSearch.online, false);
+  assert.equal(offSearch.total_matches, 1);
+  assert.ok(offSearch.matches[0].path.endsWith('hello.txt'));
+
+  // Headless git changes
+  const gitRepoDir = path.join(tempWsDir, 'repo');
+  fs.mkdirSync(gitRepoDir, { recursive: true });
+  const gitEnv = { ...process.env };
+  for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_PREFIX', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) {
+    delete gitEnv[k];
+  }
+  execFileSync('git', ['init', '-b', 'main', gitRepoDir], { env: gitEnv, stdio: 'ignore' });
+  fs.writeFileSync(path.join(gitRepoDir, 'dirty.txt'), 'untracked');
+  const offGit = await handleToolCall('noven_ide_git_changes', { root: gitRepoDir });
+  assert.equal(offGit.online, false);
+  assert.equal(offGit.source, 'headless_git');
+  assert.equal(offGit.clean, false);
+  assert.ok(offGit.files.some((f) => f.path === 'dirty.txt'));
+
+  // Headless photo status (missing & present RMBG model)
+  const offPhotoStatusMissing = await handleToolCall('noven_photo_status', {});
+  assert.equal(offPhotoStatusMissing.online, false);
+  assert.equal(offPhotoStatusMissing.app, 'noven-photo');
+  assert.equal(offPhotoStatusMissing.rmbg_installed, false);
+  assert.ok(offPhotoStatusMissing.rmbg_path.endsWith(path.join('models', 'rmbg-1.4.onnx')));
+
+  fs.mkdirSync(path.join(tempHomeDir, 'models'), { recursive: true });
+  fs.writeFileSync(path.join(tempHomeDir, 'models', 'rmbg-1.4.onnx'), 'mock-onnx');
+  const offPhotoStatusPresent = await handleToolCall('noven_photo_status', {});
+  assert.equal(offPhotoStatusPresent.rmbg_installed, true);
+
+  // Headless photo list recent (missing & present photo_recent.json)
+  const recentMissing = await handleToolCall('noven_photo_list_recent', {});
+  assert.deepEqual(recentMissing, []);
+  fs.writeFileSync(
+    path.join(tempHomeDir, 'photo_recent.json'),
+    JSON.stringify([{ name: 'draft.png', path: 'C:/tmp/draft.png' }])
+  );
+  const recentPresent = await handleToolCall('noven_photo_list_recent', {});
+  assert.equal(recentPresent.length, 1);
+  assert.equal(recentPresent[0].name, 'draft.png');
+
+  console.log('  ✅ [PASS] Offline fallbacky IDE & Photo (status, search, git_changes, rmbg, photo_recent.json, brak fallbacku do .api_port)');
+} catch (err) {
+  console.error('  ❌ [FAIL] Testy IDE & Photo bridge / offline fallbacks:', err);
+  ideServer.close();
+  photoServer.close();
+  fs.rmSync(tempHomeDir, { recursive: true, force: true });
+  fs.rmSync(tempWsDir, { recursive: true, force: true });
+  cleanupTempDir();
+  process.exit(1);
+} finally {
+  for (const [k, v] of Object.entries(savedBridgeEnv)) {
+    restoreEnvKey(k, v);
+  }
+  ideServer.close();
+  photoServer.close();
+  fs.rmSync(tempHomeDir, { recursive: true, force: true });
+  fs.rmSync(tempWsDir, { recursive: true, force: true });
+}
+
 const proc = spawn('node', [serverPath], {
   stdio: ['pipe', 'pipe', 'inherit'],
   env: {
@@ -301,7 +531,11 @@ const tests = [
       },
     },
     verify: (res) => {
-      if (res.result?.serverInfo?.name === 'noven-mcp' && res.result?.protocolVersion === '2024-11-05') {
+      if (
+        res.result?.serverInfo?.name === 'noven-mcp' &&
+        res.result?.serverInfo?.version === '2.2.0' &&
+        res.result?.protocolVersion === '2024-11-05'
+      ) {
         console.log('  ✅ [PASS] Serwer pomyślnie zainicjalizowany (wersja: ' + res.result.serverInfo.version + ')');
         return true;
       }
@@ -319,8 +553,8 @@ const tests = [
     },
     verify: (res) => {
       const tools = res.result?.tools;
-      if (Array.isArray(tools) && tools.length === 57) {
-        console.log(`  ✅ [PASS] Załadowano ${tools.length} narzędzi MCP (oczekiwane 57)`);
+      if (Array.isArray(tools) && tools.length === 69) {
+        console.log(`  ✅ [PASS] Załadowano ${tools.length} narzędzi MCP (oczekiwane 69)`);
         const sampleTools = [
           'noven_get_status',
           'noven_get_active_context',
@@ -347,6 +581,18 @@ const tests = [
           'noven_search',
           'noven_vault_sync',
           'noven_git_status',
+          'noven_ide_status',
+          'noven_ide_discover_projects',
+          'noven_ide_open',
+          'noven_ide_workspace_search',
+          'noven_ide_git_changes',
+          'noven_ide_diagnostics',
+          'noven_photo_status',
+          'noven_photo_list_recent',
+          'noven_photo_open',
+          'noven_photo_insert_layer',
+          'noven_photo_ai_providers',
+          'noven_photo_ai_generate',
         ];
         const allPresent = sampleTools.every((t) => tools.some((tool) => tool.name === t));
         const listNotesSchema = tools.find((t) => t.name === 'noven_list_notes')?.inputSchema?.properties;
@@ -568,6 +814,48 @@ const tests = [
         }
       } catch {}
       console.error('  ❌ [FAIL] Oczekiwano RESOURCE_LOCKED dla noven_git_commit:', res);
+      return false;
+    },
+  },
+  {
+    name: '9. Lock guard na noven_photo_ai_generate (zablokowany output_path)',
+    beforeSend: () => {
+      fs.writeFileSync(
+        path.join(tempLocksDir, 'photo_out_locked.lock.json'),
+        JSON.stringify({
+          resource: 'assets/generated/hero.png',
+          locked_by: 'kimi',
+          until: '2099-12-31T23:59:59Z',
+        })
+      );
+    },
+    request: {
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'tools/call',
+      params: {
+        name: 'noven_photo_ai_generate',
+        arguments: {
+          provider: 'comfyui',
+          prompt: 'minimalist icon',
+          output_path: 'assets/generated/hero.png',
+        },
+      },
+    },
+    verify: (res) => {
+      try {
+        const payload = JSON.parse(res.result?.content?.[0]?.text || '{}');
+        if (
+          res.result?.isError === true &&
+          payload.error === true &&
+          payload.code === 'RESOURCE_LOCKED' &&
+          payload.locked_by === 'kimi'
+        ) {
+          console.log('  ✅ [PASS] noven_photo_ai_generate zablokowane kodem RESOURCE_LOCKED (locked_by: kimi)');
+          return true;
+        }
+      } catch {}
+      console.error('  ❌ [FAIL] Oczekiwano RESOURCE_LOCKED dla noven_photo_ai_generate:', res);
       return false;
     },
   },
