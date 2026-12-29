@@ -835,6 +835,153 @@ export const TOOLS = [
       required: ['project_id'],
     },
   },
+
+  // --- NOVEN IDE (6 tools) ---
+  {
+    name: 'noven_ide_status',
+    description: 'Sprawdza status działania aplikacji Noven IDE (wersja, otwarty workspace, stan mostka HTTP). Gdy IDE jest offline, zwraca { online: false }.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'noven_ide_discover_projects',
+    description: 'Wykrywa projekty programistyczne przez Noven IDE lub skanując standardowe katalogi użytkownika (~/Documents, ~/Projects, ~/dev, ~/code) do głębokości 2.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        roots: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Opcjonalna lista katalogów do skanowania w trybie offline (domyślnie ~/Documents, ~/Projects, ~/dev, ~/code)',
+        },
+        max_depth: {
+          type: 'number',
+          description: 'Maksymalna głębokość skanowania w trybie offline (domyślnie 2, max 4)',
+        },
+      },
+    },
+  },
+  {
+    name: 'noven_ide_open',
+    description: 'Otwiera plik lub katalog w Noven IDE (z opcjonalnym numerem linii i ID projektu). Gdy mostek HTTP jest niedostępny, próbuje uruchomić binarkę noven-ide.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Ścieżka do pliku lub katalogu projektu' },
+        line: { type: 'number', description: 'Opcjonalny numer linii do otwarcia' },
+        project_id: { type: 'string', description: 'Opcjonalne ID projektu Noven' },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'noven_ide_workspace_search',
+    description: 'Przeszukuje tekst w plikach workspace przez Noven IDE lub fallback Node.js fs grep (pomija .git, node_modules, target, dist i pliki > 1 MiB).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: 'Katalog główny wyszukiwania' },
+        query: { type: 'string', description: 'Szukana fraza' },
+        case_sensitive: { type: 'boolean', description: 'Rozróżnianie wielkości liter (domyślnie false)' },
+        whole_word: { type: 'boolean', description: 'Dopasowanie całych słów (domyślnie false)' },
+        extension_filter: { type: 'string', description: 'Opcjonalny filtr rozszerzeń (np. "rs", ".ts" lub "ts,tsx")' },
+        max_results: { type: 'number', description: 'Maksymalna liczba wyników (domyślnie 100, max 500)' },
+      },
+      required: ['root', 'query'],
+    },
+  },
+  {
+    name: 'noven_ide_git_changes',
+    description: 'Zwraca listę zmian Git w katalogu roboczym przez Noven IDE lub fallback `git status --porcelain=v1 -b`.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: 'Ścieżka do katalogu repozytorium Git' },
+      },
+      required: ['root'],
+    },
+  },
+  {
+    name: 'noven_ide_diagnostics',
+    description: 'Pobiera bieżące błędy i ostrzeżenia diagnostyczne (LSP/kompilator) z uruchomionego Noven IDE.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+
+  // --- NOVEN PHOTO (6 tools) ---
+  {
+    name: 'noven_photo_status',
+    description: 'Sprawdza status działania aplikacji Noven Photo oraz obecność lokalnego modelu RMBG-1.4.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'noven_photo_list_recent',
+    description: 'Zwraca listę ostatnio otwieranych projektów/obrazów w Noven Photo (online z API lub offline z photo_recent.json).',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'noven_photo_open',
+    description: 'Otwiera obraz lub projekt w Noven Photo. Gdy mostek HTTP jest offline, próbuje uruchomić `noven-photo --open <path>`.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Ścieżka do pliku graficznego lub projektu' },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'noven_photo_insert_layer',
+    description: 'Wstawia nową warstwę (z pliku, PNG base64 lub data URL) do aktywnego dokumentu w uruchomionym Noven Photo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Opcjonalna nazwa warstwy' },
+        path: { type: 'string', description: 'Opcjonalna ścieżka do obrazu na dysku' },
+        png_base64: { type: 'string', description: 'Opcjonalne dane PNG zakodowane w base64' },
+        data_url: { type: 'string', description: 'Opcjonalny data URL obrazu' },
+        x: { type: 'number', description: 'Opcjonalna pozycja X warstwy' },
+        y: { type: 'number', description: 'Opcjonalna pozycja Y warstwy' },
+      },
+    },
+  },
+  {
+    name: 'noven_photo_ai_providers',
+    description: 'Sprawdza dostępność providerów generowania obrazu AI (ComfyUI, A1111/SD WebUI, lokalny serwer SD). Offline sonduje lokalne porty 8188, 7860 i 8080.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        provider: { type: 'string', description: 'Opcjonalna nazwa providera do sprawdzenia' },
+        endpoint_url: { type: 'string', description: 'Opcjonalny adres URL endpointu AI' },
+        cli_binary_path: { type: 'string', description: 'Opcjonalna ścieżka do lokalnej binarki CLI (np. sd-cli)' },
+      },
+    },
+  },
+  {
+    name: 'noven_photo_ai_generate',
+    description: 'Generuje obraz AI przez uruchomionego Noven Photo (timeout 180s). Chroni output_path przez Lock Guard (assertResourceUnlocked).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        provider: { type: 'string', description: 'Nazwa providera AI (np. comfyui, a1111, sd_cpp, local_http)' },
+        endpoint_url: { type: 'string', description: 'Opcjonalny adres URL endpointu AI' },
+        cli_binary_path: { type: 'string', description: 'Opcjonalna ścieżka do binarki CLI' },
+        model_path: { type: 'string', description: 'Opcjonalna ścieżka do modelu' },
+        prompt: { type: 'string', description: 'Prompt generowania obrazu' },
+        negative_prompt: { type: 'string', description: 'Opcjonalny prompt negatywny' },
+        width: { type: 'number', description: 'Szerokość obrazu w pikselach' },
+        height: { type: 'number', description: 'Wysokość obrazu w pikselach' },
+        steps: { type: 'number', description: 'Liczba kroków samplowania' },
+        cfg_scale: { type: 'number', description: 'Skala CFG' },
+        seed: { type: 'number', description: 'Opcjonalne ziarno losowości (seed)' },
+        checkpoint: { type: 'string', description: 'Opcjonalna nazwa checkpointu' },
+        sampler: { type: 'string', description: 'Opcjonalny sampler' },
+        timeout_secs: { type: 'number', description: 'Opcjonalny timeout generowania po stronie backendu w sekundach' },
+        output_path: { type: 'string', description: 'Opcjonalna ścieżka zapisu pliku wynikowego (chroniona blokadą MCP)' },
+        insert_as_layer: { type: 'boolean', description: 'Czy automatycznie wstawić wynik jako warstwę' },
+        layer_name: { type: 'string', description: 'Opcjonalna nazwa wstawianej warstwy' },
+      },
+      required: ['provider', 'prompt'],
+    },
+  },
 ];
 
 export const RESOURCES = [
