@@ -2751,11 +2751,13 @@ dependencies = [
 name = "noven-photo"
 version = "0.3.0"
 dependencies = [
+ "axum",
  "base64 0.22.1",
  "chrono",
  "dirs 5.0.1",
  "image",
  "noven-core",
+ "reqwest 0.12.28",
  "rfd",
  "serde",
  "serde_json",
@@ -2763,6 +2765,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-single-instance",
  "tokio",
+ "tower-http 0.5.2",
  "uuid",
  "zip",
 ]
