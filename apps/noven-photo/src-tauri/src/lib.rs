@@ -90,7 +90,7 @@ mod tests {
         let status = build_photo_status();
         assert_eq!(status.app_name, "Noven Photo");
         assert_eq!(status.identifier, "app.noven.photo");
-        assert_eq!(status.version, "0.3.0");
+        assert_eq!(status.version, "0.4.0");
         assert_eq!(status.source, "noven_photo");
         assert!(status.core_ready);
     }

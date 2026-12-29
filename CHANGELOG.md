@@ -4,6 +4,26 @@ Wszystkie istotne zmiany w projekcie **Noven** są dokumentowane tutaj według k
 
 ---
 
+## [0.9.14-beta.1] - 2026-12-29 (Sprint 10 Pre-Release — Zunifikowane MCP dla IDE/Photo i lokalny AI Generator Studio w Noven Photo)
+
+### Dodano
+- **Zunifikowany serwer MCP `v2.2.0` (`#103`):**
+  - Rozszerzono pojedynczy serwer `noven-mcp` z **57 do 69 narzędzi** o przestrzenie nazw `noven_ide_*` (6) oraz `noven_photo_*` (6).
+  - Dodano izolowane czytniki konfiguracji mostków lokalnych (`.ide_api_port`/`.ide_api_token`, `.photo_api_port`/`.photo_api_token`, limity `AbortSignal.timeout`), bez fallbacku do `.api_port` głównej aplikacji.
+  - Zaimplementowano tryby headless offline: wyszukiwanie plików, wykrywanie projektów, `git status` z wyczyszczonymi zmiennymi `GIT_*`, uruchamianie binarek (`NOVEN_IDE_BIN`, `NOVEN_PHOTO_BIN`), odczyt `photo_recent.json`, sprawdzanie lokalnego modelu RMBG oraz probe lokalnych dostawców AI (`8188`, `7860`, `8080`).
+  - Wymuszono `Lock Guard` na zapisach `output_path` w `noven_photo_ai_generate`.
+- **Noven IDE `v0.7.0` — Lokalny mostek HTTP API dla MCP (`#99`):**
+  - Dodano serwer Axum `api_server.rs` (`127.0.0.1:48902` z fallbackiem `:0`), token Bearer `.ide_api_token` oraz restrykcyjny CORS dla localhost.
+  - Wystawiono 7 endpointów `/api/ide/*`: `status`, `workspace/tree`, `workspace/search`, `workspace/diagnostics`, `git/changes`, `projects/discover`, `open`.
+  - Dodano komendę `update_ide_active_workspace`, synchronizację stanu workspace w `ideStore.ts` oraz obsługę zdarzeń `ide:mcp-open`.
+- **Noven Photo `v0.4.0` — Lokalny AI Generator Studio i mostek HTTP API (`#100`, `#101`, `#102`):**
+  - Dodano klienta lokalnych generatorów GPU (`ai_generator.rs`) bez powiększania binarki: **ComfyUI** (`:8188`, 7-węzłowy workflow `/prompt` → `/history` → `/view`), **Automatic1111/Forge** (`:7860`) oraz **stable-diffusion.cpp** (tryb HTTP `:8080` i CLI przez tablicę argumentów z czyszczeniem plików tymczasowych).
+  - Dodano mostek Axum `api_server.rs` (`127.0.0.1:48903` z fallbackiem `:0`, `.photo_api_port`/`.photo_api_token`, autoryzacja Bearer) z endpointami `/api/photo/*` (`status`, `recent`, `open`, `new`, `insert-layer`, `ai/health`, `ai/generate`, `export`).
+  - Dodano panel **AI Generator Studio** (`AiGeneratorPanel.tsx`, skrót `Ctrl+Shift+G`) zgodny z tokenami `PHOTO-01..04`, automatyczne wykrywanie lokalnych dostawców, izolację skrótów klawiszowych (`stopPropagation`), `insertImageLayer` z Undo/Redo oraz nasłuch zdarzeń `photo:mcp-open/new/insert-layer`.
+- **Podbicie wersji (`#104`):** Noven App `0.9.15`, Noven IDE `0.7.0`, Noven Photo `0.4.0`, Noven MCP `2.2.0`.
+
+---
+
 ## [0.9.13-beta.1] - 2026-12-27 (Sprint 9 Pre-Release — IDE Smart Discovery & Review Flow, App NVT Canvas Export & Today Review, Photo Adjustments & Resize)
 
 ### Dodano / Naprawiono
