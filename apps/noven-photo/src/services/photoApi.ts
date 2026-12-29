@@ -10,10 +10,15 @@ import {
   rotate180Buffer,
 } from '../engine/canvasEngine';
 import type {
+  AiGenerateRequest,
+  AiGenerateResult,
+  AiProviderHealth,
+  AiProviderKind,
   BgRemovalParams,
   ExportFormat,
   ExportOptions,
   NvPhotoManifest,
+  PhotoActiveDocSummary,
   PhotoLaunchContext,
   RecentPhotoItem,
   RmbgModelStatus,
@@ -321,4 +326,74 @@ export async function colorKeyErase(
     rgbaBase64: bytesToBase64(new Uint8Array(result.data.buffer, result.data.byteOffset, result.data.byteLength)),
     erasedPixels: result.erasedPixels,
   };
+}
+
+export async function aiCheckProviderHealth(
+  provider: AiProviderKind,
+  endpointUrl?: string,
+  cliBinaryPath?: string,
+): Promise<AiProviderHealth> {
+  if (isTauriRuntime()) {
+    return invoke<AiProviderHealth>('ai_check_provider_health', {
+      provider,
+      endpointUrl,
+      cliBinaryPath,
+    });
+  }
+  const defaults: Record<AiProviderKind, string> = {
+    comfyui: 'http://127.0.0.1:8188',
+    a1111: 'http://127.0.0.1:7860',
+    sdcpp: 'http://127.0.0.1:8080',
+  };
+  return {
+    provider,
+    endpointUrl: endpointUrl || defaults[provider],
+    reachable: false,
+    models: [],
+    message: 'Local AI provider probing requires the desktop Tauri runtime.',
+  };
+}
+
+export async function aiDetectLocalProviders(): Promise<AiProviderHealth[]> {
+  if (isTauriRuntime()) {
+    return invoke<AiProviderHealth[]>('ai_detect_local_providers');
+  }
+  return [
+    {
+      provider: 'comfyui',
+      endpointUrl: 'http://127.0.0.1:8188',
+      reachable: false,
+      models: [],
+      message: 'Desktop runtime required for local detection.',
+    },
+    {
+      provider: 'a1111',
+      endpointUrl: 'http://127.0.0.1:7860',
+      reachable: false,
+      models: [],
+      message: 'Desktop runtime required for local detection.',
+    },
+    {
+      provider: 'sdcpp',
+      endpointUrl: 'http://127.0.0.1:8080',
+      reachable: false,
+      models: [],
+      message: 'Desktop runtime required for local detection.',
+    },
+  ];
+}
+
+export async function aiGenerateImage(request: AiGenerateRequest): Promise<AiGenerateResult> {
+  if (isTauriRuntime()) {
+    return invoke<AiGenerateResult>('ai_generate_image', { request });
+  }
+  throw new Error('Local AI image generation requires the desktop Tauri runtime.');
+}
+
+export async function updatePhotoActiveDocument(
+  summary: PhotoActiveDocSummary | null,
+): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>('update_photo_active_document', { summary });
+  }
 }

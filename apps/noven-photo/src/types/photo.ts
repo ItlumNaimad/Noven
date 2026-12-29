@@ -126,3 +126,52 @@ export interface CanvasPreset {
   height: number;
   category: 'icon' | 'texture' | 'studio';
 }
+
+export type AiProviderKind = 'comfyui' | 'a1111' | 'sdcpp';
+
+export interface AiProviderHealth {
+  provider: AiProviderKind;
+  endpointUrl: string;
+  reachable: boolean;
+  models: string[];
+  message: string;
+}
+
+export interface AiGenerateRequest {
+  provider: AiProviderKind;
+  endpointUrl?: string;
+  cliBinaryPath?: string;
+  modelPath?: string;
+  prompt: string;
+  negativePrompt?: string;
+  width: number;
+  height: number;
+  steps: number;
+  cfgScale: number;
+  seed: number;
+  checkpoint?: string;
+  sampler?: string;
+  timeoutSecs?: number;
+}
+
+export interface AiGenerateResult {
+  pngBase64: string;
+  dataUrl: string;
+  width: number;
+  height: number;
+  seed: number;
+  provider: AiProviderKind;
+  model: string;
+  elapsedMs: number;
+}
+
+export interface PhotoActiveDocSummary {
+  id: string;
+  name: string;
+  path?: string;
+  width: number;
+  height: number;
+  layerCount: number;
+  activeLayerId: string | null;
+  dirty: boolean;
+}

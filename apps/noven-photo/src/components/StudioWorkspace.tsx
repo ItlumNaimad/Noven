@@ -19,6 +19,7 @@ import Pipette from 'lucide-solid/icons/pipette';
 import Redo2 from 'lucide-solid/icons/redo-2';
 import Settings from 'lucide-solid/icons/settings';
 import Shapes from 'lucide-solid/icons/shapes';
+import Sparkles from 'lucide-solid/icons/sparkles';
 import SquareDashed from 'lucide-solid/icons/square-dashed';
 import TypeIcon from 'lucide-solid/icons/type';
 import Undo2 from 'lucide-solid/icons/undo-2';
@@ -53,6 +54,7 @@ import {
 import {
   activeLayer,
   activeTool,
+  aiStudioOpen,
   bgColor,
   bgParams,
   brushHardness,
@@ -61,6 +63,7 @@ import {
   canRedo,
   canUndo,
   fgColor,
+  insertImageLayer,
   layerCanvasRevision,
   pan,
   photoDoc,
@@ -71,6 +74,7 @@ import {
   selectedPixelsCount,
   selection,
   setActiveTool,
+  setAiStudioOpen,
   setBgColor,
   setBgParams,
   setBrushSize,
@@ -88,6 +92,7 @@ import {
 } from '../stores/photoStore';
 import type { PhotoLayer, PhotoTool, SelectionRect } from '../types/photo';
 import { photoSettings, setPhotoSettingsOpen } from '../utils/photoSettings';
+import { AiGeneratorPanel } from './AiGeneratorPanel';
 import { InspectorPanel } from './InspectorPanel';
 import { ToolOptionsBar } from './ToolOptionsBar';
 
@@ -1496,6 +1501,9 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
         } else if ((code === 'KeyV' || lower === 'v') && internalClipboard) {
           e.preventDefault();
           handlePasteInternalSelection();
+        } else if ((code === 'KeyG' || lower === 'g') && e.shiftKey) {
+          e.preventDefault();
+          setAiStudioOpen((prev) => !prev);
         } else if (code === 'KeyS' || lower === 's' || code === 'KeyE' || lower === 'e') {
           e.preventDefault();
           commitFloatingSelection('Move Selection');
@@ -1653,6 +1661,21 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
             onClick={() => setPhotoSettingsOpen(true)}
           >
             <Settings size={13} />
+          </button>
+
+          <button
+            type="button"
+            classList={{
+              'photo-btn': true,
+              'photo-btn-sm': true,
+              'photo-btn-active': aiStudioOpen(),
+            }}
+            data-testid="photo-ai-studio-btn"
+            title="AI Studio (Ctrl+Shift+G)"
+            onClick={() => setAiStudioOpen((prev) => !prev)}
+          >
+            <Sparkles size={12} />
+            <span>AI Studio</span>
           </button>
 
           <button
@@ -1882,6 +1905,25 @@ export const StudioWorkspace: Component<StudioWorkspaceProps> = (props) => {
             </div>
           </div>
         </div>
+
+        <Show when={aiStudioOpen()}>
+          <AiGeneratorPanel
+            canvasWidth={docWidth()}
+            canvasHeight={docHeight()}
+            onInsertLayer={(result, layerName) => {
+              insertImageLayer(
+                layerName,
+                result.dataUrl,
+                result.width,
+                result.height,
+                0,
+                0,
+                'AI Generate Layer',
+              );
+            }}
+            onClose={() => setAiStudioOpen(false)}
+          />
+        </Show>
 
         <InspectorPanel
           onTrimBounds={handleTrimBounds}

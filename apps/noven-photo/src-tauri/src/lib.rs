@@ -1,9 +1,12 @@
+pub mod ai_generator;
+pub mod api_server;
 pub mod bg_removal;
 pub mod bridge;
 pub mod image_ops;
 pub mod nvphoto_format;
 
 use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -31,7 +34,19 @@ fn get_photo_status() -> PhotoStatusResponse {
 }
 
 pub fn run() {
+    let active_doc: api_server::SharedActiveDoc = Arc::new(Mutex::new(None));
+    let active_doc_for_server = Arc::clone(&active_doc);
+
     tauri::Builder::default()
+        .manage(active_doc)
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let doc_state = Arc::clone(&active_doc_for_server);
+            tauri::async_runtime::spawn(async move {
+                api_server::start_photo_api_server(handle, doc_state).await;
+            });
+            Ok(())
+        })
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             if let Some(window) = app
                 .get_webview_window("main")
@@ -57,6 +72,10 @@ pub fn run() {
             bridge::record_recent_file,
             bridge::pick_open_file,
             bridge::pick_save_file,
+            ai_generator::ai_check_provider_health,
+            ai_generator::ai_detect_local_providers,
+            ai_generator::ai_generate_image,
+            api_server::update_photo_active_document,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Noven Photo tauri application");

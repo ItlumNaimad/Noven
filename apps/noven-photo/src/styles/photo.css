@@ -2054,3 +2054,240 @@
   width: 100%;
   min-width: 0;
 }
+
+/* ---------- AI Generator Studio Panel ---------- */
+.photo-ai-panel {
+  width: 296px;
+  min-width: 276px;
+  max-width: 320px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--photo-panel);
+  border-left: 1px solid var(--photo-border);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.photo-ai-header {
+  height: 36px;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--photo-border);
+  background-color: var(--photo-panel);
+}
+
+.photo-ai-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--photo-text);
+}
+
+.photo-ai-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  overflow-y: auto;
+}
+
+.photo-ai-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--photo-border);
+}
+
+.photo-ai-section:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.photo-ai-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.photo-ai-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+}
+
+.photo-ai-tab-btn {
+  padding: 0 4px;
+  font-size: 10px;
+  min-width: 0;
+}
+
+.photo-ai-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--photo-muted);
+  opacity: 0.6;
+  flex-shrink: 0;
+}
+
+.photo-ai-dot.is-online {
+  background-color: #22c55e;
+  opacity: 1;
+}
+
+.photo-ai-health-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  background-color: var(--photo-surround);
+  border: 1px solid var(--photo-border);
+  border-radius: var(--photo-radius-sm);
+}
+
+.photo-ai-health-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 10px;
+  color: var(--photo-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.photo-ai-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.photo-ai-textarea {
+  height: auto;
+  min-height: 52px;
+  padding: 5px 7px;
+  resize: vertical;
+  line-height: 1.35;
+  user-select: text;
+}
+
+.photo-ai-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.photo-ai-dim-readout {
+  color: var(--photo-muted);
+}
+
+.photo-ai-params-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.photo-ai-seed-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.photo-ai-generate-btn {
+  width: 100%;
+  height: 30px;
+}
+
+.photo-ai-error {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background-color: var(--photo-danger-tint);
+  border: 1px solid var(--photo-danger);
+  border-radius: var(--photo-radius-sm);
+  color: var(--photo-danger-text);
+  font-size: 11px;
+}
+
+.photo-ai-error-title {
+  font-weight: 500;
+  word-break: break-word;
+}
+
+.photo-ai-error-hint {
+  font-size: 10px;
+  color: var(--photo-muted);
+}
+
+.photo-ai-preview-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  background-color: var(--photo-surround);
+  border: 1px solid var(--photo-border);
+  border-radius: var(--photo-radius-sm);
+}
+
+.photo-ai-preview-img {
+  width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+  border: 1px solid var(--photo-border);
+  border-radius: 3px;
+}
+
+.photo-ai-meta {
+  font-size: 10px;
+  color: var(--photo-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.photo-ai-history-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.photo-ai-history-thumb {
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  border: 1px solid var(--photo-border);
+  border-radius: 3px;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.photo-ai-history-thumb:hover {
+  border-color: var(--photo-accent);
+}
+
+.photo-ai-history-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+@keyframes photo-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.photo-spin {
+  animation: photo-spin 900ms linear infinite;
+}
