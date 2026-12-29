@@ -18,6 +18,7 @@ import type {
   IdeCliOpenEvent,
   IdeConnectionChangedEvent,
   IdeDomainEvent,
+  IdeMcpOpenEvent,
   IdeStatusResponse,
   IdeThemeChangedEvent,
   InstallPackageResult,
@@ -247,6 +248,22 @@ export const ideApi = {
       workspace_path: null,
       initial_mode: 'welcome',
     }));
+  },
+
+  async updateIdeActiveWorkspace(
+    workspacePath: string | null,
+    activeFilePath: string | null,
+    projectId: string | null
+  ): Promise<void> {
+    await invokeTauri<void>(
+      'update_ide_active_workspace',
+      {
+        workspacePath: workspacePath ?? null,
+        activeFilePath: activeFilePath ?? null,
+        projectId: projectId ?? null,
+      },
+      () => undefined
+    );
   },
 
   async parseNvtPreview(content: string, projectId?: string | null): Promise<NvtPreviewResult> {
@@ -635,6 +652,10 @@ export const ideApi = {
   // Tauri Event Subscriptions
   onIdeCliOpen(handler: (payload: IdeCliOpenEvent) => void): Promise<UnlistenFn> {
     return listenTauri<IdeCliOpenEvent>('ide:cli-open', handler);
+  },
+
+  onIdeMcpOpen(handler: (payload: IdeMcpOpenEvent) => void): Promise<UnlistenFn> {
+    return listenTauri<IdeMcpOpenEvent>('ide:mcp-open', handler);
   },
 
   onIdeSyncState(handler: (payload: SyncStatusState) => void): Promise<UnlistenFn> {

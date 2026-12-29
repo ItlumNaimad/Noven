@@ -2706,6 +2706,7 @@ dependencies = [
 name = "noven-ide"
 version = "0.6.0"
 dependencies = [
+ "axum",
  "chrono",
  "dirs 5.0.1",
  "futures-util",
@@ -2721,6 +2722,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tokio",
  "tokio-tungstenite",
+ "tower-http 0.5.2",
  "uuid",
  "windows-sys 0.59.0",
 ]

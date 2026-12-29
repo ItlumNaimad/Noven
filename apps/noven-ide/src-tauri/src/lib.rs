@@ -1,3 +1,4 @@
+pub mod api_server;
 pub mod bridge;
 pub mod cli;
 pub mod crash_log;
@@ -38,7 +39,7 @@ use toolchains::{
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -123,6 +124,21 @@ pub mod commands {
     #[tauri::command]
     pub fn get_ide_status() -> IdeStatusResponse {
         build_ide_status()
+    }
+
+    #[tauri::command]
+    pub fn update_ide_active_workspace(
+        workspace_path: Option<String>,
+        active_file_path: Option<String>,
+        project_id: Option<String>,
+        state: State<'_, Arc<Mutex<api_server::IdeActiveWorkspaceState>>>,
+    ) {
+        api_server::update_active_workspace_state(
+            state.inner(),
+            workspace_path,
+            active_file_path,
+            project_id,
+        );
     }
 
     #[tauri::command]
@@ -672,8 +688,12 @@ pub fn run() {
     let initial_launch = cli::parse_cli_args(&args);
     let bridge_state = Arc::new(IdeBridgeState::new(initial_launch));
     let setup_bridge = Arc::clone(&bridge_state);
+    let api_bridge = Arc::clone(&bridge_state);
+    let active_workspace_state = Arc::new(Mutex::new(api_server::IdeActiveWorkspaceState::default()));
+    let api_active_workspace = Arc::clone(&active_workspace_state);
     let pty_manager = Arc::new(PtyManager::new());
     let lsp_supervisor = Arc::new(LspSupervisor::new());
+    let api_lsp = Arc::clone(&lsp_supervisor);
     let dap_bridge = Arc::new(DapBridge::new());
     let marketplace_state = Arc::new(marketplace::MarketplaceState::new());
     let extension_sandbox_state = extensions::ExtensionSandboxState::new();
@@ -700,17 +720,32 @@ pub fn run() {
             let _ = app.emit("ide:cli-open", &parsed);
         }))
         .manage(bridge_state)
+        .manage(active_workspace_state)
         .manage(pty_manager)
         .manage(lsp_supervisor)
         .manage(dap_bridge)
         .manage(marketplace_state)
         .manage(extension_sandbox_state)
         .setup(move |app| {
-            bridge::start_ws_listener(app.handle().clone(), Arc::clone(&setup_bridge));
+            let app_handle = app.handle().clone();
+            bridge::start_ws_listener(app_handle.clone(), Arc::clone(&setup_bridge));
+            tauri::async_runtime::spawn(async move {
+                if let Err(err) = api_server::start_ide_api_server(
+                    Some(app_handle),
+                    api_active_workspace,
+                    api_bridge,
+                    api_lsp,
+                )
+                .await
+                {
+                    eprintln!("[Noven IDE API] Failed to start HTTP bridge: {err}");
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_ide_status,
+            commands::update_ide_active_workspace,
             commands::get_launch_context,
             commands::parse_nvt_preview,
             commands::list_active_locks,
