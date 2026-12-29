@@ -74,6 +74,7 @@ const [pixelGrid, setPixelGrid] = createSignal<boolean>(false);
 const [selection, setSelection] = createSignal<SelectionRect | null>(null);
 const [bgParams, setBgParams] = createSignal<BgRemovalParams>({ ...DEFAULT_BG_PARAMS });
 const [exportModalOpen, setExportModalOpen] = createSignal<boolean>(false);
+const [aiStudioOpen, setAiStudioOpen] = createSignal<boolean>(false);
 const [selectedPixelsCount, setSelectedPixelsCount] = createSignal<number>(0);
 const [layerCanvasRevision, setLayerCanvasRevision] = createSignal<number>(0);
 
@@ -446,6 +447,54 @@ export function reorderLayers(fromIdx: number, toIdx: number): void {
   bumpLayerRevision();
 }
 
+export function insertImageLayer(
+  name: string,
+  dataUrl: string,
+  width: number,
+  height: number,
+  x = 0,
+  y = 0,
+  historyLabel = 'Insert Layer',
+): PhotoLayer | null {
+  const doc = photoDoc();
+  if (!doc) return null;
+
+  pushHistory(historyLabel);
+
+  const safeW = Math.max(1, Math.round(width));
+  const safeH = Math.max(1, Math.round(height));
+  const layer: PhotoLayer = {
+    id: makeId('layer'),
+    name: name.trim() || `Layer ${doc.layers.length + 1}`,
+    visible: true,
+    locked: false,
+    opacity: 1,
+    blendMode: 'normal',
+    x: Math.round(x),
+    y: Math.round(y),
+    width: safeW,
+    height: safeH,
+    dataUrl,
+  };
+
+  const activeIdx = doc.activeLayerId
+    ? doc.layers.findIndex((item) => item.id === doc.activeLayerId)
+    : -1;
+  const insertIdx = activeIdx >= 0 ? activeIdx + 1 : doc.layers.length;
+  const nextLayers = [...doc.layers];
+  nextLayers.splice(insertIdx, 0, layer);
+
+  setPhotoDoc({
+    ...doc,
+    layers: nextLayers,
+    activeLayerId: layer.id,
+    dirty: true,
+    updatedAt: new Date().toISOString(),
+  });
+  bumpLayerRevision();
+  return layer;
+}
+
 export {
   photoDoc,
   setPhotoDoc,
@@ -477,6 +526,8 @@ export {
   setBgParams,
   exportModalOpen,
   setExportModalOpen,
+  aiStudioOpen,
+  setAiStudioOpen,
   selectedPixelsCount,
   setSelectedPixelsCount,
   layerCanvasRevision,

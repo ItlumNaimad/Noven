@@ -1,4 +1,5 @@
 import { createSignal } from 'solid-js';
+import type { AiProviderKind } from '../types/photo';
 
 export type PhotoThemeId = 'slate' | 'dark' | 'light';
 export type CheckerboardTone = 'dark' | 'medium' | 'light';
@@ -13,6 +14,14 @@ export interface PhotoSettingsState {
   showDocTabs: boolean;
   defaultGrid: DefaultGridSize;
   defaultBg: DefaultCanvasBg;
+  aiProvider: AiProviderKind;
+  aiEndpointUrl: string;
+  aiCliBinaryPath: string;
+  aiModelPath: string;
+  aiDefaultSteps: number;
+  aiDefaultCfg: number;
+  aiDefaultWidth: number;
+  aiDefaultHeight: number;
 }
 
 const STORAGE_KEY = 'noven_photo_settings_v1';
@@ -23,6 +32,13 @@ const VALID_THEMES = new Set<PhotoThemeId>(['slate', 'dark', 'light']);
 const VALID_CHECKERBOARDS = new Set<CheckerboardTone>(['dark', 'medium', 'light']);
 const VALID_GRIDS = new Set<DefaultGridSize>([0, 8, 16, 32]);
 const VALID_BGS = new Set<DefaultCanvasBg>(['transparent', 'black', 'white']);
+const VALID_AI_PROVIDERS = new Set<AiProviderKind>(['comfyui', 'a1111', 'sdcpp']);
+
+export const DEFAULT_AI_ENDPOINTS: Record<AiProviderKind, string> = {
+  comfyui: 'http://127.0.0.1:8188',
+  a1111: 'http://127.0.0.1:7860',
+  sdcpp: 'http://127.0.0.1:8080',
+};
 
 export const DEFAULT_PHOTO_SETTINGS: PhotoSettingsState = {
   theme: 'slate',
@@ -32,7 +48,31 @@ export const DEFAULT_PHOTO_SETTINGS: PhotoSettingsState = {
   showDocTabs: true,
   defaultGrid: 16,
   defaultBg: 'transparent',
+  aiProvider: 'comfyui',
+  aiEndpointUrl: DEFAULT_AI_ENDPOINTS.comfyui,
+  aiCliBinaryPath: '',
+  aiModelPath: '',
+  aiDefaultSteps: 20,
+  aiDefaultCfg: 7.0,
+  aiDefaultWidth: 512,
+  aiDefaultHeight: 512,
 };
+
+function clampAiDimension(value: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  const clamped = Math.max(64, Math.min(2048, value));
+  return Math.max(64, Math.min(2048, Math.round(clamped / 8) * 8));
+}
+
+function clampAiSteps(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_PHOTO_SETTINGS.aiDefaultSteps;
+  return Math.max(1, Math.min(100, Math.round(value)));
+}
+
+function clampAiCfg(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_PHOTO_SETTINGS.aiDefaultCfg;
+  return Math.round(Math.max(1, Math.min(30, value)) * 10) / 10;
+}
 
 export function clampPhotoUiZoom(zoom: number): number {
   if (!Number.isFinite(zoom)) return DEFAULT_PHOTO_SETTINGS.uiZoom;
@@ -56,6 +96,11 @@ function normalizeSettings(raw: Partial<PhotoSettingsState> | null | undefined):
     return { ...DEFAULT_PHOTO_SETTINGS };
   }
 
+  const aiProvider =
+    raw.aiProvider && VALID_AI_PROVIDERS.has(raw.aiProvider)
+      ? raw.aiProvider
+      : DEFAULT_PHOTO_SETTINGS.aiProvider;
+
   return {
     theme: raw.theme && VALID_THEMES.has(raw.theme) ? raw.theme : DEFAULT_PHOTO_SETTINGS.theme,
     checkerboard:
@@ -78,6 +123,33 @@ function normalizeSettings(raw: Partial<PhotoSettingsState> | null | undefined):
       raw.defaultBg && VALID_BGS.has(raw.defaultBg)
         ? raw.defaultBg
         : DEFAULT_PHOTO_SETTINGS.defaultBg,
+    aiProvider,
+    aiEndpointUrl:
+      typeof raw.aiEndpointUrl === 'string' && raw.aiEndpointUrl.trim().length > 0
+        ? raw.aiEndpointUrl.trim()
+        : DEFAULT_AI_ENDPOINTS[aiProvider],
+    aiCliBinaryPath:
+      typeof raw.aiCliBinaryPath === 'string'
+        ? raw.aiCliBinaryPath
+        : DEFAULT_PHOTO_SETTINGS.aiCliBinaryPath,
+    aiModelPath:
+      typeof raw.aiModelPath === 'string' ? raw.aiModelPath : DEFAULT_PHOTO_SETTINGS.aiModelPath,
+    aiDefaultSteps:
+      typeof raw.aiDefaultSteps === 'number'
+        ? clampAiSteps(raw.aiDefaultSteps)
+        : DEFAULT_PHOTO_SETTINGS.aiDefaultSteps,
+    aiDefaultCfg:
+      typeof raw.aiDefaultCfg === 'number'
+        ? clampAiCfg(raw.aiDefaultCfg)
+        : DEFAULT_PHOTO_SETTINGS.aiDefaultCfg,
+    aiDefaultWidth:
+      typeof raw.aiDefaultWidth === 'number'
+        ? clampAiDimension(raw.aiDefaultWidth, DEFAULT_PHOTO_SETTINGS.aiDefaultWidth)
+        : DEFAULT_PHOTO_SETTINGS.aiDefaultWidth,
+    aiDefaultHeight:
+      typeof raw.aiDefaultHeight === 'number'
+        ? clampAiDimension(raw.aiDefaultHeight, DEFAULT_PHOTO_SETTINGS.aiDefaultHeight)
+        : DEFAULT_PHOTO_SETTINGS.aiDefaultHeight,
   };
 }
 

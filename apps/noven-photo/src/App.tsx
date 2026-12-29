@@ -7,14 +7,17 @@ import { QuickStartView } from './components/QuickStartView';
 import { StudioWorkspace } from './components/StudioWorkspace';
 import {
   getLaunchContext,
+  isTauriRuntime,
   listRecentFiles,
   loadNvPhoto,
   openImageFile,
   pickOpenFile,
+  updatePhotoActiveDocument,
 } from './services/photoApi';
 import {
   activeView,
   exportModalOpen,
+  insertImageLayer,
   newDocument,
   photoDoc,
   setActiveView,
@@ -22,7 +25,7 @@ import {
   setPhotoDoc,
   setPixelGrid,
 } from './stores/photoStore';
-import type { PhotoDocument, PhotoLayer, RecentPhotoItem } from './types/photo';
+import type { PhotoActiveDocSummary, PhotoDocument, PhotoLayer, RecentPhotoItem } from './types/photo';
 import { photoSettings, photoSettingsOpen, setPhotoSettingsOpen } from './utils/photoSettings';
 
 function fileNameFromPath(path: string): string {
@@ -236,7 +239,104 @@ export const App: Component = () => {
     }
   });
 
+  createEffect(() => {
+    const doc = photoDoc();
+    if (!isTauriRuntime()) return;
+    const summary: PhotoActiveDocSummary | null = doc
+      ? {
+          id: doc.id,
+          name: doc.name,
+          path: doc.path,
+          width: doc.width,
+          height: doc.height,
+          layerCount: doc.layers.length,
+          activeLayerId: doc.activeLayerId,
+          dirty: doc.dirty,
+        }
+      : null;
+    void updatePhotoActiveDocument(summary).catch(() => {});
+  });
+
   onMount(() => {
+    const unlisteners: Array<() => void> = [];
+    let disposed = false;
+
+    if (isTauriRuntime()) {
+      void (async () => {
+        try {
+          const { listen } = await import('@tauri-apps/api/event');
+          if (disposed) return;
+
+          const unOpen = await listen<{ path?: string }>('photo:mcp-open', (event) => {
+            const path = event.payload?.path;
+            if (path) {
+              void handleOpenFile(path);
+            }
+          });
+          unlisteners.push(unOpen);
+
+          const unNew = await listen<{
+            name?: string;
+            width?: number;
+            height?: number;
+            bg?: 'transparent' | 'black' | 'white';
+            projectId?: string;
+          }>('photo:mcp-new', (event) => {
+            const payload = event.payload;
+            if (!payload?.width || !payload?.height) return;
+            newDocument(
+              payload.name ?? 'Untitled',
+              payload.width,
+              payload.height,
+              payload.bg ?? 'transparent',
+              payload.projectId ?? linkedProject(),
+            );
+            setActiveView('studio');
+          });
+          unlisteners.push(unNew);
+
+          const unInsert = await listen<{
+            name?: string;
+            dataUrl?: string;
+            width?: number;
+            height?: number;
+            x?: number;
+            y?: number;
+          }>('photo:mcp-insert-layer', (event) => {
+            const payload = event.payload;
+            if (!payload?.dataUrl || !payload?.width || !payload?.height) return;
+            if (!photoDoc()) {
+              newDocument('Untitled', payload.width, payload.height, 'transparent', linkedProject());
+              setActiveView('studio');
+            }
+            insertImageLayer(
+              payload.name ?? 'Inserted Layer',
+              payload.dataUrl,
+              payload.width,
+              payload.height,
+              payload.x ?? 0,
+              payload.y ?? 0,
+              'MCP Insert Layer',
+            );
+          });
+          unlisteners.push(unInsert);
+
+          if (disposed) {
+            for (const fn of unlisteners) fn();
+            unlisteners.length = 0;
+          }
+        } catch {
+          // Ignore event bridge failures outside desktop runtime.
+        }
+      })();
+    }
+
+    onCleanup(() => {
+      disposed = true;
+      for (const fn of unlisteners) fn();
+      unlisteners.length = 0;
+    });
+
     const onGlobalKeyDown = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
 

@@ -485,6 +485,7 @@ describe('photoSettings persisted store', () => {
       defaultBg: 'black',
     });
     expect(photoSettings()).toEqual({
+      ...DEFAULT_PHOTO_SETTINGS,
       theme: 'light',
       checkerboard: 'dark',
       uiZoom: 1.4,
